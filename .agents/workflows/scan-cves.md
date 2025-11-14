@@ -2,18 +2,64 @@
 
 **When:** Y-stream (0.20 → 0.21) and Z-stream (0.20.1 → 0.20.2), before cutting release
 
-Scan all Submariner repos for CVEs.
+## Process
 
-**Repos** (all in <https://github.com/submariner-io>):
+Fix CVEs in upstream source (Go mods and RPM lockfiles). Verify fixes by scanning downstream images.
 
-- submariner-operator
-- submariner
-- lighthouse
-- admiral
-- cloud-prepare
-- shipyard
-- subctl
+**Repos:** <https://github.com/submariner-io>
+With components (9 total): submariner-operator (2), submariner (3), lighthouse (2), shipyard (1), subctl (1)
+Libraries only: admiral, cloud-prepare
 
 **Local:** `~/go/src/submariner-io/`
 
-**Workflow:** Each repo's CLAUDE.md for CVE fix workflows (varies by repo)
+### Go Dependencies
+
+Run CVE workflow (from each repo's CLAUDE.md on devel) on release-0.X branch for all 7 repos (including libraries) to fix Go dependency CVEs.
+
+### RPM Dependencies
+
+**TODO:** Update RPM lockfiles to fix RPM package CVEs.
+
+## Done When
+
+All components/repos scanned. CVE report presented (sorted by severity). User triages and approves.
+
+### Upstream Source (grype)
+
+Run CVE workflow (from CLAUDE.md on devel) on release-0.X branch for all 7 repos (including libraries). Scans show no CVEs.
+
+### Downstream Images (clair)
+
+Scan all 9 components (replace 0-X with version, e.g., 0-21):
+
+- submariner-operator-0-X
+- submariner-gateway-0-X
+- submariner-globalnet-0-X
+- submariner-route-agent-0-X
+- lighthouse-agent-0-X
+- lighthouse-coredns-0-X
+- nettest-0-X
+- subctl-0-X
+- submariner-bundle-0-X (no Clair results expected)
+
+Requires: `oc login --web https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443/`
+
+```bash
+# Get recent snapshot and pick a component to check
+# Replace 0-X with actual version (e.g., 0-21 for 0.21.x releases)
+SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-0-X" | tail -1 | awk '{print $1}')
+IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[?(@.name=="lighthouse-agent-0-X")].containerImage}')
+
+# Get architecture-specific digest (Clair reports attach to arch digests, not multi-arch manifest)
+ARCH_DIGEST=$(skopeo inspect --raw docker://$IMAGE | jq -r '.manifests[] | select(.platform.architecture=="amd64") | .digest')
+IMAGE_REPO=$(echo $IMAGE | cut -d@ -f1)
+
+# Pull and analyze Clair report
+CLAIR_DIGEST=$(oras discover "${IMAGE_REPO}@${ARCH_DIGEST}" --artifact-type "application/vnd.redhat.clair-report+json" -o json | jq -r '.manifests[0].digest')
+oras pull "${IMAGE_REPO}@${CLAIR_DIGEST}"
+
+# CVE details (sorted by severity for triage)
+jq '.vulnerabilities | to_entries[] | .value |
+  {cve: .name, severity: .normalized_severity, pkg: .package_name, desc: .description}' clair-report-*.json |
+  jq -s 'sort_by(.severity) | reverse[]'
+```
