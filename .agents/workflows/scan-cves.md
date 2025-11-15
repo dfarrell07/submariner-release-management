@@ -2,53 +2,67 @@
 
 **When:** Y-stream (0.20 → 0.21) and Z-stream (0.20.1 → 0.20.2), before cutting release
 
-**Done when:**
+Scan Submariner components for CVEs in both downstream images and upstream source.
 
-- Enterprise Contract validation passes (see Step 4) - EC includes CVE/vulnerability policy checks
-- Downstream Clair scan results show no critical/high vulnerabilities (requires `oc login --web https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443/`):
+**Repos with components** (all in <https://github.com/submariner-io>):
 
-  ```bash
-  # Get recent snapshot and pick a component to check
-  SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-0-X" | tail -1 | awk '{print $1}')
-  IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[?(@.name=="lighthouse-agent-0-X")].containerImage}')
-  # Get architecture-specific digest (Clair reports attach to arch digests, not multi-arch manifest)
-  ARCH_DIGEST=$(skopeo inspect --raw docker://$IMAGE | jq -r '.manifests[] | select(.platform.architecture=="amd64") | .digest')
-  IMAGE_REPO=$(echo $IMAGE | cut -d@ -f1)
-  # Pull and analyze Clair report
-  CLAIR_DIGEST=$(oras discover "${IMAGE_REPO}@${ARCH_DIGEST}" --artifact-type "application/vnd.redhat.clair-report+json" -o json | jq -r '.manifests[0].digest')
-  oras pull "${IMAGE_REPO}@${CLAIR_DIGEST}"
-  jq '[.vulnerabilities | to_entries[] | .value.normalized_severity] | group_by(.) | map({severity: .[0], count: length})' clair-report-*.json
-  # Should show no Critical, minimal High severity CVEs
-  ```
+- `submariner-operator` (2): submariner-operator, submariner-bundle
+- `submariner` (3): submariner-gateway, submariner-globalnet, submariner-route-agent
+- `lighthouse` (2): lighthouse-agent, lighthouse-coredns
+- `shipyard` (1): nettest
+- `subctl` (1): subctl
 
-- Local Grype scans (Go-focused) show no critical/high vulnerabilities:
-
-  ```bash
-  cd ~/go/src/submariner-io
-  for repo in submariner-operator submariner lighthouse admiral cloud-prepare shipyard subctl; do
-    echo "=== $repo ==="
-    cd $repo
-    git checkout release-0.X
-    git pull
-    # Scan with Grype (focused on Go dependencies)
-    grype dir:. --fail-on high --only-fixed
-    cd ..
-  done
-  # Should show no critical/high fixable CVEs
-  ```
-
-Scan all Submariner repos for CVEs.
-
-**Repos** (all in <https://github.com/submariner-io>):
-
-- submariner-operator
-- submariner
-- lighthouse
+**Additional repos** (libraries, no container images):
 - admiral
 - cloud-prepare
-- shipyard
-- subctl
 
 **Local:** `~/go/src/submariner-io/`
 
-**Workflow:** Each repo's CLAUDE.md for CVE fix workflows (varies by repo)
+**Workflows:** Each repo's CLAUDE.md defines CVE fix workflows (varies by repo)
+
+## Done when
+
+### 1. Downstream Image Scanning (Clair)
+
+Check built container images for CVEs flagged by Clair scan job.
+
+**Requires:** `oc login --web https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443/`
+
+```bash
+# Get recent snapshot and pick a component to check
+# Replace 0-X with actual version (e.g., 0-21 for 0.21.x releases)
+SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-0-X" | tail -1 | awk '{print $1}')
+IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[?(@.name=="lighthouse-agent-0-X")].containerImage}')
+
+# Get architecture-specific digest (Clair reports attach to arch digests, not multi-arch manifest)
+ARCH_DIGEST=$(skopeo inspect --raw docker://$IMAGE | jq -r '.manifests[] | select(.platform.architecture=="amd64") | .digest')
+IMAGE_REPO=$(echo $IMAGE | cut -d@ -f1)
+
+# Pull and analyze Clair report
+CLAIR_DIGEST=$(oras discover "${IMAGE_REPO}@${ARCH_DIGEST}" --artifact-type "application/vnd.redhat.clair-report+json" -o json | jq -r '.manifests[0].digest')
+oras pull "${IMAGE_REPO}@${CLAIR_DIGEST}"
+jq '[.vulnerabilities | to_entries[] | .value.normalized_severity] | group_by(.) | map({severity: .[0], count: length})' clair-report-*.json
+```
+
+**Check all 9 components:**
+- submariner-operator-0-X
+- submariner-bundle-0-X
+- submariner-gateway-0-X
+- submariner-globalnet-0-X
+- submariner-route-agent-0-X
+- lighthouse-agent-0-X
+- lighthouse-coredns-0-X
+- nettest-0-X
+- subctl-0-X
+
+### 2. Upstream Source Code Scanning
+
+Each component repo's CVE workflow should pass without requiring updates.
+
+**Check:** Each repo's CVE fix workflow (defined in repo's CLAUDE.md) reports clean scans
+
+### 3. FBC (File-Based Catalog) Scanning
+
+**TODO:** Add FBC CVE scanning workflow
+
+Check FBC container images for CVEs (both stage and prod catalogs)
