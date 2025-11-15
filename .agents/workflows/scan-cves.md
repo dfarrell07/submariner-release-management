@@ -22,7 +22,7 @@ Scan Submariner components for CVEs in both downstream images and upstream sourc
 
 ## Done when
 
-Scan all components/repos below. Present summary table with CVE counts. User reviews and approves.
+Scan all components/repos below. Present all CVEs (sorted by severity) for user triage and approval.
 
 ### 1. Downstream Image Scanning (Clair)
 
@@ -44,12 +44,10 @@ IMAGE_REPO=$(echo $IMAGE | cut -d@ -f1)
 CLAIR_DIGEST=$(oras discover "${IMAGE_REPO}@${ARCH_DIGEST}" --artifact-type "application/vnd.redhat.clair-report+json" -o json | jq -r '.manifests[0].digest')
 oras pull "${IMAGE_REPO}@${CLAIR_DIGEST}"
 
-# Severity counts
-jq '[.vulnerabilities | to_entries[] | .value.normalized_severity] | group_by(.) | map({severity: .[0], count: length})' clair-report-*.json
-
-# High/Critical CVE details (include in report)
-jq '.vulnerabilities | to_entries[] | select(.value.normalized_severity == "High" or .value.normalized_severity == "Critical") |
-  {cve: .value.name, desc: .value.description}' clair-report-*.json
+# CVE details (sorted by severity for triage)
+jq '.vulnerabilities | to_entries[] | .value |
+  {cve: .name, severity: .normalized_severity, pkg: .package_name, desc: .description}' clair-report-*.json |
+  jq -s 'sort_by(.severity) | reverse[]'
 ```
 
 **Components (9):** submariner-operator-0-X, submariner-bundle-0-X, submariner-gateway-0-X, submariner-globalnet-0-X, submariner-route-agent-0-X, lighthouse-agent-0-X, lighthouse-coredns-0-X, nettest-0-X, subctl-0-X
