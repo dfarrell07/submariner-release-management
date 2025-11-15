@@ -18,7 +18,7 @@ Scan Submariner components for CVEs in both downstream images and upstream sourc
 
 **Local:** `~/go/src/submariner-io/`
 
-**Workflows:** Repos with CVE workflows: cloud-prepare, shipyard, subctl (see CLAUDE.md on devel branch)
+**Workflows:** Each repo's CLAUDE.md (on devel branch) points to CVE fix workflow
 
 ## Done when
 
@@ -59,4 +59,4 @@ jq '[.vulnerabilities | to_entries[] | .value.normalized_severity] | group_by(.)
 
 All repos (including library-only admiral and cloud-prepare) should have clean CVE scans.
 
-**Check:** For repos with CVE workflows (cloud-prepare, shipyard, subctl), verify workflows pass without requiring updates. For other repos, manual CVE review as needed.
+**Check:** Each repo's CVE fix workflow (defined in repo's CLAUDE.md on devel branch) should pass without requiring updates
