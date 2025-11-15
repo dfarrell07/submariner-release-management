@@ -60,9 +60,3 @@ jq '[.vulnerabilities | to_entries[] | .value.normalized_severity] | group_by(.)
 Each component repo's CVE workflow should pass without requiring updates.
 
 **Check:** Each repo's CVE fix workflow (defined in repo's CLAUDE.md) reports clean scans
-
-### 3. FBC (File-Based Catalog) Scanning
-
-**TODO:** Add FBC CVE scanning workflow
-
-Check FBC container images for CVEs (both stage and prod catalogs)
