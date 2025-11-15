@@ -22,9 +22,11 @@ Scan Submariner components for CVEs in both downstream images and upstream sourc
 
 ## Done when
 
+Scan all components/repos below. Present summary table with CVE counts. User reviews and approves.
+
 ### 1. Downstream Image Scanning (Clair)
 
-Check built container images for CVEs flagged by Clair scan job.
+Check built container images for CVEs flagged by Clair scan job. Repeat for all 9 components.
 
 **Requires:** `oc login --web https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443/`
 
@@ -44,19 +46,8 @@ oras pull "${IMAGE_REPO}@${CLAIR_DIGEST}"
 jq '[.vulnerabilities | to_entries[] | .value.normalized_severity] | group_by(.) | map({severity: .[0], count: length})' clair-report-*.json
 ```
 
-**Check all 9 components:**
-- submariner-operator-0-X
-- submariner-bundle-0-X
-- submariner-gateway-0-X
-- submariner-globalnet-0-X
-- submariner-route-agent-0-X
-- lighthouse-agent-0-X
-- lighthouse-coredns-0-X
-- nettest-0-X
-- subctl-0-X
+**Components (9):** submariner-operator-0-X, submariner-bundle-0-X, submariner-gateway-0-X, submariner-globalnet-0-X, submariner-route-agent-0-X, lighthouse-agent-0-X, lighthouse-coredns-0-X, nettest-0-X, subctl-0-X
 
 ### 2. Upstream Source Code Scanning
 
-All repos (including library-only admiral and cloud-prepare) should have clean CVE scans.
-
-**Check:** Each repo's CVE fix workflow (defined in repo's CLAUDE.md on devel branch) should pass without requiring updates
+Run CVE workflow from each repo's CLAUDE.md (on devel branch). Report results. All repos including libraries should have clean scans.
