@@ -86,6 +86,34 @@ If this returns an issue key (e.g., "ACM-12345"), setup is working. If not, ask 
    - issues.fixed[]: All CVE issues + user-selected issues with source="issues.redhat.com"
    - cves[]: CVE key + mapped component from Part 1
 
+   **Format - issues.fixed[]**: Sort by ID, add section headers to distinguish CVE vs non-CVE:
+
+   ```yaml
+   issues:
+     fixed:
+       # CVE Issues (N):
+       - id: ACM-XXXXX
+         source: issues.redhat.com
+       # Non-CVE Issues (N):
+       - id: ACM-YYYYY
+         source: issues.redhat.com
+   ```
+
+   **Format - cves[]**: Sort by CVE key. Add verification for each CVE with Test/Output/Required. If CVE affects
+   multiple components, repeat key/component entries:
+
+   ```yaml
+   cves:
+     # CVE-YYYY-NNNNN (ACM-XXXXX, ACM-YYYYY): FIXED
+     #   Test: command to verify fix
+     #   Output: expected output showing fixed version
+     #   Required: minimum version needed
+     - key: CVE-YYYY-NNNNN
+       component: component-a-0-X
+     - key: CVE-YYYY-NNNNN
+       component: component-b-0-X
+   ```
+
 9. **Claude adds releaseNotes to stage YAML**
    - Read stage YAML from releases/0.X/stage/
    - Add spec.data.releaseNotes section, show for review
@@ -127,8 +155,11 @@ Mapping rules (replace `-0-X` with your version suffix):
 - `rhacm2/lighthouse-agent-rhel9` → `lighthouse-agent-0-X`
 - `lighthouse-coredns-container` → `lighthouse-coredns-0-X`
 - `lighthouse-agent-container` → `lighthouse-agent-0-X`
+- `rhacm2/submariner-addon-rhel9` → `submariner-addon-0-X`
 - `submariner-*-container` → `submariner-*-0-X`
 - `rhacm2/submariner-*-rhel9` → `submariner-*-0-X`
+- `nettest-container` → `nettest-0-X`
+- `subctl-container` → `subctl-0-X`
 
 **All CVE issues go into:**
 

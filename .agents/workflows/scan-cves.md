@@ -42,6 +42,8 @@ Scan all 9 components (replace 0-X with version, e.g., 0-21):
 - subctl-0-X
 - submariner-bundle-0-X (no Clair results expected)
 
+**Note:** submariner-addon is in a separate snapshot - scan separately if needed.
+
 Requires: `oc login --web https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443/`
 
 ```bash

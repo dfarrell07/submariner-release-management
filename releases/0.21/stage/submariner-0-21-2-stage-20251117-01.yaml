@@ -32,7 +32,9 @@ spec:
             source: issues.redhat.com
       cves:
         # CVE-2025-47907 (ACM-24534): TODO
-        #   Test: curl -s https://raw.githubusercontent.com/stolostron/submariner-addon/release-2.14/Dockerfile.konflux | grep -oP 'golang-builder:v\K[0-9.]+'
+        #   Test: curl -s https://raw.githubusercontent.com/stolostron/
+        #     submariner-addon/release-2.14/Dockerfile.konflux |
+        #     grep -oP 'golang-builder:v\K[0-9.]+'
         #   Output: 1.24.3
         #   Required: >= 1.24.6
         # CVE-2025-47950 (ACM-21728, ACM-21732): FIXED
