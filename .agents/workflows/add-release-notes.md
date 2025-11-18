@@ -86,6 +86,35 @@ If this returns an issue key (e.g., "ACM-12345"), setup is working. If not, ask 
    - issues.fixed[]: All CVE issues + user-selected issues with source="issues.redhat.com"
    - cves[]: CVE key + mapped component from Part 1
 
+### Release Notes Format
+
+**issues.fixed[]**: Sort by ID, add section headers to distinguish CVE vs non-CVE:
+
+```yaml
+issues:
+  fixed:
+    # CVE Issues (N):
+    - id: ACM-XXXXX
+      source: issues.redhat.com
+    # Non-CVE Issues (N):
+    - id: ACM-YYYYY
+      source: issues.redhat.com
+```
+
+**cves[]**: Sort by CVE key. Add verification for each CVE with Test/Output/Required. If CVE affects multiple components, repeat key/component entries:
+
+```yaml
+cves:
+  # CVE-YYYY-NNNNN (ACM-XXXXX, ACM-YYYYY): FIXED
+  #   Test: command to verify fix
+  #   Output: expected output showing fixed version
+  #   Required: minimum version needed
+  - key: CVE-YYYY-NNNNN
+    component: component-a-0-X
+  - key: CVE-YYYY-NNNNN
+    component: component-b-0-X
+```
+
 9. **Claude adds releaseNotes to stage YAML**
    - Read stage YAML from releases/0.X/stage/
    - Add spec.data.releaseNotes section, show for review

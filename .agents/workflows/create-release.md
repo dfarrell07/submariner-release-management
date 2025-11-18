@@ -27,7 +27,7 @@ Look for snapshots where all tests show `"status": "TestPassed"`.
 ### Creating Release YAML
 
 1. Copy existing stage YAML
-2. Update `metadata.name` and `spec.snapshot`
+2. Update `metadata.name` and `spec.snapshot` (use `TODO` as placeholder if snapshot not ready)
 3. Remove `spec.data.releaseNotes` section if present (from copied YAML)
 4. `make test-remote` then `make apply FILE=...`
 5. `make watch NAME=...`
