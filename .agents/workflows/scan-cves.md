@@ -20,6 +20,18 @@ Run CVE workflow (from each repo's CLAUDE.md on devel) on release-0.X branch for
 
 **TODO:** Update RPM lockfiles to fix RPM package CVEs.
 
+### Addon Go Toolchain
+
+Fix Go toolchain CVEs by updating `Dockerfile.konflux` builder image.
+
+**Repo:** <https://github.com/stolostron/submariner-addon>
+**Local:** `~/go/src/stolostron/submariner-addon`
+
+```bash
+skopeo list-tags docker://brew.registry.redhat.io/rh-osbs/openshift-golang-builder | \
+  jq -r '.Tags[] | select(contains("el9"))' | sort -Vr | head -10
+```
+
 ## Done When
 
 All components/repos scanned. CVE report presented (sorted by severity). User triages and approves.
