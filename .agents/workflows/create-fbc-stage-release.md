@@ -48,9 +48,9 @@ git add releases/fbc/
 git commit -m "Add FBC stage releases for 0.21.2"
 ```
 
-## Applying Releases
+## Apply to Cluster
 
-For each YAML:
+User runs for each YAML:
 
 ```bash
 make test-remote FILE=releases/fbc/4-20/stage/submariner-fbc-4-20-stage-20251119-01.yaml
