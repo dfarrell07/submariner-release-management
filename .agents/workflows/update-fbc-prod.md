@@ -1,17 +1,22 @@
 # Update FBC with Prod Release
 
-**When:** Y-stream (0.20 → 0.21) and Z-stream (0.20.1 → 0.20.2), after prod component release (Step 13)
-
-**Note:** This step may not be needed - prod FBC releases (Step 15) use same catalog/snapshots as stage.
+**When:** NOT NEEDED - prod FBC releases reuse stage catalog
 
 ## Process
 
-**Current approach:** Prod FBC releases reuse stage catalog (same bundle, same snapshots).
+This step is **skipped**. Prod FBC releases (Step 15) use the same catalog and snapshots as stage.
 
-**Alternative approach:** Update prod catalog separately (would require different snapshots).
+**Why:** FBC catalog contains the bundle. Stage and prod ReleasePlans deploy the same catalog to different registries.
+
+**Workflow:**
+
+1. Step 8: Component stage release produces bundle
+2. Step 9: FBC catalog updated with bundle
+3. Step 10: FBC stage releases use updated catalog
+4. Step 11: QE approves stage releases
+5. **Step 14: SKIP** (no catalog update needed)
+6. Step 15: FBC prod releases copy stage (same catalog, same snapshots)
 
 ## Done When
 
-Decision made: reuse stage catalog (recommended) or update prod catalog separately.
-
-**TODO:** Clarify if prod catalog needs separate update or reuses stage catalog.
+Skipped - proceed directly to Step 15.

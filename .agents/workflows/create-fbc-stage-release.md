@@ -58,7 +58,8 @@ Look for snapshots where **both** tests pass:
 - `submariner-fbc-standard-4-X`: TestPassed
 - `submariner-fbc-operator-4-X`: TestPassed
 
-**Note:** Use snapshots from last 7 days. Older OCP versions (4-14, 4-15) may have no recent snapshots (EOL) - skip them.
+**Important:** Use snapshots created AFTER Step 9 catalog update (should be within hours, not days).
+Older OCP versions (4-14, 4-15) may have no recent snapshots (EOL) - skip them.
 
 ## Creating Release YAMLs
 
@@ -144,12 +145,27 @@ git add releases/fbc/
 git commit -m "Add FBC stage releases for 0.21.2 (OCP 4-16 through 4-20)"
 ```
 
+## Verification
+
+Before creating releases, verify catalog contains new bundle:
+
+```bash
+# Check FBC repo for bundle reference (adjust version)
+cd ~/konflux/submariner-operator-fbc
+git log --oneline -5
+# Should show recent commit adding bundle from Step 8
+
+# Verify snapshot has updated catalog
+SNAPSHOT="submariner-fbc-4-20-xxxxx"  # Use actual snapshot
+oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[0].containerImage}'
+# Compare timestamp with Step 9 catalog update
+```
+
 ## Done When
 
 - Release YAMLs created for all active OCP versions with recent snapshots (currently: 4-16 through 4-20)
 - All releases applied successfully to cluster
 - All releases tracked in git
-- Catalog verified to contain new bundle (check FBC repo)
 - Verification:
 
 ```bash
