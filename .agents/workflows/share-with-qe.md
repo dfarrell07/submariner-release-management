@@ -6,7 +6,7 @@
 
 **TODO:** Document Jira workflow for sharing FBC stage releases with QE.
 
-QE installs via FBC (5 OCP versions: 4-16 through 4-20), which includes component bundles from Step 8.
+QE installs via FBC (5 OCP versions: 4-16 through 4-20), which includes component bundles from the stage release (Step 10).
 
 ## Done When
 

@@ -10,7 +10,7 @@ Create Release CRs for each OCP version using snapshots from Step 11.
 
 **Repo:** `~/konflux/submariner-release-management`
 
-**Output:** `releases/fbc/4-X/stage/`
+**Output:** `releases/fbc/4-XX/stage/`
 
 **Note:** FBC releases omit `spec.data.releaseNotes` (inherited from ReleasePlan).
 
@@ -54,17 +54,13 @@ git add releases/fbc/
 git commit -s -m "Add FBC stage releases"
 ```
 
-User reviews commit, then pushes:
-
-```bash
-git push
-```
+User reviews commit, then pushes.
 
 ## Done When
 
-FBC stage YAMLs created and committed. Ready for Step 13 to apply to cluster.
+FBC stage YAMLs created, committed, and pushed. Ready for Step 13 to apply to cluster.
 
 ```bash
-# Check files (expect: 4-16 through 4-20)
-ls -1 releases/fbc/*/stage/*.yaml
+# Verify files pushed to remote (expect: 4-16 through 4-20)
+git ls-tree -r --name-only HEAD releases/fbc/*/stage/*.yaml
 ```

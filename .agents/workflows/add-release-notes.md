@@ -55,13 +55,13 @@ If this returns an issue key (e.g., "ACM-12345"), setup is working. If not, ask 
    - Rationale: Issues already fixed/noted shouldn't appear in subsequent releases
 
 4. **Claude checks downstream release dates** at <https://catalog.redhat.com/en/software/containers/rhacm2/submariner-rhel9-operator/65bd4446f4d2cf102701785a/history>
-   - For Z-stream (0.21.2): Find previous 0.21.x release date (use as timeframe start in Step 5)
+   - For Z-stream (0.21.2): Find previous 0.21.x release date (use as timeframe start in workflow step 5)
    - For Y-stream (0.21.0): No previous 0.21.x exists, skip timeframe filtering
    - Timeframe only applies to non-CVE issues (CVEs included regardless of date)
 
 5. **Claude presents filtered results**
    - Run Part 1 (CVEs) and Part 2 (other issues) queries
-   - Exclude issues from Step 3 existing list
+   - Exclude issues from workflow step 3 existing list
    - Show CVEs with component mapping (all included)
    - Show other issues with dates, note timeframe (e.g., "Since v0.21.0 on Aug 14")
 
@@ -116,7 +116,7 @@ If this returns an issue key (e.g., "ACM-12345"), setup is working. If not, ask 
    - Read stage YAML from releases/0.X/stage/
    - Add spec.data.releaseNotes section, show for review
 
-10. **Claude commits and pushes stage YAML**
+10. **Claude commits stage YAML**
    - Commit with release notes
    - User reviews and pushes
 
@@ -124,7 +124,7 @@ If this returns an issue key (e.g., "ACM-12345"), setup is working. If not, ask 
 
 **CVEs are what the release closes - all must be included.**
 
-**Note:** Filter query results to exclude issues already listed in Step 3 (existing releases).
+**Note:** Filter query results to exclude issues already listed in workflow step 3 (existing releases).
 
 **Note:** Adjust versions for your release. First, find existing fixVersion values:
 
@@ -187,7 +187,7 @@ Mapping rules (replace `-0-X` with your version suffix):
 
 **Other issues are manually managed - user picks what's release-note worthy.**
 
-**Note:** Filter query results to exclude issues already listed in Step 3 (existing releases).
+**Note:** Filter query results to exclude issues already listed in workflow step 3 (existing releases).
 
 **Note:** Adjust versions for your release (same as Part 1):
 
@@ -230,3 +230,8 @@ source ~/.zshrc && jira issue list --raw -q 'project=ACM AND (text ~ submariner 
 ## Done When
 
 Stage YAML with complete release notes committed and pushed. Ready for Step 10 to apply to cluster.
+
+```bash
+# Verify file pushed to remote
+git ls-tree -r --name-only HEAD releases/0.X/stage/submariner-0-X-Y-stage-*.yaml
+```

@@ -18,8 +18,8 @@ cp releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml \
    releases/fbc/4-XX/prod/submariner-fbc-4-XX-prod-YYYYMMDD-01.yaml
 
 # Edit: change only these 2 fields
-#   metadata.name: stage-YYYYMMDD-01 → prod-YYYYMMDD-01
-#   spec.releasePlan: stage-4-XX → prod-4-XX
+#   metadata.name: submariner-fbc-4-XX-stage-YYYYMMDD-01 → submariner-fbc-4-XX-prod-YYYYMMDD-01
+#   spec.releasePlan: submariner-fbc-release-plan-stage-4-XX → submariner-fbc-release-plan-prod-4-XX
 # Keep spec.snapshot identical
 ```
 
@@ -30,17 +30,13 @@ git add releases/fbc/
 git commit -s -m "Add FBC prod releases"
 ```
 
-User reviews commit, then pushes:
-
-```bash
-git push
-```
+User reviews commit, then pushes.
 
 ## Done When
 
-FBC prod YAMLs created and committed. Ready for Step 18 to apply to cluster.
+FBC prod YAMLs created, committed, and pushed. Ready for Step 18 to apply to cluster.
 
 ```bash
-# Check files (expect: 4-16 through 4-20)
-ls -1 releases/fbc/*/prod/*.yaml
+# Verify files pushed to remote (expect: 4-16 through 4-20)
+git ls-tree -r --name-only HEAD releases/fbc/*/prod/*.yaml
 ```

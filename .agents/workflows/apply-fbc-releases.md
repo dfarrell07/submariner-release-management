@@ -31,9 +31,9 @@ Replace `4-XX` with OCP version and `YYYYMMDD` with date from create step.
 All FBC releases running and completed successfully.
 
 ```bash
-# Verify all releases
-oc get releases -n submariner-tenant | grep "fbc.*{stage,prod}" | sort
+# Verify all releases on cluster
+oc get releases -n submariner-tenant | grep -E "fbc.*(stage|prod)" | sort
 
-# Check files match (expect: 4-16 through 4-20)
-ls -1 releases/fbc/*/{stage,prod}/*.yaml
+# Verify files in repo (expect: 10 = 5 OCP versions × 2 environments)
+git ls-tree -r --name-only HEAD releases/fbc/ | grep -E "(stage|prod)" | wc -l
 ```

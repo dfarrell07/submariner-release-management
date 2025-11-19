@@ -43,4 +43,9 @@ Markdown: `npx markdownlint-cli2 "**/*.md"`
 
 ## Done When
 
-Base stage YAML created and committed. Step 9 will add notes, then Step 10 will apply.
+Base stage YAML created, committed, and pushed. Step 9 will add notes and commit again, then Step 10 will apply.
+
+```bash
+# Verify file pushed to remote
+git ls-tree -r --name-only HEAD releases/0.X/stage/submariner-0-X-Y-stage-*.yaml
+```
