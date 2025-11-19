@@ -10,10 +10,10 @@ Copy stage YAMLs, change 2 fields, deploy to production.
 
 ## Creating Prod YAMLs
 
-For each OCP version:
+Agent creates prod YAML for each OCP version (4-16 through 4-20):
 
 ```bash
-# Copy stage YAML
+# For each version (4-16, 4-17, 4-18, 4-19, 4-20):
 cp releases/fbc/4-20/stage/submariner-fbc-4-20-stage-20251119-01.yaml \
    releases/fbc/4-20/prod/submariner-fbc-4-20-prod-20251119-01.yaml
 
@@ -54,12 +54,20 @@ git push
 
 ## Apply to Cluster
 
-Agent provides user with commands to run for each YAML:
+Agent provides user with commands for all created YAMLs (4-16 through 4-20):
 
 ```bash
-make test-remote FILE=releases/fbc/4-20/prod/submariner-fbc-4-20-prod-20251119-01.yaml
-make apply FILE=releases/fbc/4-20/prod/submariner-fbc-4-20-prod-20251119-01.yaml
-make watch NAME=submariner-fbc-4-20-prod-20251119-01
+# For 4-16:
+make test-remote FILE=releases/fbc/4-16/prod/submariner-fbc-4-16-prod-20251119-01.yaml
+make apply FILE=releases/fbc/4-16/prod/submariner-fbc-4-16-prod-20251119-01.yaml
+make watch NAME=submariner-fbc-4-16-prod-20251119-01
+
+# For 4-17:
+make test-remote FILE=releases/fbc/4-17/prod/submariner-fbc-4-17-prod-20251119-01.yaml
+make apply FILE=releases/fbc/4-17/prod/submariner-fbc-4-17-prod-20251119-01.yaml
+make watch NAME=submariner-fbc-4-17-prod-20251119-01
+
+# (... continue for 4-18, 4-19, 4-20)
 ```
 
 ## Done When

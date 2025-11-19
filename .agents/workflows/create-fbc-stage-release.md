@@ -16,7 +16,7 @@ Create Release CRs for each OCP version using snapshots from Step 9.
 
 ## Creating Release YAMLs
 
-For each OCP version with a Step 9 snapshot:
+Agent creates YAML for each OCP version (4-16 through 4-20) with Step 9 snapshot:
 
 ```yaml
 ---
@@ -32,14 +32,14 @@ spec:
   snapshot: submariner-fbc-4-20-xxxxx  # From Step 9
 ```
 
-**Replace:**
+**For each version, replace:**
 
-- `4-20` → actual OCP version
+- `4-20` → actual OCP version (4-16, 4-17, 4-18, 4-19, 4-20)
 - `20251119` → current date
-- `xxxxx` → snapshot from Step 9
-- All OCP versions use `-01` suffix (separate releases)
+- `xxxxx` → snapshot from Step 9 for that OCP version
+- All use `-01` suffix
 
-**Save to:** `releases/fbc/4-20/stage/submariner-fbc-4-20-stage-20251119-01.yaml`
+**Save to:** `releases/fbc/4-{16,17,18,19,20}/stage/submariner-fbc-4-XX-stage-20251119-01.yaml`
 
 ## Commit
 
@@ -56,12 +56,20 @@ git push
 
 ## Apply to Cluster
 
-Agent provides user with commands to run for each YAML:
+Agent provides user with commands for all created YAMLs (4-16 through 4-20):
 
 ```bash
-make test-remote FILE=releases/fbc/4-20/stage/submariner-fbc-4-20-stage-20251119-01.yaml
-make apply FILE=releases/fbc/4-20/stage/submariner-fbc-4-20-stage-20251119-01.yaml
-make watch NAME=submariner-fbc-4-20-stage-20251119-01
+# For 4-16:
+make test-remote FILE=releases/fbc/4-16/stage/submariner-fbc-4-16-stage-20251119-01.yaml
+make apply FILE=releases/fbc/4-16/stage/submariner-fbc-4-16-stage-20251119-01.yaml
+make watch NAME=submariner-fbc-4-16-stage-20251119-01
+
+# For 4-17:
+make test-remote FILE=releases/fbc/4-17/stage/submariner-fbc-4-17-stage-20251119-01.yaml
+make apply FILE=releases/fbc/4-17/stage/submariner-fbc-4-17-stage-20251119-01.yaml
+make watch NAME=submariner-fbc-4-17-stage-20251119-01
+
+# (... continue for 4-18, 4-19, 4-20)
 ```
 
 ## Done When
