@@ -1,12 +1,10 @@
-# Add or Verify Release Notes
+# Add Release Notes
 
-**When:** After Step 11, during QE testing process
+**When:** After creating stage release (Step 8)
 
 ## Process
 
-Add complete release notes to stage YAML (if not already present) or verify existing notes. QE verifies both code and release notes together.
-
-**Note:** Release notes can be added in Step 8 (when creating stage) or Step 12 (during QE testing). This workflow documents how to create them.
+Add complete release notes to stage YAML. QE verifies both code and release notes together.
 
 **Submariner ↔ ACM versions:** 0.X → 2.(X-7) (e.g., 0.20 → 2.13, 0.21 → 2.14)
 
@@ -118,7 +116,9 @@ If this returns an issue key (e.g., "ACM-12345"), setup is working. If not, ask 
    - Read stage YAML from releases/0.X/stage/
    - Add spec.data.releaseNotes section, show for review
 
-10. **Claude commits stage YAML** with release notes
+10. **Claude commits and pushes stage YAML**
+   - Commit with release notes
+   - User reviews and pushes
 
 ### Part 1: CVEs (Automatic - ALL go in release)
 
@@ -229,4 +229,4 @@ source ~/.zshrc && jira issue list --raw -q 'project=ACM AND (text ~ submariner 
 
 ## Done When
 
-**TODO:** Add verification that release notes added to stage YAML and committed.
+Stage YAML with complete release notes committed and pushed. Ready for Step 10 to apply to cluster.

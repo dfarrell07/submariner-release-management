@@ -1,6 +1,6 @@
-# Create FBC Prod Release
+# Create FBC Prod Releases
 
-**When:** After QE approval (following Step 12)
+**When:** After QE approval (following Step 14)
 
 ## Process
 
@@ -36,22 +36,11 @@ User reviews commit, then pushes:
 git push
 ```
 
-## Apply to Cluster
-
-Agent provides user with commands for each created YAML file:
-
-```bash
-make test-remote FILE=releases/fbc/4-XX/prod/submariner-fbc-4-XX-prod-YYYYMMDD-01.yaml
-make apply FILE=releases/fbc/4-XX/prod/submariner-fbc-4-XX-prod-YYYYMMDD-01.yaml
-make watch NAME=submariner-fbc-4-XX-prod-YYYYMMDD-01
-```
-
 ## Done When
 
-```bash
-# Check cluster
-oc get releases -n submariner-tenant | grep "fbc.*prod" | sort
+FBC prod YAMLs created and committed. Ready for Step 18 to apply to cluster.
 
+```bash
 # Check files (expect: 4-16 through 4-20)
 ls -1 releases/fbc/*/prod/*.yaml
 ```

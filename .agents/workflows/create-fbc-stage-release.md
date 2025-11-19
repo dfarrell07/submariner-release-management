@@ -1,12 +1,12 @@
-# Create FBC Stage Release
+# Create FBC Stage Releases
 
-**When:** After FBC catalog updated (Step 9)
+**When:** After FBC catalog updated (Step 11)
 
-**Prerequisite:** Step 9 complete with snapshot names recorded
+**Prerequisite:** Step 11 complete with snapshot names recorded
 
 ## Process
 
-Create Release CRs for each OCP version using snapshots from Step 9.
+Create Release CRs for each OCP version using snapshots from Step 11.
 
 **Repo:** `~/konflux/submariner-release-management`
 
@@ -16,7 +16,7 @@ Create Release CRs for each OCP version using snapshots from Step 9.
 
 ## Creating Release YAMLs
 
-Get snapshots from Step 9, or look up recent passing snapshots:
+Get snapshots from Step 11, or look up recent passing snapshots:
 
 ```bash
 # Find recent FBC snapshots (within last ~5 days)
@@ -40,7 +40,7 @@ metadata:
     release.appstudio.openshift.io/author: 'dfarrell07'
 spec:
   releasePlan: submariner-fbc-release-plan-stage-4-XX
-  snapshot: submariner-fbc-4-XX-xxxxx  # From Step 9
+  snapshot: submariner-fbc-4-XX-xxxxx  # From Step 11
 ```
 
 Replace `4-XX` with OCP version (4-16, 4-17, 4-18, 4-19, 4-20), `YYYYMMDD` with today's date,
@@ -60,22 +60,11 @@ User reviews commit, then pushes:
 git push
 ```
 
-## Apply to Cluster
-
-Agent provides user with commands for each created YAML file:
-
-```bash
-make test-remote FILE=releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml
-make apply FILE=releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml
-make watch NAME=submariner-fbc-4-XX-stage-YYYYMMDD-01
-```
-
 ## Done When
 
-```bash
-# Check cluster
-oc get releases -n submariner-tenant | grep "fbc.*stage" | sort
+FBC stage YAMLs created and committed. Ready for Step 13 to apply to cluster.
 
-# Check files (expect: 4-16 through 4-20, skip EOL versions)
+```bash
+# Check files (expect: 4-16 through 4-20)
 ls -1 releases/fbc/*/stage/*.yaml
 ```
