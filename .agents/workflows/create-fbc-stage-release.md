@@ -23,23 +23,22 @@ Agent creates YAML for each OCP version (4-16 through 4-20) with Step 9 snapshot
 apiVersion: appstudio.redhat.com/v1alpha1
 kind: Release
 metadata:
-  name: submariner-fbc-4-20-stage-20251119-01
+  name: submariner-fbc-4-XX-stage-YYYYMMDD-01
   namespace: submariner-tenant
   labels:
     release.appstudio.openshift.io/author: 'dfarrell07'
 spec:
-  releasePlan: submariner-fbc-release-plan-stage-4-20
-  snapshot: submariner-fbc-4-20-xxxxx  # From Step 9
+  releasePlan: submariner-fbc-release-plan-stage-4-XX
+  snapshot: submariner-fbc-4-XX-xxxxx  # From Step 9
 ```
 
 **For each version, replace:**
 
-- `4-20` → actual OCP version (4-16, 4-17, 4-18, 4-19, 4-20)
-- `20251119` → current date
+- `4-XX` → OCP version (4-16, 4-17, 4-18, 4-19, 4-20)
+- `YYYYMMDD` → current date
 - `xxxxx` → snapshot from Step 9 for that OCP version
-- All use `-01` suffix
 
-**Save to:** `releases/fbc/4-{16,17,18,19,20}/stage/submariner-fbc-4-XX-stage-20251119-01.yaml`
+**Save to:** `releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml`
 
 ## Commit
 
