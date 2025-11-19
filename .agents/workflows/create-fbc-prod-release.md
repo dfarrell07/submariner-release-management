@@ -34,9 +34,9 @@ User reviews commit, then pushes.
 
 ## Done When
 
-FBC prod YAMLs created and committed. Ready for Step 18 to apply to cluster.
+FBC prod YAMLs created, committed, and pushed. Ready for Step 18 to apply to cluster.
 
 ```bash
-# Check files (expect: 4-16 through 4-20)
-ls -1 releases/fbc/*/prod/*.yaml
+# Verify files pushed to remote (expect: 4-16 through 4-20)
+git ls-tree -r --name-only HEAD releases/fbc/*/prod/*.yaml
 ```

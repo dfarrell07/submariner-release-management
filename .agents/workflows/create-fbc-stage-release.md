@@ -58,9 +58,9 @@ User reviews commit, then pushes.
 
 ## Done When
 
-FBC stage YAMLs created and committed. Ready for Step 13 to apply to cluster.
+FBC stage YAMLs created, committed, and pushed. Ready for Step 13 to apply to cluster.
 
 ```bash
-# Check files (expect: 4-16 through 4-20)
-ls -1 releases/fbc/*/stage/*.yaml
+# Verify files pushed to remote (expect: 4-16 through 4-20)
+git ls-tree -r --name-only HEAD releases/fbc/*/stage/*.yaml
 ```
