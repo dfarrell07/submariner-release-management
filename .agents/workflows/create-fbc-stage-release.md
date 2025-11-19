@@ -32,13 +32,9 @@ spec:
   snapshot: submariner-fbc-4-XX-xxxxx  # From Step 9
 ```
 
-**For each version, replace:**
-
-- `4-XX` → OCP version (4-16, 4-17, 4-18, 4-19, 4-20)
-- `YYYYMMDD` → current date
-- `xxxxx` → snapshot from Step 9 for that OCP version
-
-**Save to:** `releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml`
+Replace `4-XX` with OCP version (4-16, 4-17, 4-18, 4-19, 4-20), `YYYYMMDD` with date,
+`xxxxx` with Step 9 snapshot for that version. Save to:
+`releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml`
 
 ## Commit
 

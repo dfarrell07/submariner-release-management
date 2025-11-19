@@ -23,22 +23,6 @@ cp releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml \
 # Keep spec.snapshot identical
 ```
 
-**Example result:**
-
-```yaml
----
-apiVersion: appstudio.redhat.com/v1alpha1
-kind: Release
-metadata:
-  name: submariner-fbc-4-XX-prod-YYYYMMDD-01  # Changed
-  namespace: submariner-tenant
-  labels:
-    release.appstudio.openshift.io/author: 'dfarrell07'
-spec:
-  releasePlan: submariner-fbc-release-plan-prod-4-XX  # Changed
-  snapshot: submariner-fbc-4-XX-xxxxx  # Same as stage
-```
-
 ## Commit
 
 ```bash
