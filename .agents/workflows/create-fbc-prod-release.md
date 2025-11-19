@@ -30,11 +30,7 @@ git add releases/fbc/
 git commit -s -m "Add FBC prod releases"
 ```
 
-User reviews commit, then pushes:
-
-```bash
-git push
-```
+User reviews commit, then pushes.
 
 ## Done When
 

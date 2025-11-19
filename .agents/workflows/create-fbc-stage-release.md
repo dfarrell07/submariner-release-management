@@ -54,11 +54,7 @@ git add releases/fbc/
 git commit -s -m "Add FBC stage releases"
 ```
 
-User reviews commit, then pushes:
-
-```bash
-git push
-```
+User reviews commit, then pushes.
 
 ## Done When
 
