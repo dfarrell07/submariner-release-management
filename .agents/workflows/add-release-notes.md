@@ -230,3 +230,8 @@ source ~/.zshrc && jira issue list --raw -q 'project=ACM AND (text ~ submariner 
 ## Done When
 
 Stage YAML with complete release notes committed and pushed. Ready for Step 10 to apply to cluster.
+
+```bash
+# Verify file pushed to remote
+git ls-tree -r --name-only HEAD releases/0.X/stage/submariner-0-X-Y-stage-*.yaml
+```
