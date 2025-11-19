@@ -54,7 +54,7 @@ git push
 
 ## Apply to Cluster
 
-User runs for each YAML:
+User runs for each YAML (agent: do NOT run these commands):
 
 ```bash
 make test-remote FILE=releases/fbc/4-20/prod/submariner-fbc-4-20-prod-20251119-01.yaml
