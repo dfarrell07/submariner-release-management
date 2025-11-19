@@ -4,7 +4,7 @@
 
 ## Process
 
-Copy stage YAMLs, change 2 fields, deploy to production.
+Create production Release CRs by copying stage YAMLs and changing 2 fields.
 
 **Repo:** `~/konflux/submariner-release-management`
 
