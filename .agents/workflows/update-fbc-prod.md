@@ -1,20 +1,17 @@
 # Update FBC with Prod Release
 
-**When:** Y-stream (0.20 → 0.21) and Z-stream (0.20.1 → 0.20.2), after prod release completes
+**When:** Y-stream (0.20 → 0.21) and Z-stream (0.20.1 → 0.20.2), after prod component release (Step 13)
+
+**Note:** This step may not be needed - prod FBC releases (Step 15) use same catalog/snapshots as stage.
 
 ## Process
 
-Add bundle to File-Based Catalog.
+**Current approach:** Prod FBC releases reuse stage catalog (same bundle, same snapshots).
 
-**Repo:** <https://github.com/stolostron/submariner-operator-fbc>
-**Local:** `~/konflux/submariner-operator-fbc`
-
-**Workflow:** README.md in that repo (`make add-bundle`)
-
-**TODO:** `make add-bundle` doesn't work - templates edited manually.
-
-**TODO:** Add `.agents/workflows/update-catalog.md` to FBC repo with actual workflow.
+**Alternative approach:** Update prod catalog separately (would require different snapshots).
 
 ## Done When
 
-**TODO:** Add verification commands for updated FBC catalog.
+Decision made: reuse stage catalog (recommended) or update prod catalog separately.
+
+**TODO:** Clarify if prod catalog needs separate update or reuses stage catalog.

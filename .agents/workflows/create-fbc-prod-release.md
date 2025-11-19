@@ -2,6 +2,8 @@
 
 **When:** Y-stream (0.20 → 0.21) and Z-stream (0.20.1 → 0.20.2), after QE approval of FBC stage releases
 
+**Prerequisite:** QE must approve stage releases (Step 11). Prod uses same catalog/snapshots as stage.
+
 ## Process
 
 Deploy tested FBC catalogs to production for all supported OpenShift versions.

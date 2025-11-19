@@ -1,6 +1,8 @@
 # Create FBC Stage Release
 
-**When:** Y-stream (0.20 → 0.21) and Z-stream (0.20.1 → 0.20.2), after FBC catalog updated with stage bundle
+**When:** Y-stream (0.20 → 0.21) and Z-stream (0.20.1 → 0.20.2), after FBC catalog updated with stage bundle (Step 9)
+
+**Prerequisite:** Step 9 (update-fbc-stage.md) must be completed first - catalog must contain new bundle before releasing.
 
 ## Process
 
@@ -56,7 +58,7 @@ Look for snapshots where **both** tests pass:
 - `submariner-fbc-standard-4-X`: TestPassed
 - `submariner-fbc-operator-4-X`: TestPassed
 
-**Note:** If no recent snapshots exist for an OCP version (e.g., 4-14, 4-15), it may be EOL - skip it.
+**Note:** Use snapshots from last 7 days. Older OCP versions (4-14, 4-15) may have no recent snapshots (EOL) - skip them.
 
 ## Creating Release YAMLs
 
@@ -86,7 +88,7 @@ spec:
 - Replace `4-X` with actual OCP version (e.g., `4-20`)
 - Replace `YYYYMMDD` with current date (e.g., `20251119`)
 - Replace `xxxxx` with actual snapshot ID
-- Use `-01` suffix (increment if multiple releases same day)
+- Use `-01` suffix (each OCP version is separate - all use -01 on same day)
 
 ### Example: OCP 4-20 Stage Release
 
@@ -144,9 +146,10 @@ git commit -m "Add FBC stage releases for 0.21.2 (OCP 4-16 through 4-20)"
 
 ## Done When
 
-- Release YAMLs created for all active OCP versions (currently: 4-16 through 4-20)
+- Release YAMLs created for all active OCP versions with recent snapshots (currently: 4-16 through 4-20)
 - All releases applied successfully to cluster
 - All releases tracked in git
+- Catalog verified to contain new bundle (check FBC repo)
 - Verification:
 
 ```bash

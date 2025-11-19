@@ -1,20 +1,29 @@
 # Update FBC with Stage Release
 
-**When:** Y-stream (0.20 → 0.21) and Z-stream (0.20.1 → 0.20.2), after stage release completes
+**When:** Y-stream (0.20 → 0.21) and Z-stream (0.20.1 → 0.20.2), after stage release completes (Step 8)
 
 ## Process
 
-Add bundle to File-Based Catalog.
+Update FBC catalog templates to include new bundle from stage release.
 
 **Repo:** <https://github.com/stolostron/submariner-operator-fbc>
 **Local:** `~/konflux/submariner-operator-fbc`
 
-**Workflow:** README.md in that repo (`make add-bundle`)
+**Current Method:** Manual template editing (documented in FBC repo README)
 
-**TODO:** `make add-bundle` doesn't work - templates edited manually.
+**Note:** `make add-bundle` is not functional - catalog templates must be edited directly.
 
-**TODO:** Add `.agents/workflows/update-catalog.md` to FBC repo with actual workflow.
+### Steps
+
+1. Get bundle image from stage release (Step 8)
+2. Update catalog templates in FBC repo for all OCP versions
+3. Verify catalog builds successfully
+4. Wait for FBC snapshots to rebuild with new bundle
 
 ## Done When
 
-**TODO:** Add verification commands for updated FBC catalog.
+- All OCP version catalogs updated (4-16 through 4-20)
+- New FBC snapshots exist with updated catalog
+- FBC snapshots pass tests (standard + operator scenarios)
+
+**TODO:** Add detailed catalog update commands to FBC repo `.agents/workflows/update-catalog.md`
