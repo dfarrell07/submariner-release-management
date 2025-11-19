@@ -22,6 +22,10 @@ Get snapshots from Step 11, or look up recent passing snapshots:
 # Find recent FBC snapshots (within last ~5 days)
 oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc" | tail -10
 
+# Verify snapshot creation time is AFTER Step 11 (catalog update)
+# Check when catalog was updated in FBC repo, ensure snapshots are newer
+oc get snapshot submariner-fbc-4-XX-xxxxx -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}'
+
 # Verify test status for each candidate snapshot
 oc get snapshot submariner-fbc-4-XX-xxxxx -n submariner-tenant -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}' | jq -r '.[] | "\(.scenario): \(.status)"'
 # Both tests must show: TestPassed
