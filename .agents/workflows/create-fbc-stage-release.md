@@ -36,30 +36,28 @@ oc get releaseplans -n submariner-tenant | grep fbc-release-plan-stage | awk '{p
 
 Should show: `submariner-fbc-release-plan-stage-4-14` through `submariner-fbc-release-plan-stage-4-20`
 
-### Find Latest Passing Snapshots
+### Find Snapshots from Step 9
 
-For each OCP version, find recent snapshots:
+**Use snapshot names recorded in Step 9 completion verification.**
+
+If you need to find them again:
 
 ```bash
 # Example for OCP 4-20
-oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc-4-20" | tail -5
+oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc-4-20" | tail -1
 ```
 
-Check test status for a snapshot:
+Verify snapshot passes both tests:
 
 ```bash
-SNAPSHOT="submariner-fbc-4-20-tbsd9"  # Replace with actual snapshot name
+SNAPSHOT="submariner-fbc-4-20-xxxxx"  # Use snapshot from Step 9
 oc get snapshot $SNAPSHOT -n submariner-tenant \
   -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}' | jq -r '.[] | "\(.scenario): \(.status)"'
+# Both must show: TestPassed
 ```
 
-Look for snapshots where **both** tests pass:
-
-- `submariner-fbc-standard-4-X`: TestPassed
-- `submariner-fbc-operator-4-X`: TestPassed
-
-**Important:** Use snapshots created AFTER Step 9 catalog update (should be within hours, not days).
-Older OCP versions (4-14, 4-15) may have no recent snapshots (EOL) - skip them.
+**Critical:** Only use snapshots verified in Step 9. These contain the updated catalog.
+Older OCP versions (4-14, 4-15) may have no Step 9 snapshots (EOL) - skip them.
 
 ## Creating Release YAMLs
 
@@ -143,22 +141,6 @@ After successful deployment, commit all FBC stage release YAMLs:
 ```bash
 git add releases/fbc/
 git commit -m "Add FBC stage releases for 0.21.2 (OCP 4-16 through 4-20)"
-```
-
-## Verification
-
-Before creating releases, verify catalog contains new bundle:
-
-```bash
-# Check FBC repo for bundle reference (adjust version)
-cd ~/konflux/submariner-operator-fbc
-git log --oneline -5
-# Should show recent commit adding bundle from Step 8
-
-# Verify snapshot has updated catalog
-SNAPSHOT="submariner-fbc-4-20-xxxxx"  # Use actual snapshot
-oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[0].containerImage}'
-# Compare timestamp with Step 9 catalog update
 ```
 
 ## Done When
