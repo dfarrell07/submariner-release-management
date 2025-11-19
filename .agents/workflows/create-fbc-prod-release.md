@@ -43,7 +43,7 @@ spec:
 
 ```bash
 git add releases/fbc/
-git commit -m "Add FBC prod releases for 0.21.2"
+git commit -m "Add FBC prod releases"
 ```
 
 User reviews commit, then pushes:
