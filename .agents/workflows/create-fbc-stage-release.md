@@ -46,6 +46,7 @@ spec:
 ```bash
 git add releases/fbc/
 git commit -m "Add FBC stage releases for 0.21.2"
+git push
 ```
 
 ## Apply to Cluster
