@@ -1,18 +1,70 @@
 # Create FBC Stage Release
 
-**When:** Y-stream (0.20 → 0.21) and Z-stream (0.20.1 → 0.20.2), after FBC updated with stage bundle
+**When:** After FBC catalog updated (Step 9)
+
+**Prerequisite:** Step 9 complete with snapshot names recorded
 
 ## Process
 
-Create stage release for FBC (File-Based Catalog).
+Create Release CRs for each OCP version using snapshots from Step 9.
 
-**Repo:** <https://github.com/stolostron/submariner-operator-fbc>
-**Local:** `~/konflux/submariner-operator-fbc`
+**Repo:** `~/konflux/submariner-release-management`
 
-**Workflow:** TBD
+**Output:** `releases/fbc/4-X/stage/`
 
-**TODO:** Add FBC release YAMLs to this repo, similar to `releases/` directory for downstream releases.
+**Note:** FBC releases omit `spec.data.releaseNotes` (inherited from ReleasePlan).
+
+## Creating Release YAMLs
+
+Agent creates YAML for each OCP version (4-16 through 4-20) with Step 9 snapshot:
+
+```yaml
+---
+apiVersion: appstudio.redhat.com/v1alpha1
+kind: Release
+metadata:
+  name: submariner-fbc-4-XX-stage-YYYYMMDD-01
+  namespace: submariner-tenant
+  labels:
+    release.appstudio.openshift.io/author: 'dfarrell07'
+spec:
+  releasePlan: submariner-fbc-release-plan-stage-4-XX
+  snapshot: submariner-fbc-4-XX-xxxxx  # From Step 9
+```
+
+Replace `4-XX` with OCP version (4-16, 4-17, 4-18, 4-19, 4-20), `YYYYMMDD` with date,
+`xxxxx` with Step 9 snapshot for that version. Save to:
+`releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml`
+
+## Commit
+
+```bash
+git add releases/fbc/
+git commit -m "Add FBC stage releases"
+```
+
+User reviews commit, then pushes:
+
+```bash
+git push
+```
+
+## Apply to Cluster
+
+Agent provides user with commands for each created YAML file:
+
+```bash
+make test-remote FILE=releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml
+make apply FILE=releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml
+make watch NAME=submariner-fbc-4-XX-stage-YYYYMMDD-01
+```
 
 ## Done When
 
-**TODO:** Add verification commands for completed FBC stage release.
+```bash
+# Check cluster
+oc get releases -n submariner-tenant | grep "fbc.*stage" | sort
+
+# Check files (expect: 4-16 through 4-20, skip EOL versions)
+ls -1 releases/fbc/*/stage/*.yaml
+```
