@@ -26,4 +26,9 @@ Create prod YAML with QE-verified release notes.
 
 ## Done When
 
-Prod YAML created and committed. Ready for Step 16 to apply to cluster.
+Prod YAML created, committed, and pushed. Ready for Step 16 to apply to cluster.
+
+```bash
+# Verify file pushed to remote
+git ls-tree -r --name-only HEAD releases/0.X/prod/submariner-0-X-Y-prod-*.yaml
+```

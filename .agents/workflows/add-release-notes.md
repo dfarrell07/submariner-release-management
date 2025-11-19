@@ -116,7 +116,7 @@ If this returns an issue key (e.g., "ACM-12345"), setup is working. If not, ask 
    - Read stage YAML from releases/0.X/stage/
    - Add spec.data.releaseNotes section, show for review
 
-10. **Claude commits and pushes stage YAML**
+10. **Claude commits stage YAML**
    - Commit with release notes
    - User reviews and pushes
 
