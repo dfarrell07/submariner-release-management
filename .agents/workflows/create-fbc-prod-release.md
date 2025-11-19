@@ -1,6 +1,6 @@
 # Create FBC Prod Releases
 
-**When:** After QE approval (following Step 14)
+**When:** After QE approval (Step 14 complete)
 
 ## Process
 
