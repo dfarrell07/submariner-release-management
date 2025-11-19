@@ -44,6 +44,11 @@ spec:
 ```bash
 git add releases/fbc/
 git commit -m "Add FBC prod releases for 0.21.2"
+```
+
+Review commit, then push:
+
+```bash
 git push
 ```
 
