@@ -54,7 +54,7 @@ git push
 
 ## Apply to Cluster
 
-Agent provides user with commands for all created YAMLs (4-16 through 4-20):
+Agent provides user with complete commands for all created YAMLs:
 
 ```bash
 # For 4-16:
@@ -67,7 +67,20 @@ make test-remote FILE=releases/fbc/4-17/prod/submariner-fbc-4-17-prod-20251119-0
 make apply FILE=releases/fbc/4-17/prod/submariner-fbc-4-17-prod-20251119-01.yaml
 make watch NAME=submariner-fbc-4-17-prod-20251119-01
 
-# (... continue for 4-18, 4-19, 4-20)
+# For 4-18:
+make test-remote FILE=releases/fbc/4-18/prod/submariner-fbc-4-18-prod-20251119-01.yaml
+make apply FILE=releases/fbc/4-18/prod/submariner-fbc-4-18-prod-20251119-01.yaml
+make watch NAME=submariner-fbc-4-18-prod-20251119-01
+
+# For 4-19:
+make test-remote FILE=releases/fbc/4-19/prod/submariner-fbc-4-19-prod-20251119-01.yaml
+make apply FILE=releases/fbc/4-19/prod/submariner-fbc-4-19-prod-20251119-01.yaml
+make watch NAME=submariner-fbc-4-19-prod-20251119-01
+
+# For 4-20:
+make test-remote FILE=releases/fbc/4-20/prod/submariner-fbc-4-20-prod-20251119-01.yaml
+make apply FILE=releases/fbc/4-20/prod/submariner-fbc-4-20-prod-20251119-01.yaml
+make watch NAME=submariner-fbc-4-20-prod-20251119-01
 ```
 
 ## Done When
