@@ -41,6 +41,13 @@ spec:
 
 **Save to:** `releases/fbc/4-20/stage/submariner-fbc-4-20-stage-20251119-01.yaml`
 
+## Commit
+
+```bash
+git add releases/fbc/
+git commit -m "Add FBC stage releases for 0.21.2"
+```
+
 ## Applying Releases
 
 For each YAML:
@@ -49,13 +56,6 @@ For each YAML:
 make test-remote FILE=releases/fbc/4-20/stage/submariner-fbc-4-20-stage-20251119-01.yaml
 make apply FILE=releases/fbc/4-20/stage/submariner-fbc-4-20-stage-20251119-01.yaml
 make watch NAME=submariner-fbc-4-20-stage-20251119-01
-```
-
-## Commit
-
-```bash
-git add releases/fbc/
-git commit -m "Add FBC stage releases for 0.21.2"
 ```
 
 ## Done When

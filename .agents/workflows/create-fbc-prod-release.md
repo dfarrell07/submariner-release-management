@@ -39,6 +39,13 @@ spec:
   snapshot: submariner-fbc-4-20-tbsd9  # Same as stage
 ```
 
+## Commit
+
+```bash
+git add releases/fbc/
+git commit -m "Add FBC prod releases for 0.21.2"
+```
+
 ## Applying Releases
 
 For each YAML:
@@ -47,13 +54,6 @@ For each YAML:
 make test-remote FILE=releases/fbc/4-20/prod/submariner-fbc-4-20-prod-20251119-01.yaml
 make apply FILE=releases/fbc/4-20/prod/submariner-fbc-4-20-prod-20251119-01.yaml
 make watch NAME=submariner-fbc-4-20-prod-20251119-01
-```
-
-## Commit
-
-```bash
-git add releases/fbc/
-git commit -m "Add FBC prod releases for 0.21.2"
 ```
 
 ## Done When
