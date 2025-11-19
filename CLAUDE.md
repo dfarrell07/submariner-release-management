@@ -54,7 +54,7 @@
 
 ## 14. Update FBC with Prod Release
 
-@.agents/workflows/update-fbc-prod.md
+**Skipped** - prod FBC releases reuse stage catalog (same snapshots)
 
 ## 15. Create FBC Prod Release
 
