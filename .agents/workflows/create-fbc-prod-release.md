@@ -54,33 +54,12 @@ git push
 
 ## Apply to Cluster
 
-Agent provides user with complete commands for all created YAMLs:
+Agent provides user with commands for each created YAML file:
 
 ```bash
-# For 4-16:
-make test-remote FILE=releases/fbc/4-16/prod/submariner-fbc-4-16-prod-20251119-01.yaml
-make apply FILE=releases/fbc/4-16/prod/submariner-fbc-4-16-prod-20251119-01.yaml
-make watch NAME=submariner-fbc-4-16-prod-20251119-01
-
-# For 4-17:
-make test-remote FILE=releases/fbc/4-17/prod/submariner-fbc-4-17-prod-20251119-01.yaml
-make apply FILE=releases/fbc/4-17/prod/submariner-fbc-4-17-prod-20251119-01.yaml
-make watch NAME=submariner-fbc-4-17-prod-20251119-01
-
-# For 4-18:
-make test-remote FILE=releases/fbc/4-18/prod/submariner-fbc-4-18-prod-20251119-01.yaml
-make apply FILE=releases/fbc/4-18/prod/submariner-fbc-4-18-prod-20251119-01.yaml
-make watch NAME=submariner-fbc-4-18-prod-20251119-01
-
-# For 4-19:
-make test-remote FILE=releases/fbc/4-19/prod/submariner-fbc-4-19-prod-20251119-01.yaml
-make apply FILE=releases/fbc/4-19/prod/submariner-fbc-4-19-prod-20251119-01.yaml
-make watch NAME=submariner-fbc-4-19-prod-20251119-01
-
-# For 4-20:
-make test-remote FILE=releases/fbc/4-20/prod/submariner-fbc-4-20-prod-20251119-01.yaml
-make apply FILE=releases/fbc/4-20/prod/submariner-fbc-4-20-prod-20251119-01.yaml
-make watch NAME=submariner-fbc-4-20-prod-20251119-01
+make test-remote FILE=releases/fbc/4-XX/prod/submariner-fbc-4-XX-prod-YYYYMMDD-01.yaml
+make apply FILE=releases/fbc/4-XX/prod/submariner-fbc-4-XX-prod-YYYYMMDD-01.yaml
+make watch NAME=submariner-fbc-4-XX-prod-YYYYMMDD-01
 ```
 
 ## Done When
