@@ -210,14 +210,25 @@ for VERSION in 16 17 18 19 20; do
 
   # Verify all tests passed
   TEST_STATUS=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}')
-  FAILED_TESTS=$(echo "$TEST_STATUS" | jq -r '.[] | select(.status != "TestPassed") | .scenario')
 
-  if [ -z "$FAILED_TESTS" ]; then
-    echo "✓ All tests passed"
-  else
-    echo "✗ ERROR: Tests failed:"
-    echo "$TEST_STATUS" | jq -r '.[] | "\(.scenario): \(.status)"'
+  if [ -z "$TEST_STATUS" ]; then
+    echo "✗ ERROR: No test status found"
     SNAPSHOTS_OK=false
+  else
+    # Validate JSON and check for failed tests
+    FAILED_TESTS=$(echo "$TEST_STATUS" | jq -r '.[] | select(.status != "TestPassed") | .scenario' 2>/dev/null)
+    JQ_EXIT=$?
+
+    if [ $JQ_EXIT -ne 0 ]; then
+      echo "✗ ERROR: Invalid test status JSON"
+      SNAPSHOTS_OK=false
+    elif [ -n "$FAILED_TESTS" ]; then
+      echo "✗ ERROR: Tests failed:"
+      echo "$TEST_STATUS" | jq -r '.[] | "\(.scenario): \(.status)"'
+      SNAPSHOTS_OK=false
+    else
+      echo "✓ All tests passed"
+    fi
   fi
 
   echo ""
