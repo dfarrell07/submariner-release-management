@@ -56,14 +56,16 @@ echo "=== Component SHA Verification ==="
 OP_CSV=$(curl -sf https://raw.githubusercontent.com/submariner-io/submariner-operator/release-0.X/bundle/manifests/submariner.clusterserviceversion.yaml)
 [ -z "$OP_CSV" ] && { echo "✗ ERROR: Failed to fetch operator CSV from GitHub"; exit 1; }
 
-cd ~/konflux/submariner-operator-fbc
+FBC_BUNDLE=$(curl -sf https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/main/catalog-4-20/bundles/bundle-v0.X.Y.yaml)
+[ -z "$FBC_BUNDLE" ] && { echo "✗ ERROR: Failed to fetch FBC bundle from GitHub"; exit 1; }
+
 MISMATCH=0
 for COMP in submariner-operator submariner-gateway submariner-globalnet submariner-route-agent lighthouse-agent lighthouse-coredns nettest; do
   case $COMP in submariner-route-agent) CSV=submariner-routeagent;; lighthouse-*|nettest) CSV=submariner-$COMP;; *) CSV=$COMP;; esac
 
   SNAP_SHA=$(oc get snapshot $COMP_SNAPSHOT -n submariner-tenant -o jsonpath="{.spec.components[?(@.name==\"${COMP}-0-X\")].containerImage}" | grep -oP 'sha256:\K[a-f0-9]+')
   OP_SHA=$(echo "$OP_CSV" | awk '/relatedImages:/,/selector:/' | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
-  FBC_SHA=$(awk '/relatedImages:/,/schema:/' catalog-4-20/bundles/bundle-v0.X.Y.yaml | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
+  FBC_SHA=$(echo "$FBC_BUNDLE" | awk '/relatedImages:/,/schema:/' | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
 
   [ -z "$SNAP_SHA" ] || [ -z "$OP_SHA" ] || [ -z "$FBC_SHA" ] && { echo "$COMP: ✗ SHA extraction failed"; ((MISMATCH++)); continue; }
   [ "$SNAP_SHA" != "$OP_SHA" ] || [ "$SNAP_SHA" != "$FBC_SHA" ] && { echo "$COMP: ✗ SHA mismatch (Snap:${SNAP_SHA:0:12} Op:${OP_SHA:0:12} FBC:${FBC_SHA:0:12})"; ((MISMATCH++)); continue; }
