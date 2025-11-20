@@ -123,6 +123,7 @@ Look up recent passing FBC snapshots (built automatically after Step 11):
 ```bash
 # Verify FBC snapshots (built after catalog update) are ready for release
 cd ~/konflux/submariner-operator-fbc
+CATALOG_UPDATE_TIME=$(git log -1 --format="%aI" catalog-4-20/bundles/bundle-v0.X.Y.yaml)
 C_SEC=$(date -d "$CATALOG_UPDATE_TIME" +%s 2>/dev/null)
 [ -z "$C_SEC" ] && { echo "✗ ERROR: Invalid catalog timestamp"; exit 1; }
 
