@@ -166,6 +166,12 @@ cd ~/konflux/submariner-release-management
 Look up recent passing FBC snapshots (built automatically after Step 11):
 
 ```bash
+# Get catalog update timestamp for snapshot age comparison
+cd ~/konflux/submariner-operator-fbc
+CATALOG_UPDATE_TIME=$(git log -1 --format="%aI" catalog-4-20/bundles/bundle-v0.X.Y.yaml)
+echo "Catalog updated: $CATALOG_UPDATE_TIME"
+cd ~/konflux/submariner-release-management
+
 # Find recent FBC snapshots (within last ~5 days)
 oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc" | tail -10
 
