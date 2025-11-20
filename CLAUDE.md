@@ -76,18 +76,14 @@
 
 @.agents/workflows/check-component-release.md
 
-## 17. Update FBC with Prod Bundle
-
-@.agents/workflows/update-fbc-prod.md
-
-## 18. Create FBC Prod Releases
+## 17. Create FBC Prod Releases
 
 @.agents/workflows/create-fbc-prod-release.md
 
-## 19. Apply FBC Prod Releases
+## 18. Apply FBC Prod Releases
 
 @.agents/workflows/apply-fbc-releases.md
 
-## 19b. Check FBC Prod Release Builds
+## 18b. Check FBC Prod Release Builds
 
 @.agents/workflows/check-fbc-releases.md

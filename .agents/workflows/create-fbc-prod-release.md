@@ -1,36 +1,14 @@
 # Create FBC Prod Releases
 
-**When:** After FBC catalog updated with prod bundle URL (Step 17 complete)
-
-## Prerequisites
-
-**IMPORTANT:** Step 17 (Update FBC with Prod Bundle) must complete first to generate new FBC snapshots with prod bundle URL.
-
-- FBC catalog template using registry.redhat.io URL (not quay.io)
-- New FBC snapshots created for all OCP versions (4-16 through 4-20)
-- All snapshots show TestPassed
+**When:** After QE approval (Step 14 complete)
 
 ## Process
 
-Create production Release CRs using new FBC snapshots (from Step 17).
+Create production Release CRs by copying stage YAMLs and changing 2 fields.
+
+**Key concept:** Prod FBC releases use SAME snapshots as stage. Catalog already has bundle with quay.io URL which works for both stage and prod (bundle is mirrored). Catalog update to registry.redhat.io URL happens much later when quay.io images are cleaned up (months after release).
 
 **Repo:** `~/konflux/submariner-release-management`
-
-## Get New FBC Snapshots
-
-Get snapshot names from Step 17 (created after catalog update):
-
-```bash
-# For each OCP version (4-16 through 4-20)
-for VERSION in 16 17 18 19 20; do
-  SNAPSHOT=$(oc get snapshots -n submariner-tenant \
-    --sort-by=.metadata.creationTimestamp \
-    | grep "^submariner-fbc-4-$VERSION" | tail -1 | awk '{print $1}')
-  echo "4-$VERSION: $SNAPSHOT"
-done
-```
-
-Record these snapshot names for creating prod YAMLs.
 
 ## Creating Prod YAMLs
 
@@ -41,13 +19,11 @@ Agent creates prod YAML for each OCP version (4-16 through 4-20):
 cp releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml \
    releases/fbc/4-XX/prod/submariner-fbc-4-XX-prod-YYYYMMDD-01.yaml
 
-# Edit 3 fields:
+# Edit 2 fields:
 #   metadata.name: submariner-fbc-4-XX-stage-YYYYMMDD-01 → submariner-fbc-4-XX-prod-YYYYMMDD-01
 #   spec.releasePlan: submariner-fbc-release-plan-stage-4-XX → submariner-fbc-release-plan-prod-4-XX
-#   spec.snapshot: submariner-fbc-4-XX-<old> → submariner-fbc-4-XX-<new-from-step-17>
+# Keep spec.snapshot identical (same as stage)
 ```
-
-**Note:** Snapshot must be the NEW one from Step 17 (with prod bundle URL), not the old stage snapshot.
 
 ## Commit
 
