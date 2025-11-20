@@ -323,5 +323,5 @@ FBC stage YAMLs created, committed, and pushed. Ready for Step 13 to apply to cl
 
 ```bash
 # Verify files pushed to remote (expect: 4-16 through 4-20)
-git ls-tree -r --name-only HEAD releases/fbc/*/stage/*.yaml
+git ls-tree -r --name-only origin/main releases/fbc/*/stage/*.yaml
 ```
