@@ -6,49 +6,116 @@
 
 Monitor FBC release pipeline executions for all OCP versions (4-16 through 4-20) and verify successful completion.
 
-**TODO:** Document detailed monitoring and troubleshooting workflow for FBC releases.
-
-## Monitor Pipelines
+## Check Build Status
 
 ```bash
-# Watch all FBC releases
+# Check all FBC stage releases (replace 'stage' with 'prod' for Step 18)
 for VERSION in 16 17 18 19 20; do
-  echo "=== Checking 4-$VERSION ==="
-  make watch NAME=submariner-fbc-4-$VERSION-{stage,prod}-YYYYMMDD-01
-done
+  RELEASE=$(oc get release -n submariner-tenant --no-headers | grep "submariner-fbc-4-$VERSION-stage" | tail -1 | awk '{print $1}')
+  [ -z "$RELEASE" ] && { echo "4-$VERSION: Not applied"; continue; }
 
-# TODO: Add command to monitor all in parallel or summary view
+  STATUS=$(oc get release "$RELEASE" -n submariner-tenant -o jsonpath='{.status.conditions[?(@.type=="Released")].status}')
+  REASON=$(oc get release "$RELEASE" -n submariner-tenant -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}')
+
+  echo "4-$VERSION: $STATUS ($REASON)"
+done
 ```
 
-## Verify Completion
+Expected: All show `True (Succeeded)`. If any show `False (Failed)` or `False (Progressing)`:
 
 ```bash
-# Check all FBC releases completed
-oc get releases -n submariner-tenant | grep "fbc.*{stage,prod}" | sort
-
-# For each release, verify completed status
-for VERSION in 16 17 18 19 20; do
-  STATUS=$(oc get release submariner-fbc-4-$VERSION-{stage,prod}-YYYYMMDD-01 -n submariner-tenant -o jsonpath='{.status.conditions[?(@.type=="Released")].status}')
-  echo "4-$VERSION: $STATUS"
-done
-# All should show: True
-
-# TODO: Add commands to verify:
-# - Index images built successfully
-# - IIB operations completed
-# - Catalogs published to target indices
+# Check failure details (replace 4-XX with failed version, YYYYMMDD with date)
+oc get release submariner-fbc-4-XX-stage-YYYYMMDD-01 -n submariner-tenant -o yaml | grep -A 30 "conditions:"
 ```
 
-## If Build Fails
+Infra failures can be retried. Code/config failures need investigation.
 
-If any FBC release pipeline fails and fixes are needed, rename the Release CR(s) with incremented sequence numbers:
+## Debug Failed Releases
+
+When a release shows `False (Failed)`, investigate systematically to determine if it's an infra failure (retry) or code issue (fix required).
+
+### 1. Get Full Conditions
 
 ```bash
-# Rename file(s)
-mv releases/fbc/4-XX/{stage,prod}/submariner-fbc-4-XX-{stage,prod}-YYYYMMDD-01.yaml \
-   releases/fbc/4-XX/{stage,prod}/submariner-fbc-4-XX-{stage,prod}-YYYYMMDD-02.yaml
+# Replace with actual failed release name
+RELEASE="submariner-fbc-4-XX-stage-YYYYMMDD-01"
 
-# Update metadata.name to match, fix issues, re-apply
+# View all conditions
+oc get release "$RELEASE" -n submariner-tenant -o jsonpath='{.status.conditions}' | jq '.[] | {type: .type, status: .status, reason: .reason, message: .message}'
+```
+
+Key conditions:
+- `Released`: Overall status
+- `ManagedPipelineProcessed`: Managed pipeline execution (most failures here)
+- `TenantPipelineProcessed`: Tenant pipeline execution
+
+### 2. Check Pipeline Task Details
+
+```bash
+# ManagedPipelineProcessed shows task counts
+oc get release "$RELEASE" -n submariner-tenant -o jsonpath='{.status.conditions[?(@.type=="ManagedPipelineProcessed")]}' | jq '.'
+```
+
+Example failure: `"message": "Tasks Completed: 6 (Failed: 1, Cancelled 0), Skipped: 11"`
+
+### 3. Get Konflux UI Log Link
+
+```bash
+# Extract log URL from annotations (opens in Konflux UI)
+oc get release "$RELEASE" -n submariner-tenant -o jsonpath='{.metadata.annotations.pac\.test\.appstudio\.openshift\.io/log-url}'
+```
+
+Opens pipeline run details in Konflux UI at `https://konflux-ui.apps.kflux-prd-rh02.0fk9.p1.openshiftapps.com/`.
+
+### 4. Compare Failed vs Successful
+
+```bash
+# Compare specs (should be nearly identical except snapshot/releasePlan)
+FAILED="submariner-fbc-4-XX-stage-YYYYMMDD-01"
+SUCCESS="submariner-fbc-4-YY-stage-YYYYMMDD-01"  # Working version
+
+oc get release "$FAILED" -n submariner-tenant -o jsonpath='{.spec}' | jq '{snapshot: .snapshot, releasePlan: .releasePlan}'
+oc get release "$SUCCESS" -n submariner-tenant -o jsonpath='{.spec}' | jq '{snapshot: .snapshot, releasePlan: .releasePlan}'
+
+# Verify snapshot exists
+oc get snapshot $(oc get release "$FAILED" -n submariner-tenant -o jsonpath='{.spec.snapshot}') -n submariner-tenant
+```
+
+### 5. Determine Retry vs Fix
+
+**Retry (infra failure):**
+- Same code succeeded on another OCP version (compare SHA from annotations in Step 4)
+- To retry: Increment sequence number in both filename and `metadata.name`
+
+**Investigate/Fix (code/config issue):**
+- All OCP versions failing consistently
+- Snapshot doesn't exist or has test failures
+- Different code than successful releases (different SHA)
+
+## Retry Failed Release
+
+If determined to be infra failure, retry by incrementing sequence number:
+
+```bash
+# Example: Retry 4-19 (increment -01 to -02)
+cd releases/fbc/4-19/stage
+
+# Rename file
+mv submariner-fbc-4-19-stage-20251120-01.yaml \
+   submariner-fbc-4-19-stage-20251120-02.yaml
+
+# Update metadata.name inside YAML
+sed -i 's/name: submariner-fbc-4-19-stage-20251120-01/name: submariner-fbc-4-19-stage-20251120-02/' \
+   submariner-fbc-4-19-stage-20251120-02.yaml
+
+# Apply retry
+make apply FILE=releases/fbc/4-19/stage/submariner-fbc-4-19-stage-20251120-02.yaml
+
+# Commit update
+git add releases/fbc/4-19/stage/submariner-fbc-4-19-stage-20251120-02.yaml
+git commit -s -m "Retry 4-19 stage release (-02)
+
+Previous -01 failed due to infra issue (not released)"
 ```
 
 ## Done When
