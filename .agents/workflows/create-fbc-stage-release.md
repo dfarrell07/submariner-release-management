@@ -104,6 +104,7 @@ Save to: `releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml`
 OP_CSV=$(curl -sf https://raw.githubusercontent.com/submariner-io/submariner-operator/release-0.X/bundle/manifests/submariner.clusterserviceversion.yaml)
 [ -z "$OP_CSV" ] && { echo "✗ ERROR: Failed to fetch operator CSV from GitHub"; exit 1; }
 
+# Fetch FBC bundle (using 4-20 as representative - Section 1 verified all 5 catalogs identical)
 FBC_BUNDLE=$(curl -sf https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/main/catalog-4-20/bundles/bundle-v0.X.Y.yaml)
 [ -z "$FBC_BUNDLE" ] && { echo "✗ ERROR: Failed to fetch FBC bundle from GitHub"; exit 1; }
 
@@ -120,7 +121,7 @@ SNAPSHOTS=()
 for VERSION in 16 17 18 19 20; do
   YAML_FILE=$(ls releases/fbc/4-$VERSION/stage/*.yaml 2>/dev/null | tail -1)
   [ -z "$YAML_FILE" ] && { echo "✗ ERROR: No stage YAML found for 4-$VERSION"; exit 1; }
-  SNAPSHOT=$(grep "^  snapshot:" "$YAML_FILE" | awk '{print $2}')
+  SNAPSHOT=$(awk '/^  snapshot:/ {print $2}' "$YAML_FILE")
   [ -z "$SNAPSHOT" ] && { echo "✗ ERROR: No snapshot in YAML $YAML_FILE"; exit 1; }
   SNAPSHOTS+=("$SNAPSHOT")
 done
