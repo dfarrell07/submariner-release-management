@@ -29,12 +29,25 @@ Create Release CRs for each OCP version using FBC snapshots built after Step 11.
 
 ```bash
 # 1. Get component snapshot name from Step 8 stage YAML
-COMP_SNAPSHOT=$(grep "snapshot:" releases/0.X/stage/submariner-0-X-Y-stage-*.yaml | awk '{print $2}')
+COMP_SNAPSHOT=$(grep "snapshot:" releases/0.X/stage/submariner-0-X-Y-stage-*.yaml 2>/dev/null | awk '{print $2}')
 # Example: releases/0.21/stage/submariner-0-21-2-stage-*.yaml
 
+if [ -z "$COMP_SNAPSHOT" ]; then
+  echo "✗ ERROR: Failed to find component snapshot in Step 8 stage YAML"
+  echo "Check that releases/0.X/stage/submariner-0-X-Y-stage-*.yaml exists"
+  exit 1
+fi
+echo "Component snapshot: $COMP_SNAPSHOT"
+
 # 2. Extract bundle SHA from component snapshot
-COMP_BUNDLE_SHA=$(oc get snapshot $COMP_SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[?(@.name=="submariner-bundle-0-X")].containerImage}' | grep -oP 'sha256:\K[a-f0-9]+')
+COMP_BUNDLE_SHA=$(oc get snapshot $COMP_SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[?(@.name=="submariner-bundle-0-X")].containerImage}' 2>/dev/null | grep -oP 'sha256:\K[a-f0-9]+')
 # Example: submariner-bundle-0-21
+
+if [ -z "$COMP_BUNDLE_SHA" ]; then
+  echo "✗ ERROR: Failed to extract bundle SHA from snapshot $COMP_SNAPSHOT"
+  echo "Check that snapshot exists and has component submariner-bundle-0-X"
+  exit 1
+fi
 echo "Component bundle SHA: $COMP_BUNDLE_SHA"
 
 # 3. Check FBC catalog bundle SHA across ALL OCP versions (requires FBC repo: ~/konflux/submariner-operator-fbc)
@@ -56,7 +69,13 @@ if [ "$UNIQUE_SHAS" != "1" ]; then
   echo "$CATALOG_LINES"
   exit 1
 fi
-FBC_CATALOG_SHA=$(grep "^image:" catalog-4-20/bundles/bundle-v0.X.Y.yaml | head -1 | grep -oP 'sha256:\K[a-f0-9]+')
+FBC_CATALOG_SHA=$(grep "^image:" catalog-4-20/bundles/bundle-v0.X.Y.yaml 2>/dev/null | head -1 | grep -oP 'sha256:\K[a-f0-9]+')
+
+if [ -z "$FBC_CATALOG_SHA" ]; then
+  echo "✗ ERROR: Failed to extract bundle SHA from FBC catalog"
+  echo "Check that catalog-4-20/bundles/bundle-v0.X.Y.yaml exists"
+  exit 1
+fi
 echo "FBC catalog SHA (all 5 versions): $FBC_CATALOG_SHA"
 
 # 4. Verify component and catalog SHAs match
@@ -78,10 +97,10 @@ echo ""
 echo "=== Verifying Component SHAs Across Sources ==="
 
 # Extract component SHAs from snapshot
+cd ~/konflux/submariner-release-management
 declare -A SNAPSHOT_SHAS
 for COMP in submariner-operator-0-X submariner-gateway-0-X submariner-globalnet-0-X submariner-route-agent-0-X lighthouse-agent-0-X lighthouse-coredns-0-X nettest-0-X; do
   # Example: submariner-operator-0-21, submariner-gateway-0-21, etc.
-  cd ~/konflux/submariner-release-management
   IMG=$(oc get snapshot $COMP_SNAPSHOT -n submariner-tenant -o jsonpath="{.spec.components[?(@.name==\"${COMP}\")].containerImage}")
   SHA=$(echo "$IMG" | grep -oP 'sha256:\K[a-f0-9]+')
   SNAPSHOT_SHAS[$COMP]=$SHA
@@ -94,8 +113,10 @@ echo ""
 echo "Fetching operator repo CSV from GitHub..."
 OPERATOR_CSV=$(curl -sf https://raw.githubusercontent.com/submariner-io/submariner-operator/release-0.X/bundle/manifests/submariner.clusterserviceversion.yaml)
 # Example: release-0.21 (Y-stream branch, not patch version)
-if [ $? -ne 0 ]; then
-  echo "✗ ERROR: Failed to fetch operator repo CSV"
+
+if [ $? -ne 0 ] || [ -z "$OPERATOR_CSV" ]; then
+  echo "✗ ERROR: Failed to fetch operator repo CSV from GitHub"
+  echo "Check that release-0.X branch exists in submariner-operator repo"
   exit 1
 fi
 
