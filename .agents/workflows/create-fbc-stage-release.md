@@ -127,7 +127,15 @@ for VERSION in 16 17 18 19 20; do
 done
 [ ${#SNAPSHOTS[@]} != 5 ] && { echo "✗ ERROR: Expected 5 FBC snapshots, found ${#SNAPSHOTS[@]}"; exit 1; }
 
-# 3. Verify component SHAs (7 components × 4 sources + all 5 snapshots)
+# 3. Pre-fetch bundle YAMLs from all snapshots (avoid re-fetching same YAML 7 times per snapshot)
+declare -A SNAPSHOT_BUNDLES
+for SNAPSHOT in "${SNAPSHOTS[@]}"; do
+  CATALOG_IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[0].containerImage}')
+  SNAPSHOT_BUNDLES[$SNAPSHOT]=$(oc image extract "$CATALOG_IMAGE" --path "/configs/submariner/bundles/bundle-v0.X.Y.yaml:-" --confirm 2>/dev/null)
+  [ -z "${SNAPSHOT_BUNDLES[$SNAPSHOT]}" ] && { echo "✗ ERROR: Failed to extract bundle from snapshot $SNAPSHOT"; exit 1; }
+done
+
+# 4. Verify component SHAs (7 components × 4 sources + all 5 snapshots)
 echo "=== Verifying component SHAs across 4 sources (+ all 5 snapshots) ==="
 MISMATCH=0
 for COMP in submariner-operator submariner-gateway submariner-globalnet submariner-route-agent lighthouse-agent lighthouse-coredns nettest; do
@@ -143,11 +151,10 @@ for COMP in submariner-operator submariner-gateway submariner-globalnet submarin
     ((MISMATCH++)); continue
   }
 
-  # Verify all 5 FBC snapshots have same SHA as operator repo
+  # Verify all 5 FBC snapshots have same SHA as operator repo (using pre-fetched bundles)
   SNAP_MISMATCH=0
   for SNAPSHOT in "${SNAPSHOTS[@]}"; do
-    CATALOG_IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[0].containerImage}')
-    SNAP_SHA=$(oc image extract "$CATALOG_IMAGE" --path "/configs/submariner/bundles/bundle-v0.X.Y.yaml:-" --confirm 2>/dev/null | awk '/relatedImages:/,/schema:/' | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
+    SNAP_SHA=$(echo "${SNAPSHOT_BUNDLES[$SNAPSHOT]}" | awk '/relatedImages:/,/schema:/' | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
 
     if [ -z "$SNAP_SHA" ]; then
       echo "$COMP: ✗ Failed to extract SHA from snapshot $SNAPSHOT"
