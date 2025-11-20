@@ -99,25 +99,13 @@ OP_CSV=$(curl -sf https://raw.githubusercontent.com/submariner-io/submariner-ope
 FBC_BUNDLE=$(curl -sf https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/main/catalog-4-20/bundles/bundle-v0.X.Y.yaml)
 [ -z "$FBC_BUNDLE" ] && { echo "✗ ERROR: Failed to fetch FBC bundle from GitHub"; exit 1; }
 
-# Extract bundle image and fetch from registry
+# Extract bundle image and fetch CSV from registry
 BUNDLE_IMAGE=$(echo "$FBC_BUNDLE" | grep "^image:" | head -1 | awk '{print $2}')
 [ -z "$BUNDLE_IMAGE" ] && { echo "✗ ERROR: Failed to extract bundle image from FBC catalog"; exit 1; }
 
-# Pull bundle from registry and extract CSV (requires skopeo)
-BUNDLE_DIR=$(mktemp -d)
-trap "rm -rf $BUNDLE_DIR" EXIT
-skopeo copy docker://$BUNDLE_IMAGE dir:$BUNDLE_DIR >/dev/null 2>&1 || {
-  echo "✗ ERROR: Failed to pull bundle from registry ($BUNDLE_IMAGE)";
-  rm -rf $BUNDLE_DIR; exit 1;
-}
-
-# Extract CSV from bundle layers (CSV is in manifests/ directory)
-REG_CSV=""
-for layer in $BUNDLE_DIR/*.tar; do
-  [ -f "$layer" ] || continue
-  REG_CSV=$(tar -xf "$layer" -O manifests/submariner.clusterserviceversion.yaml 2>/dev/null) && break
-done
-[ -z "$REG_CSV" ] && { echo "✗ ERROR: Failed to extract CSV from bundle"; rm -rf $BUNDLE_DIR; exit 1; }
+# Extract CSV from bundle in registry (requires oc)
+REG_CSV=$(oc image extract "$BUNDLE_IMAGE" --path /manifests/submariner.clusterserviceversion.yaml:- --confirm 2>/dev/null)
+[ -z "$REG_CSV" ] && { echo "✗ ERROR: Failed to extract CSV from bundle ($BUNDLE_IMAGE)"; exit 1; }
 
 # 3. Verify component SHAs (7 components × 3 sources: operator repo, registry bundle, FBC catalog)
 echo "=== Verifying component SHAs across 3 sources ==="
@@ -146,7 +134,6 @@ for COMP in submariner-operator submariner-gateway submariner-globalnet submarin
   echo "$COMP: ✓ ${OP_SHA:0:12}"
 done
 
-rm -rf $BUNDLE_DIR
 [ $MISMATCH -gt 0 ] && { echo "✗ $MISMATCH component(s) failed"; exit 1; }
 echo "✓ All 7 components verified across 3 sources"
 ```
