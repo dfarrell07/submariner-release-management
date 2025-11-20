@@ -19,7 +19,7 @@ Create Release CRs for each OCP version using FBC snapshots built after Step 11.
 
 ## Bundle SHA Verification
 
-**CRITICAL:** FBC catalog must reference same bundle as component release.
+**Verifies:** Bundle SHA (snapshot → FBC catalog all 5 OCP versions) + component SHAs (7 components × 3 sources: snapshot, operator repo, FBC catalog). Ensures FBC catalog references correct bundle from component release before creating FBC releases.
 
 **Placeholders to replace:**
 - `0.X` = Y-stream version with dot (e.g., `0.21` for all 0.21.x releases)
