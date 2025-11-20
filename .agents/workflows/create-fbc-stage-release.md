@@ -66,10 +66,7 @@ if [ "$COMP_BUNDLE_SHA" != "$BUNDLE_SHAS" ]; then
 fi
 echo "✓ Bundle SHA verified across all sources: ${COMP_BUNDLE_SHA:0:12}"
 
-# 3. Get catalog update timestamp for snapshot age verification
-CATALOG_UPDATE_TIME=$(git log -1 --format="%aI" catalog-4-20/bundles/bundle-v0.X.Y.yaml)
-
-# 4. Verify component SHAs (7 components × 3 sources: snapshot, operator repo, FBC catalog)
+# 3. Verify component SHAs (7 components × 3 sources: snapshot, operator repo, FBC catalog)
 echo "=== Component SHA Verification ==="
 
 # Extract from snapshot
