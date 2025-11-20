@@ -34,6 +34,6 @@ All FBC releases running and completed successfully.
 # Verify all releases on cluster
 oc get releases -n submariner-tenant | grep -E "fbc.*(stage|prod)" | sort
 
-# Verify files in repo (expect: 10 = 5 OCP versions × 2 environments)
-git ls-tree -r --name-only HEAD releases/fbc/ | grep -E "(stage|prod)" | wc -l
+# Verify files in repo (expect: 5 at Step 13 stage, 10 at Step 18 after prod added)
+git ls-tree -r --name-only origin/main releases/fbc/ | grep -E "(stage|prod)" | wc -l
 ```
