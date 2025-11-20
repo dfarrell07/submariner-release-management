@@ -115,11 +115,13 @@ BUNDLE_IMAGE=$(echo "$FBC_BUNDLE" | grep "^image:" | head -1 | awk '{print $2}')
 REG_CSV=$(oc image extract "$BUNDLE_IMAGE" --path /manifests/submariner.clusterserviceversion.yaml:- --confirm 2>/dev/null)
 [ -z "$REG_CSV" ] && { echo "✗ ERROR: Failed to extract CSV from bundle ($BUNDLE_IMAGE)"; exit 1; }
 
-# 2. Get FBC snapshots (same logic as Creating Release YAMLs section - latest per version)
+# 2. Get FBC snapshots (extract from YAMLs created in Section 1 - verify what we're releasing!)
 SNAPSHOTS=()
 for VERSION in 16 17 18 19 20; do
-  SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc-4-$VERSION" | tail -1 | awk '{print $1}')
-  [ -z "$SNAPSHOT" ] && { echo "✗ ERROR: No snapshot found for 4-$VERSION"; exit 1; }
+  YAML_FILE=$(ls releases/fbc/4-$VERSION/stage/*.yaml 2>/dev/null | tail -1)
+  [ -z "$YAML_FILE" ] && { echo "✗ ERROR: No stage YAML found for 4-$VERSION"; exit 1; }
+  SNAPSHOT=$(grep "^  snapshot:" "$YAML_FILE" | awk '{print $2}')
+  [ -z "$SNAPSHOT" ] && { echo "✗ ERROR: No snapshot in YAML $YAML_FILE"; exit 1; }
   SNAPSHOTS+=("$SNAPSHOT")
 done
 [ ${#SNAPSHOTS[@]} != 5 ] && { echo "✗ ERROR: Expected 5 FBC snapshots, found ${#SNAPSHOTS[@]}"; exit 1; }
