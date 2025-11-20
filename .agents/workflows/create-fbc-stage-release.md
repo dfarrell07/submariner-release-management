@@ -106,12 +106,7 @@ done
 echo "✓ All 7 components verified across 3 sources"
 ```
 
-If bundle SHAs don't match, **STOP** and complete Step 11 first. FBC catalog must be updated with correct bundle SHA before proceeding.
-
-Return to release management repo for snapshot verification:
-```bash
-cd ~/konflux/submariner-release-management
-```
+If SHAs don't match, **STOP** and complete Step 11 first. FBC catalog must be updated before proceeding.
 
 ## Creating Release YAMLs
 
