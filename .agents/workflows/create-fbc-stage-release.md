@@ -31,9 +31,15 @@ Find recent passing FBC snapshots (built automatically after Step 11):
 # Verify FBC snapshots (built after catalog update) are ready for release
 echo "=== FBC Snapshot Verification ==="
 
-# Get expected bundle SHA from GitHub catalog (all versions should have same SHA)
-EXPECTED_BUNDLE_SHA=$(curl -sf "https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/main/catalog-4-20/bundles/bundle-v0.X.Y.yaml" | grep "^image:" | head -1 | grep -oP 'sha256:\K[a-f0-9]+')
-[ -z "$EXPECTED_BUNDLE_SHA" ] && { echo "✗ ERROR: Failed to get bundle SHA from GitHub catalog"; exit 1; }
+# First verify all 5 GitHub catalogs have the same bundle SHA (catalog consistency)
+echo "Verifying GitHub catalog consistency..."
+BUNDLE_SHAS=$(for VERSION in 16 17 18 19 20; do
+  curl -sf "https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/main/catalog-4-$VERSION/bundles/bundle-v0.X.Y.yaml" | grep "^image:" | head -1 | grep -oP 'sha256:\K[a-f0-9]+'
+done | sort -u)
+SHA_COUNT=$(echo "$BUNDLE_SHAS" | grep -c . || echo 0)
+[ "$SHA_COUNT" != "1" ] && { echo "✗ ERROR: FBC catalogs have $SHA_COUNT unique bundle SHAs (expected 1 across all 5 OCP versions)"; exit 1; }
+EXPECTED_BUNDLE_SHA="$BUNDLE_SHAS"
+echo "✓ Bundle SHA consistent across all 5 GitHub catalogs: ${EXPECTED_BUNDLE_SHA:0:12}"
 
 # Verify snapshot for each OCP version (4-16 through 4-20)
 FAILED=0
@@ -94,16 +100,7 @@ Save to: `releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml`
 **Verifies:** Component SHAs (7 components × 4 sources: operator repo, registry bundle, FBC catalogs on GitHub, FBC snapshots on cluster). Ensures complete chain: operator repo → registry bundle → GitHub catalogs → cluster snapshots.
 
 ```bash
-# 1. Verify all 5 OCP catalogs on GitHub have the same bundle SHA (catalog consistency)
-echo "=== Verifying bundle SHA across all 5 GitHub catalogs ==="
-BUNDLE_SHAS=$(for VERSION in 16 17 18 19 20; do
-  curl -sf "https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/main/catalog-4-$VERSION/bundles/bundle-v0.X.Y.yaml" | grep "^image:" | head -1 | grep -oP 'sha256:\K[a-f0-9]+'
-done | sort -u)
-SHA_COUNT=$(echo "$BUNDLE_SHAS" | grep -c . || echo 0)
-[ "$SHA_COUNT" != "1" ] && { echo "✗ ERROR: FBC catalogs have $SHA_COUNT unique bundle SHAs (expected 1 across all 5 OCP versions)"; exit 1; }
-echo "✓ Bundle SHA consistent across all 5 GitHub catalogs: ${BUNDLE_SHAS:0:12}"
-
-# 2. Fetch sources for component SHA verification
+# 1. Fetch sources for component SHA verification
 OP_CSV=$(curl -sf https://raw.githubusercontent.com/submariner-io/submariner-operator/release-0.X/bundle/manifests/submariner.clusterserviceversion.yaml)
 [ -z "$OP_CSV" ] && { echo "✗ ERROR: Failed to fetch operator CSV from GitHub"; exit 1; }
 
@@ -118,7 +115,7 @@ BUNDLE_IMAGE=$(echo "$FBC_BUNDLE" | grep "^image:" | head -1 | awk '{print $2}')
 REG_CSV=$(oc image extract "$BUNDLE_IMAGE" --path /manifests/submariner.clusterserviceversion.yaml:- --confirm 2>/dev/null)
 [ -z "$REG_CSV" ] && { echo "✗ ERROR: Failed to extract CSV from bundle ($BUNDLE_IMAGE)"; exit 1; }
 
-# Get FBC snapshots (same logic as Creating Release YAMLs section - latest per version)
+# 2. Get FBC snapshots (same logic as Creating Release YAMLs section - latest per version)
 SNAPSHOTS=()
 for VERSION in 16 17 18 19 20; do
   SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc-4-$VERSION" | tail -1 | awk '{print $1}')
