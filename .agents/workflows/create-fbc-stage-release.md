@@ -97,7 +97,7 @@ for VERSION in 16 17 18 19 20; do
   [ -z "$SNAPSHOT" ] && { echo "4-$VERSION: ✗ No snapshot found"; ((FAILED++)); continue; }
 
   # Verify snapshot newer than catalog (timezone-safe comparison)
-  SNAP_SEC=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' | xargs -I{} date -d {} +%s 2>/dev/null)
+  SNAP_SEC=$(date -d "$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')" +%s 2>/dev/null)
   [ -z "$SNAP_SEC" ] || [ "$SNAP_SEC" -lt "$C_SEC" ] && { echo "4-$VERSION: ✗ Snapshot older than catalog"; ((FAILED++)); continue; }
 
   # Verify all tests passed
