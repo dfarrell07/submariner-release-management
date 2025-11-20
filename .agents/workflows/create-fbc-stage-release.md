@@ -57,21 +57,21 @@ OP_CSV=$(curl -sf https://raw.githubusercontent.com/submariner-io/submariner-ope
 [ -z "$OP_CSV" ] && { echo "✗ ERROR: Failed to fetch operator CSV from GitHub"; exit 1; }
 
 cd ~/konflux/submariner-operator-fbc
-FAIL=0
-for C in submariner-operator submariner-gateway submariner-globalnet submariner-route-agent lighthouse-agent lighthouse-coredns nettest; do
-  case $C in submariner-route-agent) CSV=submariner-routeagent;; lighthouse-*|nettest) CSV=submariner-$C;; *) CSV=$C;; esac
+MISMATCH=0
+for COMP in submariner-operator submariner-gateway submariner-globalnet submariner-route-agent lighthouse-agent lighthouse-coredns nettest; do
+  case $COMP in submariner-route-agent) CSV=submariner-routeagent;; lighthouse-*|nettest) CSV=submariner-$COMP;; *) CSV=$COMP;; esac
 
-  S=$(oc get snapshot $COMP_SNAPSHOT -n submariner-tenant -o jsonpath="{.spec.components[?(@.name==\"${C}-0-X\")].containerImage}" | grep -oP 'sha256:\K[a-f0-9]+')
-  O=$(echo "$OP_CSV" | awk '/relatedImages:/,/selector:/' | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
-  F=$(awk '/relatedImages:/,/schema:/' catalog-4-20/bundles/bundle-v0.X.Y.yaml | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
+  SNAP_SHA=$(oc get snapshot $COMP_SNAPSHOT -n submariner-tenant -o jsonpath="{.spec.components[?(@.name==\"${COMP}-0-X\")].containerImage}" | grep -oP 'sha256:\K[a-f0-9]+')
+  OP_SHA=$(echo "$OP_CSV" | awk '/relatedImages:/,/selector:/' | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
+  FBC_SHA=$(awk '/relatedImages:/,/schema:/' catalog-4-20/bundles/bundle-v0.X.Y.yaml | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
 
-  [ -z "$S" ] || [ -z "$O" ] || [ -z "$F" ] && { echo "$C: ✗ extraction failed"; ((FAIL++)); continue; }
-  [ "$S" != "$O" ] || [ "$S" != "$F" ] && { echo "$C: ✗ mismatch (S:${S:0:12} O:${O:0:12} F:${F:0:12})"; ((FAIL++)); continue; }
-  echo "$C: ✓ ${S:0:12}"
+  [ -z "$SNAP_SHA" ] || [ -z "$OP_SHA" ] || [ -z "$FBC_SHA" ] && { echo "$COMP: ✗ SHA extraction failed"; ((MISMATCH++)); continue; }
+  [ "$SNAP_SHA" != "$OP_SHA" ] || [ "$SNAP_SHA" != "$FBC_SHA" ] && { echo "$COMP: ✗ SHA mismatch (Snap:${SNAP_SHA:0:12} Op:${OP_SHA:0:12} FBC:${FBC_SHA:0:12})"; ((MISMATCH++)); continue; }
+  echo "$COMP: ✓ ${SNAP_SHA:0:12}"
 done
 
-[ $FAIL -gt 0 ] && { echo "✗ $FAIL component(s) failed - check Step 11"; exit 1; }
-echo "✓ All 7 components verified"
+[ $MISMATCH -gt 0 ] && { echo "✗ $MISMATCH component(s) failed - check Step 11"; exit 1; }
+echo "✓ All 7 components verified across 3 sources"
 ```
 
 If SHAs don't match, **STOP** and complete Step 11 first. FBC catalog must be updated before proceeding.
@@ -91,26 +91,26 @@ cd ~/konflux/submariner-release-management
 echo "=== FBC Snapshot Verification (catalog updated: $CATALOG_UPDATE_TIME) ==="
 
 # Verify snapshot for each OCP version (4-16 through 4-20)
-FAIL=0
-for V in 16 17 18 19 20; do
-  S=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc-4-$V" | tail -1 | awk '{print $1}')
-  [ -z "$S" ] && { echo "4-$V: ✗ No snapshot"; ((FAIL++)); continue; }
+FAILED=0
+for VERSION in 16 17 18 19 20; do
+  SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc-4-$VERSION" | tail -1 | awk '{print $1}')
+  [ -z "$SNAPSHOT" ] && { echo "4-$VERSION: ✗ No snapshot found"; ((FAILED++)); continue; }
 
   # Verify snapshot newer than catalog (timezone-safe comparison)
-  S_SEC=$(oc get snapshot $S -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' | xargs -I{} date -d {} +%s 2>/dev/null)
-  [ -z "$S_SEC" ] || [ "$S_SEC" -lt "$C_SEC" ] && { echo "4-$V: ✗ Old snapshot"; ((FAIL++)); continue; }
+  SNAP_SEC=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' | xargs -I{} date -d {} +%s 2>/dev/null)
+  [ -z "$SNAP_SEC" ] || [ "$SNAP_SEC" -lt "$C_SEC" ] && { echo "4-$VERSION: ✗ Snapshot older than catalog"; ((FAILED++)); continue; }
 
   # Verify all tests passed
-  T=$(oc get snapshot $S -n submariner-tenant -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}')
-  [ -z "$T" ] && { echo "4-$V: ✗ No tests"; ((FAIL++)); continue; }
-  echo "$T" | jq empty 2>/dev/null || { echo "4-$V: ✗ Invalid JSON"; ((FAIL++)); continue; }
-  echo "$T" | jq -e '.[] | select(.status != "TestPassed")' >/dev/null 2>&1 && { echo "4-$V: ✗ Failed tests"; ((FAIL++)); continue; }
+  TESTS=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}')
+  [ -z "$TESTS" ] && { echo "4-$VERSION: ✗ No test status"; ((FAILED++)); continue; }
+  echo "$TESTS" | jq empty 2>/dev/null || { echo "4-$VERSION: ✗ Invalid test JSON"; ((FAILED++)); continue; }
+  echo "$TESTS" | jq -e '.[] | select(.status != "TestPassed")' >/dev/null 2>&1 && { echo "4-$VERSION: ✗ Tests failed"; ((FAILED++)); continue; }
 
-  echo "4-$V: ✓ $S"
+  echo "4-$VERSION: ✓ $SNAPSHOT"
 done
 
-[ $FAIL -gt 0 ] && { echo "✗ $FAIL snapshot(s) failed"; exit 1; }
-echo "✓ All 5 snapshots ready"
+[ $FAILED -gt 0 ] && { echo "✗ $FAILED snapshot(s) failed verification"; exit 1; }
+echo "✓ All 5 FBC snapshots ready for release"
 ```
 
 Agent creates YAML for each OCP version (4-16 through 4-20) with passing snapshot:
