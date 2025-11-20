@@ -65,7 +65,11 @@ cd ~/konflux/submariner-operator-fbc
 # Verify all 5 OCP catalogs have the bundle file
 CATALOG_LINES=$(grep "^image:" catalog-4-{16,17,18,19,20}/bundles/bundle-v0.X.Y.yaml 2>/dev/null | head -5)
 # Example: catalog-4-20/bundles/bundle-v0.21.2.yaml
-CATALOG_COUNT=$(echo "$CATALOG_LINES" | wc -l)
+if [ -n "$CATALOG_LINES" ]; then
+  CATALOG_COUNT=$(echo "$CATALOG_LINES" | wc -l)
+else
+  CATALOG_COUNT=0
+fi
 if [ "$CATALOG_COUNT" != "5" ]; then
   echo "✗ ERROR: Expected 5 catalogs with bundle, found $CATALOG_COUNT"
   echo "Missing catalogs - Step 11 may be incomplete"
@@ -155,8 +159,16 @@ for COMP in submariner-operator submariner-gateway submariner-globalnet submarin
   FBC_SHA=$(awk '/relatedImages:/,/schema:/' "$FBC_BUNDLE_YAML" | grep -B 1 "name: ${CSV_NAME}" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
 
   # Check if SHAs were extracted successfully
-  if [ -z "$SNAP_SHA" ] || [ -z "$OPERATOR_SHA" ] || [ -z "$FBC_SHA" ]; then
-    echo "${COMP}: ✗ ERROR: Failed to extract SHA from one or more sources"
+  if [ -z "$SNAP_SHA" ]; then
+    echo "${COMP}: ✗ ERROR: Failed to extract SHA from snapshot"
+    COMPONENT_MISMATCH=true
+    continue
+  elif [ -z "$OPERATOR_SHA" ]; then
+    echo "${COMP}: ✗ ERROR: Failed to extract SHA from operator repo CSV"
+    COMPONENT_MISMATCH=true
+    continue
+  elif [ -z "$FBC_SHA" ]; then
+    echo "${COMP}: ✗ ERROR: Failed to extract SHA from FBC catalog"
     COMPONENT_MISMATCH=true
     continue
   fi
