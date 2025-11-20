@@ -29,20 +29,25 @@ Find recent passing FBC snapshots (built automatically after Step 11):
 
 ```bash
 # Verify FBC snapshots (built after catalog update) are ready for release
-CATALOG_UPDATE_TIME=$(curl -sf "https://api.github.com/repos/stolostron/submariner-operator-fbc/commits?path=catalog-4-20/bundles/bundle-v0.X.Y.yaml&per_page=1" | jq -r '.[0].commit.committer.date')
-C_SEC=$(date -d "$CATALOG_UPDATE_TIME" +%s 2>/dev/null)
-[ -z "$C_SEC" ] && { echo "✗ ERROR: Failed to get catalog timestamp from GitHub"; exit 1; }
-echo "=== FBC Snapshot Verification (catalog updated: $CATALOG_UPDATE_TIME) ==="
+echo "=== FBC Snapshot Verification ==="
 
 # Verify snapshot for each OCP version (4-16 through 4-20)
 FAILED=0
 for VERSION in 16 17 18 19 20; do
+  # Get catalog update time for THIS version
+  CATALOG_TIME=$(curl -sf "https://api.github.com/repos/stolostron/submariner-operator-fbc/commits?path=catalog-4-$VERSION/bundles/bundle-v0.X.Y.yaml&per_page=1" | jq -r '.[0].commit.committer.date')
+  C_SEC=$(date -d "$CATALOG_TIME" +%s 2>/dev/null)
+  [ -z "$C_SEC" ] && { echo "4-$VERSION: ✗ Failed to get catalog timestamp"; ((FAILED++)); continue; }
+
   SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc-4-$VERSION" | tail -1 | awk '{print $1}')
   [ -z "$SNAPSHOT" ] && { echo "4-$VERSION: ✗ No snapshot found"; ((FAILED++)); continue; }
 
-  # Verify snapshot newer than catalog (timezone-safe comparison)
+  # Verify snapshot newer than THIS version's catalog update (timezone-safe comparison)
   SNAP_SEC=$(date -d "$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')" +%s 2>/dev/null)
-  [ -z "$SNAP_SEC" ] || [ "$SNAP_SEC" -lt "$C_SEC" ] && { echo "4-$VERSION: ✗ Snapshot older than catalog"; ((FAILED++)); continue; }
+  [ -z "$SNAP_SEC" ] || [ "$SNAP_SEC" -lt "$C_SEC" ] && {
+    echo "4-$VERSION: ✗ Snapshot older than catalog (snap: $(date -d @$SNAP_SEC -Iseconds 2>/dev/null || echo 'unknown'), catalog: $CATALOG_TIME)"
+    ((FAILED++)); continue
+  }
 
   # Verify all tests passed
   TESTS=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}')
@@ -50,7 +55,7 @@ for VERSION in 16 17 18 19 20; do
   echo "$TESTS" | jq empty 2>/dev/null || { echo "4-$VERSION: ✗ Invalid test JSON"; ((FAILED++)); continue; }
   echo "$TESTS" | jq -e '.[] | select(.status != "TestPassed")' >/dev/null 2>&1 && { echo "4-$VERSION: ✗ Tests failed"; ((FAILED++)); continue; }
 
-  echo "4-$VERSION: ✓ $SNAPSHOT"
+  echo "4-$VERSION: ✓ $SNAPSHOT (catalog: $CATALOG_TIME)"
 done
 
 [ $FAILED -gt 0 ] && { echo "✗ $FAILED snapshot(s) failed verification"; exit 1; }
