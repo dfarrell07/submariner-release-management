@@ -118,8 +118,13 @@ BUNDLE_IMAGE=$(echo "$FBC_BUNDLE" | grep "^image:" | head -1 | awk '{print $2}')
 REG_CSV=$(oc image extract "$BUNDLE_IMAGE" --path /manifests/submariner.clusterserviceversion.yaml:- --confirm 2>/dev/null)
 [ -z "$REG_CSV" ] && { echo "✗ ERROR: Failed to extract CSV from bundle ($BUNDLE_IMAGE)"; exit 1; }
 
-# Get FBC snapshots (from Creating Release YAMLs section above)
-SNAPSHOTS=($(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc-4-" | tail -5 | awk '{print $1}'))
+# Get FBC snapshots (same logic as Creating Release YAMLs section - latest per version)
+SNAPSHOTS=()
+for VERSION in 16 17 18 19 20; do
+  SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc-4-$VERSION" | tail -1 | awk '{print $1}')
+  [ -z "$SNAPSHOT" ] && { echo "✗ ERROR: No snapshot found for 4-$VERSION"; exit 1; }
+  SNAPSHOTS+=("$SNAPSHOT")
+done
 [ ${#SNAPSHOTS[@]} != 5 ] && { echo "✗ ERROR: Expected 5 FBC snapshots, found ${#SNAPSHOTS[@]}"; exit 1; }
 
 # 3. Verify component SHAs (7 components × 4 sources + all 5 snapshots)
