@@ -15,14 +15,17 @@ Update catalog template to use prod bundle URL from registry.redhat.io instead o
 ```bash
 # Get bundle SHA from component prod release YAML
 SNAPSHOT=$(awk '/snapshot:/ {print $2}' ~/konflux/submariner-release-management/releases/0.X/prod/submariner-0-X-Y-prod-*.yaml)
-BUNDLE_SHA=$(oc get snapshot $SNAPSHOT -n submariner-tenant \
-  -o jsonpath='{.spec.components[?(@.name=="submariner-bundle-0-X")].containerImage}' \
-  | cut -d@ -f2)
+BUNDLE_IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant \
+  -o jsonpath='{.spec.components[?(@.name=="submariner-bundle-0-X")].containerImage}')
 
+echo "Bundle image: $BUNDLE_IMAGE"
+
+# Extract SHA (hex part only, without sha256: prefix)
+BUNDLE_SHA=$(echo "$BUNDLE_IMAGE" | grep -oP 'sha256:\K[a-f0-9]+')
 echo "Bundle SHA: $BUNDLE_SHA"
 
 # Verify bundle exists in registry.redhat.io
-skopeo inspect docker://registry.redhat.io/rhacm2/submariner-operator-bundle@$BUNDLE_SHA | head -5
+skopeo inspect docker://registry.redhat.io/rhacm2/submariner-operator-bundle@sha256:$BUNDLE_SHA | head -5
 ```
 
 Expected: Bundle accessible at registry.redhat.io with same SHA as stage.
@@ -38,8 +41,8 @@ Update catalog-template.yaml:
 ```bash
 cd ~/konflux/submariner-operator-fbc
 
-# Replace stage URL with prod URL (keeping same SHA)
-sed -i "s|quay.io/redhat-user-workloads/submariner-tenant/submariner-bundle-0-X@sha256:$BUNDLE_SHA|registry.redhat.io/rhacm2/submariner-operator-bundle@sha256:$BUNDLE_SHA|" catalog-template.yaml
+# Replace stage URL with prod URL (keeping same SHA hex)
+sed -i "s|quay.io/redhat-user-workloads/submariner-tenant/submariner-bundle-0-X@sha256:${BUNDLE_SHA}|registry.redhat.io/rhacm2/submariner-operator-bundle@sha256:${BUNDLE_SHA}|" catalog-template.yaml
 
 # Verify change
 git diff catalog-template.yaml
@@ -54,6 +57,7 @@ Expected diff: Only URL change (registry domain), SHA unchanged.
 make build-catalogs validate-catalogs
 
 # Verify expected changes (7 bundle files + template = 8 files)
+# Note: May also show .github/workflows/markdownlint.yml (unrelated formatting change)
 git status --short
 
 # Create branch and commit
