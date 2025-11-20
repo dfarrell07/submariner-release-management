@@ -6,7 +6,9 @@
 
 Create production Release CRs by copying stage YAMLs and changing 2 fields.
 
-**Key concept:** Prod FBC releases use SAME snapshots as stage. Catalog already has bundle with quay.io URL which works for both stage and prod (bundle is mirrored). Catalog update to registry.redhat.io URL happens much later when quay.io images are cleaned up (months after release).
+**Key concept:** Prod FBC releases use SAME snapshots as stage. Catalog already has bundle with quay.io URL which works for both
+stage and prod (bundle is mirrored). Catalog update to registry.redhat.io URL happens much later when quay.io images are cleaned up
+(months after release).
 
 **Repo:** `~/konflux/submariner-release-management`
 
