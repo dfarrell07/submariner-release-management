@@ -31,23 +31,29 @@ Find recent passing FBC snapshots (built automatically after Step 11):
 # Verify FBC snapshots (built after catalog update) are ready for release
 echo "=== FBC Snapshot Verification ==="
 
+# Get expected bundle SHA from GitHub catalog (all versions should have same SHA)
+EXPECTED_BUNDLE_SHA=$(curl -sf "https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/main/catalog-4-20/bundles/bundle-v0.X.Y.yaml" | grep "^image:" | head -1 | grep -oP 'sha256:\K[a-f0-9]+')
+[ -z "$EXPECTED_BUNDLE_SHA" ] && { echo "✗ ERROR: Failed to get bundle SHA from GitHub catalog"; exit 1; }
+
 # Verify snapshot for each OCP version (4-16 through 4-20)
 FAILED=0
 for VERSION in 16 17 18 19 20; do
-  # Get catalog update time for THIS version
-  CATALOG_TIME=$(curl -sf "https://api.github.com/repos/stolostron/submariner-operator-fbc/commits?path=catalog-4-$VERSION/bundles/bundle-v0.X.Y.yaml&per_page=1" | jq -r '.[0].commit.committer.date')
-  C_SEC=$(date -d "$CATALOG_TIME" +%s 2>/dev/null)
-  [ -z "$C_SEC" ] && { echo "4-$VERSION: ✗ Failed to get catalog timestamp"; ((FAILED++)); continue; }
-
   SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc-4-$VERSION" | tail -1 | awk '{print $1}')
   [ -z "$SNAPSHOT" ] && { echo "4-$VERSION: ✗ No snapshot found"; ((FAILED++)); continue; }
 
-  # Verify snapshot newer than THIS version's catalog update (timezone-safe comparison)
-  SNAP_SEC=$(date -d "$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')" +%s 2>/dev/null)
-  [ -z "$SNAP_SEC" ] || [ "$SNAP_SEC" -lt "$C_SEC" ] && {
-    echo "4-$VERSION: ✗ Snapshot older than catalog (snap: $(date -d @$SNAP_SEC -Iseconds 2>/dev/null || echo 'unknown'), catalog: $CATALOG_TIME)"
+  # Get FBC catalog container image from snapshot
+  CATALOG_IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[0].containerImage}')
+  [ -z "$CATALOG_IMAGE" ] && { echo "4-$VERSION: ✗ No catalog image in snapshot"; ((FAILED++)); continue; }
+
+  # Extract bundle SHA from snapshot's catalog
+  SNAPSHOT_BUNDLE_SHA=$(oc image extract "$CATALOG_IMAGE" --path "/configs/submariner/bundles/bundle-v0.X.Y.yaml:-" --confirm 2>/dev/null | grep "^image:" | head -1 | grep -oP 'sha256:\K[a-f0-9]+')
+  [ -z "$SNAPSHOT_BUNDLE_SHA" ] && { echo "4-$VERSION: ✗ Failed to extract bundle SHA from snapshot"; ((FAILED++)); continue; }
+
+  # Verify snapshot has the correct bundle SHA
+  if [ "$SNAPSHOT_BUNDLE_SHA" != "$EXPECTED_BUNDLE_SHA" ]; then
+    echo "4-$VERSION: ✗ Bundle SHA mismatch (snapshot: ${SNAPSHOT_BUNDLE_SHA:0:12}, expected: ${EXPECTED_BUNDLE_SHA:0:12})"
     ((FAILED++)); continue
-  }
+  fi
 
   # Verify all tests passed
   TESTS=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}')
@@ -55,7 +61,7 @@ for VERSION in 16 17 18 19 20; do
   echo "$TESTS" | jq empty 2>/dev/null || { echo "4-$VERSION: ✗ Invalid test JSON"; ((FAILED++)); continue; }
   echo "$TESTS" | jq -e '.[] | select(.status != "TestPassed")' >/dev/null 2>&1 && { echo "4-$VERSION: ✗ Tests failed"; ((FAILED++)); continue; }
 
-  echo "4-$VERSION: ✓ $SNAPSHOT (catalog: $CATALOG_TIME)"
+  echo "4-$VERSION: ✓ $SNAPSHOT (bundle: ${SNAPSHOT_BUNDLE_SHA:0:12})"
 done
 
 [ $FAILED -gt 0 ] && { echo "✗ $FAILED snapshot(s) failed verification"; exit 1; }
