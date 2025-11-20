@@ -91,17 +91,17 @@ Save to: `releases/fbc/4-XX/stage/submariner-fbc-4-XX-stage-YYYYMMDD-01.yaml`
 
 ## Bundle SHA Verification
 
-**Verifies:** Bundle SHA + component SHAs (7 components × 3 sources: operator repo, registry bundle, all 5 FBC catalogs). Ensures full chain: operator repo → bundle in registry (Step 8) → FBC catalogs (Step 11).
+**Verifies:** Component SHAs (7 components × 4 sources: operator repo, registry bundle, FBC catalogs on GitHub, FBC snapshots on cluster). Ensures complete chain: operator repo → registry bundle → GitHub catalogs → cluster snapshots.
 
 ```bash
-# 1. Verify all 5 OCP catalogs have the same bundle SHA (catalog consistency check)
-echo "=== Verifying bundle SHA across all 5 OCP catalogs ==="
+# 1. Verify all 5 OCP catalogs on GitHub have the same bundle SHA (catalog consistency)
+echo "=== Verifying bundle SHA across all 5 GitHub catalogs ==="
 BUNDLE_SHAS=$(for VERSION in 16 17 18 19 20; do
   curl -sf "https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/main/catalog-4-$VERSION/bundles/bundle-v0.X.Y.yaml" | grep "^image:" | head -1 | grep -oP 'sha256:\K[a-f0-9]+'
 done | sort -u)
 SHA_COUNT=$(echo "$BUNDLE_SHAS" | grep -c . || echo 0)
 [ "$SHA_COUNT" != "1" ] && { echo "✗ ERROR: FBC catalogs have $SHA_COUNT unique bundle SHAs (expected 1 across all 5 OCP versions)"; exit 1; }
-echo "✓ Bundle SHA consistent across all 5 catalogs: ${BUNDLE_SHAS:0:12}"
+echo "✓ Bundle SHA consistent across all 5 GitHub catalogs: ${BUNDLE_SHAS:0:12}"
 
 # 2. Fetch sources for component SHA verification
 OP_CSV=$(curl -sf https://raw.githubusercontent.com/submariner-io/submariner-operator/release-0.X/bundle/manifests/submariner.clusterserviceversion.yaml)
@@ -118,38 +118,63 @@ BUNDLE_IMAGE=$(echo "$FBC_BUNDLE" | grep "^image:" | head -1 | awk '{print $2}')
 REG_CSV=$(oc image extract "$BUNDLE_IMAGE" --path /manifests/submariner.clusterserviceversion.yaml:- --confirm 2>/dev/null)
 [ -z "$REG_CSV" ] && { echo "✗ ERROR: Failed to extract CSV from bundle ($BUNDLE_IMAGE)"; exit 1; }
 
-# 3. Verify component SHAs (7 components × 3 sources: operator repo, registry bundle, FBC catalog)
-echo "=== Verifying component SHAs across 3 sources ==="
+# Get FBC snapshots (from Creating Release YAMLs section above)
+SNAPSHOTS=($(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc-4-" | tail -5 | awk '{print $1}'))
+[ ${#SNAPSHOTS[@]} != 5 ] && { echo "✗ ERROR: Expected 5 FBC snapshots, found ${#SNAPSHOTS[@]}"; exit 1; }
+
+# 3. Verify component SHAs (7 components × 4 sources + all 5 snapshots)
+echo "=== Verifying component SHAs across 4 sources (+ all 5 snapshots) ==="
 MISMATCH=0
 for COMP in submariner-operator submariner-gateway submariner-globalnet submariner-route-agent lighthouse-agent lighthouse-coredns nettest; do
   case $COMP in submariner-route-agent) CSV=submariner-routeagent;; lighthouse-*|nettest) CSV=submariner-$COMP;; *) CSV=$COMP;; esac
 
+  # Extract from operator repo, registry bundle, FBC catalog (GitHub)
   OP_SHA=$(echo "$OP_CSV" | awk '/relatedImages:/,/selector:/' | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
   REG_SHA=$(echo "$REG_CSV" | awk '/relatedImages:/,/selector:/' | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
   FBC_SHA=$(echo "$FBC_BUNDLE" | awk '/relatedImages:/,/schema:/' | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
 
   [ -z "$OP_SHA" ] || [ -z "$REG_SHA" ] || [ -z "$FBC_SHA" ] && {
-    echo "$COMP: ✗ SHA extraction failed (Op:${OP_SHA:+OK} Reg:${REG_SHA:+OK} FBC:${FBC_SHA:+OK})"
+    echo "$COMP: ✗ SHA extraction failed (Op:${OP_SHA:+OK} Reg:${REG_SHA:+OK} FBC-GitHub:${FBC_SHA:+OK})"
     ((MISMATCH++)); continue
   }
 
+  # Verify all 5 FBC snapshots have same SHA as operator repo
+  SNAP_MISMATCH=0
+  for SNAPSHOT in "${SNAPSHOTS[@]}"; do
+    CATALOG_IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[0].containerImage}')
+    SNAP_SHA=$(oc image extract "$CATALOG_IMAGE" --path "/configs/submariner/bundles/bundle-v0.X.Y.yaml:-" --confirm 2>/dev/null | awk '/relatedImages:/,/schema:/' | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
+
+    if [ -z "$SNAP_SHA" ]; then
+      echo "$COMP: ✗ Failed to extract SHA from snapshot $SNAPSHOT"
+      ((SNAP_MISMATCH++))
+    elif [ "$SNAP_SHA" != "$OP_SHA" ]; then
+      echo "$COMP: ✗ Snapshot $SNAPSHOT SHA mismatch (${SNAP_SHA:0:12} vs ${OP_SHA:0:12})"
+      ((SNAP_MISMATCH++))
+    fi
+  done
+
+  if [ $SNAP_MISMATCH -gt 0 ]; then
+    ((MISMATCH++)); continue
+  fi
+
+  # Verify operator repo, registry bundle, FBC GitHub all match
   if [ "$OP_SHA" != "$REG_SHA" ] || [ "$OP_SHA" != "$FBC_SHA" ]; then
     echo "$COMP: ✗ SHA mismatch"
     echo "  Operator repo: ${OP_SHA:0:12}"
     echo "  Registry bundle: ${REG_SHA:0:12}"
-    echo "  FBC catalog: ${FBC_SHA:0:12}"
+    echo "  FBC GitHub: ${FBC_SHA:0:12}"
     ((MISMATCH++))
     continue
   fi
 
-  echo "$COMP: ✓ ${OP_SHA:0:12}"
+  echo "$COMP: ✓ ${OP_SHA:0:12} (verified across all 4 sources + all 5 snapshots)"
 done
 
 [ $MISMATCH -gt 0 ] && { echo "✗ $MISMATCH component(s) failed"; exit 1; }
-echo "✓ All 7 components verified across 3 sources"
+echo "✓ All 7 components verified across 4 sources + all 5 snapshots"
 ```
 
-If SHAs don't match, **STOP** - Step 8 or Step 11 incomplete/incorrect.
+If SHAs don't match, **STOP** - Step 8, Step 11, or snapshot builds incomplete/incorrect.
 
 ## Commit
 
