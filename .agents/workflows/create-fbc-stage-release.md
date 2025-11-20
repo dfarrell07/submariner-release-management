@@ -37,6 +37,16 @@ if [ -z "$COMP_SNAPSHOT" ]; then
   echo "Check that releases/0.X/stage/submariner-0-X-Y-stage-*.yaml exists"
   exit 1
 fi
+
+# Validate we got exactly one snapshot (not multiple)
+SNAPSHOT_COUNT=$(echo "$COMP_SNAPSHOT" | wc -l)
+if [ "$SNAPSHOT_COUNT" != "1" ]; then
+  echo "✗ ERROR: Found multiple snapshots in Step 8 stage YAMLs"
+  echo "Expected exactly 1, found $SNAPSHOT_COUNT:"
+  echo "$COMP_SNAPSHOT"
+  exit 1
+fi
+
 echo "Component snapshot: $COMP_SNAPSHOT"
 
 # 2. Extract bundle SHA from component snapshot
@@ -189,7 +199,14 @@ Look up recent passing FBC snapshots (built automatically after Step 11):
 ```bash
 # Get catalog update timestamp for snapshot age comparison
 cd ~/konflux/submariner-operator-fbc
-CATALOG_UPDATE_TIME=$(git log -1 --format="%aI" catalog-4-20/bundles/bundle-v0.X.Y.yaml)
+CATALOG_UPDATE_TIME=$(git log -1 --format="%aI" catalog-4-20/bundles/bundle-v0.X.Y.yaml 2>/dev/null)
+
+if [ -z "$CATALOG_UPDATE_TIME" ]; then
+  echo "✗ ERROR: Failed to get catalog update timestamp"
+  echo "Check that catalog-4-20/bundles/bundle-v0.X.Y.yaml exists in git history"
+  exit 1
+fi
+
 echo "Catalog updated: $CATALOG_UPDATE_TIME"
 cd ~/konflux/submariner-release-management
 
@@ -211,22 +228,28 @@ for VERSION in 16 17 18 19 20; do
   echo "Snapshot: $SNAPSHOT"
 
   # Check creation time vs catalog update (both in ISO 8601 format)
-  SNAPSHOT_TIME=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
-  echo "Snapshot created: $SNAPSHOT_TIME"
-  echo "Catalog updated:  $CATALOG_UPDATE_TIME"
+  SNAPSHOT_TIME=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null)
 
-  # Convert to seconds since epoch for proper comparison (handles timezones correctly)
-  SNAPSHOT_SEC=$(date -d "$SNAPSHOT_TIME" +%s 2>/dev/null)
-  CATALOG_SEC=$(date -d "$CATALOG_UPDATE_TIME" +%s 2>/dev/null)
-
-  if [ -z "$SNAPSHOT_SEC" ] || [ -z "$CATALOG_SEC" ]; then
-    echo "✗ ERROR: Failed to parse timestamps"
-    SNAPSHOTS_OK=false
-  elif [ "$SNAPSHOT_SEC" -lt "$CATALOG_SEC" ]; then
-    echo "✗ ERROR: Snapshot older than catalog update"
+  if [ -z "$SNAPSHOT_TIME" ]; then
+    echo "✗ ERROR: Failed to get snapshot creation timestamp"
     SNAPSHOTS_OK=false
   else
-    echo "✓ Snapshot is newer than catalog"
+    echo "Snapshot created: $SNAPSHOT_TIME"
+    echo "Catalog updated:  $CATALOG_UPDATE_TIME"
+
+    # Convert to seconds since epoch for proper comparison (handles timezones correctly)
+    SNAPSHOT_SEC=$(date -d "$SNAPSHOT_TIME" +%s 2>/dev/null)
+    CATALOG_SEC=$(date -d "$CATALOG_UPDATE_TIME" +%s 2>/dev/null)
+
+    if [ -z "$SNAPSHOT_SEC" ] || [ -z "$CATALOG_SEC" ]; then
+      echo "✗ ERROR: Failed to parse timestamps"
+      SNAPSHOTS_OK=false
+    elif [ "$SNAPSHOT_SEC" -lt "$CATALOG_SEC" ]; then
+      echo "✗ ERROR: Snapshot older than catalog update"
+      SNAPSHOTS_OK=false
+    else
+      echo "✓ Snapshot is newer than catalog"
+    fi
   fi
 
   # Verify all tests passed
