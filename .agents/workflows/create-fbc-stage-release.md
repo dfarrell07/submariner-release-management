@@ -54,7 +54,7 @@ COMP_BUNDLE_SHA=$(oc get snapshot $COMP_SNAPSHOT -n submariner-tenant -o jsonpat
 [ -z "$COMP_BUNDLE_SHA" ] && { echo "✗ ERROR: No bundle SHA in snapshot"; exit 1; }
 
 cd ~/konflux/submariner-operator-fbc
-BUNDLE_SHAS=$(grep "^image:" catalog-4-{16,17,18,19,20}/bundles/bundle-v0.X.Y.yaml 2>/dev/null | grep -oP 'sha256:[a-f0-9]+' | sort -u)
+BUNDLE_SHAS=$(grep "^image:" catalog-4-{16,17,18,19,20}/bundles/bundle-v0.X.Y.yaml 2>/dev/null | grep -oP 'sha256:\K[a-f0-9]+' | sort -u)
 SHA_COUNT=$(echo "$BUNDLE_SHAS" | grep -c . || echo 0)
 [ "$SHA_COUNT" != "1" ] && { echo "✗ ERROR: FBC catalogs have $SHA_COUNT unique SHAs (expected 1 across all 5 versions)"; exit 1; }
 
@@ -123,7 +123,8 @@ Look up recent passing FBC snapshots (built automatically after Step 11):
 ```bash
 # Verify FBC snapshots (built after catalog update) are ready for release
 cd ~/konflux/submariner-operator-fbc
-[ -z "$CATALOG_UPDATE_TIME" ] && { echo "✗ ERROR: No catalog update timestamp"; exit 1; }
+C_SEC=$(date -d "$CATALOG_UPDATE_TIME" +%s 2>/dev/null)
+[ -z "$C_SEC" ] && { echo "✗ ERROR: Invalid catalog timestamp"; exit 1; }
 
 cd ~/konflux/submariner-release-management
 echo "=== FBC Snapshot Verification (catalog updated: $CATALOG_UPDATE_TIME) ==="
@@ -137,13 +138,13 @@ for V in 16 17 18 19 20; do
   # Verify snapshot newer than catalog (timezone-safe comparison)
   S_TIME=$(oc get snapshot $S -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
   S_SEC=$(date -d "$S_TIME" +%s 2>/dev/null)
-  C_SEC=$(date -d "$CATALOG_UPDATE_TIME" +%s 2>/dev/null)
   [ -z "$S_SEC" ] || [ "$S_SEC" -lt "$C_SEC" ] && { echo "4-$V: ✗ Snapshot older than catalog"; ((ERRORS++)); continue; }
 
   # Verify all tests passed
   TESTS=$(oc get snapshot $S -n submariner-tenant -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}')
-  FAILED=$(echo "$TESTS" | jq -r '.[]? | select(.status != "TestPassed") | .scenario' 2>/dev/null)
-  [ -n "$FAILED" ] && { echo "4-$V: ✗ Tests failed"; ((ERRORS++)); continue; }
+  [ -z "$TESTS" ] && { echo "4-$V: ✗ No test status"; ((ERRORS++)); continue; }
+  echo "$TESTS" | jq empty 2>/dev/null || { echo "4-$V: ✗ Invalid test JSON"; ((ERRORS++)); continue; }
+  echo "$TESTS" | jq -e '.[] | select(.status != "TestPassed")' >/dev/null 2>&1 && { echo "4-$V: ✗ Tests failed"; ((ERRORS++)); continue; }
 
   echo "4-$V: ✓ $S"
 done
