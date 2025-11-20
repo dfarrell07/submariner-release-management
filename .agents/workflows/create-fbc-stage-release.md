@@ -194,7 +194,14 @@ for VERSION in 16 17 18 19 20; do
   echo "Snapshot created: $SNAPSHOT_TIME"
   echo "Catalog updated:  $CATALOG_UPDATE_TIME"
 
-  if [[ "$SNAPSHOT_TIME" < "$CATALOG_UPDATE_TIME" ]]; then
+  # Convert to seconds since epoch for proper comparison (handles timezones correctly)
+  SNAPSHOT_SEC=$(date -d "$SNAPSHOT_TIME" +%s 2>/dev/null)
+  CATALOG_SEC=$(date -d "$CATALOG_UPDATE_TIME" +%s 2>/dev/null)
+
+  if [ -z "$SNAPSHOT_SEC" ] || [ -z "$CATALOG_SEC" ]; then
+    echo "✗ ERROR: Failed to parse timestamps"
+    SNAPSHOTS_OK=false
+  elif [ "$SNAPSHOT_SEC" -lt "$CATALOG_SEC" ]; then
     echo "✗ ERROR: Snapshot older than catalog update"
     SNAPSHOTS_OK=false
   else
