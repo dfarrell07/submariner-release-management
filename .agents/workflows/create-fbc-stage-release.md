@@ -28,25 +28,10 @@ Create Release CRs for each OCP version using FBC snapshots built after Step 11.
 - `0-X-Y` = Full version with dashes (e.g., `0-21-2` for YAML names)
 
 ```bash
-# 1. Get component snapshot name from Step 8 stage YAML
+# 1. Get component snapshot from Step 8 stage YAML
 COMP_SNAPSHOT=$(grep "snapshot:" releases/0.X/stage/submariner-0-X-Y-stage-*.yaml 2>/dev/null | awk '{print $2}')
-# Example: releases/0.21/stage/submariner-0-21-2-stage-*.yaml
-
-if [ -z "$COMP_SNAPSHOT" ]; then
-  echo "✗ ERROR: Failed to find component snapshot in Step 8 stage YAML"
-  echo "Check that releases/0.X/stage/submariner-0-X-Y-stage-*.yaml exists"
-  exit 1
-fi
-
-# Validate we got exactly one snapshot (not multiple)
-SNAPSHOT_COUNT=$(echo "$COMP_SNAPSHOT" | wc -l)
-if [ "$SNAPSHOT_COUNT" != "1" ]; then
-  echo "✗ ERROR: Found multiple snapshots in Step 8 stage YAMLs"
-  echo "Expected exactly 1, found $SNAPSHOT_COUNT:"
-  echo "$COMP_SNAPSHOT"
-  exit 1
-fi
-
+[ -z "$COMP_SNAPSHOT" ] && { echo "✗ ERROR: No component snapshot in Step 8 YAML"; exit 1; }
+[ $(echo "$COMP_SNAPSHOT" | wc -l) != "1" ] && { echo "✗ ERROR: Multiple snapshots found (expected 1)"; exit 1; }
 echo "Component snapshot: $COMP_SNAPSHOT"
 
 # 2. Verify bundle SHA (snapshot vs FBC catalog across all 5 OCP versions)
@@ -68,42 +53,25 @@ echo "✓ Bundle SHA verified across all sources: ${COMP_BUNDLE_SHA:0:12}"
 
 # 3. Verify component SHAs (7 components × 3 sources: snapshot, operator repo, FBC catalog)
 echo "=== Component SHA Verification ==="
-
-# Extract from snapshot
-cd ~/konflux/submariner-release-management
-declare -A SNAP
-for C in submariner-operator-0-X submariner-gateway-0-X submariner-globalnet-0-X submariner-route-agent-0-X lighthouse-agent-0-X lighthouse-coredns-0-X nettest-0-X; do
-  SNAP[$C]=$(oc get snapshot $COMP_SNAPSHOT -n submariner-tenant -o jsonpath="{.spec.components[?(@.name==\"$C\")].containerImage}" | grep -oP 'sha256:\K[a-f0-9]+')
-done
-
-# Extract from operator repo (GitHub - source of truth)
 OP_CSV=$(curl -sf https://raw.githubusercontent.com/submariner-io/submariner-operator/release-0.X/bundle/manifests/submariner.clusterserviceversion.yaml)
 [ -z "$OP_CSV" ] && { echo "✗ ERROR: Failed to fetch operator CSV from GitHub"; exit 1; }
 
-# Compare all 7 components across 3 sources
 cd ~/konflux/submariner-operator-fbc
-MISMATCH=false
+FAIL=0
 for C in submariner-operator submariner-gateway submariner-globalnet submariner-route-agent lighthouse-agent lighthouse-coredns nettest; do
-  # Map component name to CSV name (most add "submariner-" prefix, route-agent loses dash)
   case $C in submariner-route-agent) CSV=submariner-routeagent;; lighthouse-*|nettest) CSV=submariner-$C;; *) CSV=$C;; esac
 
-  OP_SHA=$(echo "$OP_CSV" | awk '/relatedImages:/,/selector:/' | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
-  FBC_SHA=$(awk '/relatedImages:/,/schema:/' catalog-4-20/bundles/bundle-v0.X.Y.yaml | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
-  SNAP_SHA=${SNAP[${C}-0-X]}
+  S=$(oc get snapshot $COMP_SNAPSHOT -n submariner-tenant -o jsonpath="{.spec.components[?(@.name==\"${C}-0-X\")].containerImage}" | grep -oP 'sha256:\K[a-f0-9]+')
+  O=$(echo "$OP_CSV" | awk '/relatedImages:/,/selector:/' | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
+  F=$(awk '/relatedImages:/,/schema:/' catalog-4-20/bundles/bundle-v0.X.Y.yaml | grep -B1 "name: $CSV" | grep "image:" | grep -oP 'sha256:\K[a-f0-9]+')
 
-  if [ -z "$SNAP_SHA" ] || [ -z "$OP_SHA" ] || [ -z "$FBC_SHA" ]; then
-    echo "$C: ✗ SHA extraction failed"
-    MISMATCH=true
-  elif [ "$SNAP_SHA" != "$OP_SHA" ] || [ "$SNAP_SHA" != "$FBC_SHA" ]; then
-    echo "$C: ✗ SHA mismatch (Snap:${SNAP_SHA:0:12} Op:${OP_SHA:0:12} FBC:${FBC_SHA:0:12})"
-    MISMATCH=true
-  else
-    echo "$C: ✓ ${SNAP_SHA:0:12}"
-  fi
+  [ -z "$S" ] || [ -z "$O" ] || [ -z "$F" ] && { echo "$C: ✗ extraction failed"; ((FAIL++)); continue; }
+  [ "$S" != "$O" ] || [ "$S" != "$F" ] && { echo "$C: ✗ mismatch (S:${S:0:12} O:${O:0:12} F:${F:0:12})"; ((FAIL++)); continue; }
+  echo "$C: ✓ ${S:0:12}"
 done
 
-[ "$MISMATCH" = "true" ] && { echo "✗ Component SHA mismatch - check Step 11"; exit 1; }
-echo "✓ All 7 components verified across 3 sources"
+[ $FAIL -gt 0 ] && { echo "✗ $FAIL component(s) failed - check Step 11"; exit 1; }
+echo "✓ All 7 components verified"
 ```
 
 If SHAs don't match, **STOP** and complete Step 11 first. FBC catalog must be updated before proceeding.
@@ -123,27 +91,26 @@ cd ~/konflux/submariner-release-management
 echo "=== FBC Snapshot Verification (catalog updated: $CATALOG_UPDATE_TIME) ==="
 
 # Verify snapshot for each OCP version (4-16 through 4-20)
-ERRORS=0
+FAIL=0
 for V in 16 17 18 19 20; do
   S=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-fbc-4-$V" | tail -1 | awk '{print $1}')
-  [ -z "$S" ] && { echo "4-$V: ✗ No snapshot"; ((ERRORS++)); continue; }
+  [ -z "$S" ] && { echo "4-$V: ✗ No snapshot"; ((FAIL++)); continue; }
 
   # Verify snapshot newer than catalog (timezone-safe comparison)
-  S_TIME=$(oc get snapshot $S -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
-  S_SEC=$(date -d "$S_TIME" +%s 2>/dev/null)
-  [ -z "$S_SEC" ] || [ "$S_SEC" -lt "$C_SEC" ] && { echo "4-$V: ✗ Snapshot older than catalog"; ((ERRORS++)); continue; }
+  S_SEC=$(oc get snapshot $S -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' | xargs -I{} date -d {} +%s 2>/dev/null)
+  [ -z "$S_SEC" ] || [ "$S_SEC" -lt "$C_SEC" ] && { echo "4-$V: ✗ Old snapshot"; ((FAIL++)); continue; }
 
   # Verify all tests passed
-  TESTS=$(oc get snapshot $S -n submariner-tenant -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}')
-  [ -z "$TESTS" ] && { echo "4-$V: ✗ No test status"; ((ERRORS++)); continue; }
-  echo "$TESTS" | jq empty 2>/dev/null || { echo "4-$V: ✗ Invalid test JSON"; ((ERRORS++)); continue; }
-  echo "$TESTS" | jq -e '.[] | select(.status != "TestPassed")' >/dev/null 2>&1 && { echo "4-$V: ✗ Tests failed"; ((ERRORS++)); continue; }
+  T=$(oc get snapshot $S -n submariner-tenant -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}')
+  [ -z "$T" ] && { echo "4-$V: ✗ No tests"; ((FAIL++)); continue; }
+  echo "$T" | jq empty 2>/dev/null || { echo "4-$V: ✗ Invalid JSON"; ((FAIL++)); continue; }
+  echo "$T" | jq -e '.[] | select(.status != "TestPassed")' >/dev/null 2>&1 && { echo "4-$V: ✗ Failed tests"; ((FAIL++)); continue; }
 
   echo "4-$V: ✓ $S"
 done
 
-[ $ERRORS -gt 0 ] && { echo "✗ $ERRORS snapshot(s) failed verification"; exit 1; }
-echo "✓ All 5 FBC snapshots ready for release"
+[ $FAIL -gt 0 ] && { echo "✗ $FAIL snapshot(s) failed"; exit 1; }
+echo "✓ All 5 snapshots ready"
 ```
 
 Agent creates YAML for each OCP version (4-16 through 4-20) with passing snapshot:
