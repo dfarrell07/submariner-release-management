@@ -25,14 +25,14 @@ with Konflux and triggers the bot to create pipeline configuration.
 
 ### 2. Update FBC Catalog Source
 
-Add catalog directory for new OCP version. The Konflux bot has already created the `.tekton/` PR from Step 1.
+Fix and complete the bot's PR. The bot's `.tekton/` files are incomplete (missing `build-args`).
 
 **Repo:** <https://github.com/stolostron/submariner-operator-fbc>
 **Local:** `~/konflux/submariner-operator-fbc`
 
 **Workflow:** `CLAUDE.md` → `.agents/workflows/add-ocp-version.md`
 
-**Note:** Merge the bot's `.tekton/` PR, then add the catalog content.
+**Note:** Checkout the bot's branch, add fix commit on top, push, then merge the fixed PR.
 
 ### 3. Update Release Workflows (this repo)
 
