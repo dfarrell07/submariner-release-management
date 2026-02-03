@@ -55,6 +55,7 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 - **Stage vs Prod**: Stage publishes to registry.stage.redhat.io; prod to registry.redhat.io.
 - **Version formats**: `0.21` (branch), `0-21` (Konflux names), `v0.21.2` (Dockerfile labels), `0.21.2` (commits/PRs).
 - **ACM mapping**: Submariner 0.X → ACM 2.(X-7). Example: 0.21 → 2.14, 0.22 → 2.15.
+- **Advisory types**: RHSA (security/CVEs), RHBA (bug fixes), RHEA (enhancements). Type determines release notes format.
 
 ## Steps
 
@@ -70,7 +71,7 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 | 6 | Create git tags and publish images to quay.io/submariner | Y/Z |
 | 7 | Update bundle CSV with final component SHAs from snapshot | Y/Z |
 | 8 | Create stage Release CR YAML (no notes yet) | Y/Z |
-| 9 | Query Jira for CVEs/issues, add releaseNotes to stage YAML | Y/Z |
+| 9 | Query Jira for CVEs (automatic) and issues (user selects), build releaseNotes | Y/Z |
 | 10 | Apply stage release to cluster via `make apply` | Y/Z |
 | 10b | Check Released=True, debug failures, retry if infra issue | Y/Z |
 | 11 | Update FBC catalogs with bundle SHA from stage registry | Y/Z |
@@ -101,7 +102,7 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 | 6 | Run releases repo tooling to create git tags and publish images to quay.io/submariner. Official upstream release. |
 | 7 | Update bundle CSV `relatedImages` with SHAs from latest passing Konflux snapshot. Must use registry.redhat.io URLs for EC. |
 | 8 | Create Release CR YAML: copy previous, update name/snapshot. Save to `releases/0.X/stage/`. Don't add notes yet. |
-| 9 | Query Jira for Security-labeled CVEs and other issues. Map CVE components. Build `releaseNotes` section. RHSA if CVEs present. |
+| 9 | Query Jira: CVEs go in automatically (mapped to components), user selects other issues. Advisory type: RHSA (CVEs), RHBA (bugs), RHEA (enhancements). Exclude submariner-addon (separate release). |
 | 10 | Run `make apply` to create Release CR on cluster. Pipeline publishes 9 images to registry.stage.redhat.io. |
 | 10b | Check `Released` condition. If failed: check ManagedPipelineProcessed, get log URL, determine retry vs fix. Increment suffix. |
 | 11 | Update FBC catalogs in submariner-operator-fbc repo with bundle SHA from stage registry. Wait ~15-30 min for rebuilds. |
