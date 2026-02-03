@@ -101,7 +101,7 @@ Each repo has agent workflow docs. This repo orchestrates; other repos have impl
 | 3 | Customize Tekton configs: hermetic builds (Go mods, RPM lockfiles), multi-arch, SBOM. Version labels. 8 components, 5 repos. |
 | 3b | Two parts: (1) update bundle CSV with component SHAs from snapshot, (2) set up bundle Tekton pipeline. Components must build first. |
 | 4 | Enterprise Contract validates Red Hat release policies. Fix violations in component repos (9 images) and FBC repo (6 catalogs). |
-| 5 | **Effort-intensive.** Grype scans Go (7 repos), clair scans images. One fix per commit, rebuild, rescan. Stdlib: Shipyard. |
+| 5 | **Effort-intensive.** Grype scans Go (7 repos), clair scans images. Fix→rebuild→rescan loop. Go stdlib fixes go in Shipyard. |
 | 5b | Bump version labels in 9 Dockerfiles across 5 repos. Bundle has 3 labels (csv-version, release, version). Rebuild triggers. |
 | 6 | Run releases repo tooling to create git tags and publish images to quay.io/submariner. Official upstream release. |
 | 7 | Update bundle CSV `relatedImages` with SHAs from latest passing Konflux snapshot. Must use registry.redhat.io URLs for EC. |
