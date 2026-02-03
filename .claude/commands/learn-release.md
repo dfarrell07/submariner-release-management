@@ -49,6 +49,7 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 - **EC**: Enterprise Contract. Policy checks: labels, hermetic builds, CVEs, signatures, provenance. Violations block releases.
 - **ReleasePlan**: Tenant config linking application to RPA. Created in Step 2, referenced by Release CRs.
 - **RPA**: ReleasePlanAdmission. Defines registry URLs, signing, policies. Created in Step 2, lives in releng namespace.
+- **Release CR**: Custom resource that triggers publishing. References snapshot + releasePlan. Contains releaseNotes for advisories.
 
 **Reference:**
 
