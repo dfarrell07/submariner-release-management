@@ -29,6 +29,22 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 
 **Three gates must pass:** Enterprise Contract validation → CVE triage → QE approval
 
+## Key Concepts
+
+- **FBC**: File-Based Catalog. Operator index for OLM. We maintain 6 catalogs (OCP 4.16-4.21).
+- **Bundle**: Container with operator metadata (CSV, CRDs). References 7 component images.
+- **Snapshot**: Konflux build artifact. Contains component images with SHAs. Event types: `push` (merge) or `retest-comment` (manual).
+- **EC**: Enterprise Contract. Policy checks: labels, hermetic builds, CVEs, signatures, provenance. Violations block releases.
+- **Hermetic**: Isolated builds with pre-fetched dependencies (Go mods, RPMs). Required by EC for reproducibility.
+- **SBOM**: Software Bill of Materials. Lists all dependencies. Required by EC for security/compliance tracking.
+- **Multi-arch**: Builds for x86_64, aarch64, ppc64le, s390x. Requires Customer Portal activation key for RPM access.
+- **Component**: Konflux build unit. Each component produces one container image. Submariner has 9 components across 5 repos.
+- **ReleasePlan**: Tenant config linking application to RPA. Created in Step 2, referenced by Release CRs.
+- **RPA**: ReleasePlanAdmission. Defines registry URLs, signing, policies. Created in Step 2, lives in releng namespace.
+- **Stage vs Prod**: Stage publishes to registry.stage.redhat.io; prod to registry.redhat.io.
+- **Version formats**: `0.21` (branch), `0-21` (Konflux names), `v0.21.2` (make bundle), `0.21.2` (commits/PRs).
+- **ACM mapping**: Submariner 0.X → ACM 2.(X-7). Example: 0.21 → 2.14, 0.22 → 2.15.
+
 ## Steps
 
 | Step | What happens | Y/Z |
@@ -59,43 +75,6 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 | 18b | Verify all 6 FBC prod pipelines succeeded | Y/Z |
 | 19 | Share prod index URLs with QE - release complete | Y/Z |
 | 20 | Update FBC templates to use registry.redhat.io URLs | Y/Z |
-
-## Key Concepts
-
-- **FBC**: File-Based Catalog. Operator index for OLM. We maintain 6 catalogs (OCP 4.16-4.21).
-- **Bundle**: Container with operator metadata (CSV, CRDs). References 7 component images.
-- **Snapshot**: Konflux build artifact. Contains component images with SHAs. Event types: `push` (merge) or `retest-comment` (manual).
-- **EC**: Enterprise Contract. Policy checks: labels, hermetic builds, CVEs, signatures, provenance. Violations block releases.
-- **Hermetic**: Isolated builds with pre-fetched dependencies (Go mods, RPMs). Required by EC for reproducibility.
-- **SBOM**: Software Bill of Materials. Lists all dependencies. Required by EC for security/compliance tracking.
-- **Multi-arch**: Builds for x86_64, aarch64, ppc64le, s390x. Requires Customer Portal activation key for RPM access.
-- **Component**: Konflux build unit. Each component produces one container image. Submariner has 9 components across 5 repos.
-- **ReleasePlan**: Tenant config linking application to RPA. Created in Step 2, referenced by Release CRs.
-- **RPA**: ReleasePlanAdmission. Defines registry URLs, signing, policies. Created in Step 2, lives in releng namespace.
-- **Stage vs Prod**: Stage publishes to registry.stage.redhat.io; prod to registry.redhat.io.
-- **Version formats**: `0.21` (branch), `0-21` (Konflux names), `v0.21.2` (make bundle), `0.21.2` (commits/PRs).
-- **ACM mapping**: Submariner 0.X → ACM 2.(X-7). Example: 0.21 → 2.14, 0.22 → 2.15.
-
-## Repos and Their Workflow Docs
-
-Each repo has agent workflow docs. This repo orchestrates; other repos have implementation details.
-
-**Note:** Branch in parentheses (`devel` for submariner-io repos, `main` for others).
-
-| Repo | Local | Docs | Purpose |
-| ---- | ----- | ---- | ------- |
-| [This repo](https://github.com/dfarrell07/submariner-release-management) | `~/konflux/submariner-release-management` | `.agents/workflows/` (main) | Release orchestration |
-| [submariner-io/releases](https://github.com/submariner-io/releases) | `~/go/src/submariner-io/releases` | `README.md` (devel) | Branch creation, tags |
-| [submariner-io/submariner-operator](https://github.com/submariner-io/submariner-operator) | `~/go/src/submariner-io/submariner-operator` | `.agents/workflows/` (devel) | Operator + bundle |
-| [submariner-io/submariner](https://github.com/submariner-io/submariner) | `~/go/src/submariner-io/submariner` | `.agents/workflows/` (devel) | Gateway, globalnet, route-agent |
-| [submariner-io/lighthouse](https://github.com/submariner-io/lighthouse) | `~/go/src/submariner-io/lighthouse` | `.agents/workflows/` (devel) | Agent, coredns |
-| [submariner-io/shipyard](https://github.com/submariner-io/shipyard) | `~/go/src/submariner-io/shipyard` | `.agents/workflows/` (devel) | Nettest |
-| [submariner-io/subctl](https://github.com/submariner-io/subctl) | `~/go/src/submariner-io/subctl` | `.agents/workflows/` (devel) | Subctl CLI |
-| [stolostron/submariner-operator-fbc](https://github.com/stolostron/submariner-operator-fbc) | `~/konflux/submariner-operator-fbc` | `.agents/workflows/` (main) | FBC catalogs (6 OCP) |
-| [konflux-release-data](https://gitlab.cee.redhat.com/releng/konflux-release-data) (GitLab) | `~/konflux/konflux-release-data` | `tenants-config/.../CLAUDE.md` (main) | Konflux tenant config |
-| [konflux-ci/docs](https://github.com/konflux-ci/docs) | `~/konflux/konflux-ci/docs` | `modules/` (main) | Konflux platform docs |
-| [rhtap-ec-policy](https://github.com/release-engineering/rhtap-ec-policy) | `~/konflux/konflux-ci/rhtap-ec-policy` | `data/` (main) | EC policy definitions |
-| [users-docs](https://gitlab.cee.redhat.com/konflux/docs/users) (GitLab) | `~/konflux/users-docs` | `docs/modules/` (main) | Konflux user guides |
 
 ## Step Details
 
@@ -128,6 +107,25 @@ Each repo has agent workflow docs. This repo orchestrates; other repos have impl
 | 19 | Extract index URLs from release status. Notify QE. **Submariner 0.X.Y production release complete.** |
 | 20 | Optional cleanup: update FBC templates to use registry.redhat.io URLs. Prevents breakage when quay.io images expire. |
 
-## Using Workflow Docs
+## Repos
+
+Each repo has agent workflow docs. This repo orchestrates; other repos have implementation details.
 
 Each step's workflow is in `.agents/workflows/<step-name>.md`. When it says "follow docs in X repo", read that repo's workflow docs.
+
+**Note:** Branch in parentheses (`devel` for submariner-io repos, `main` for others).
+
+| Repo | Local | Docs | Purpose |
+| ---- | ----- | ---- | ------- |
+| [This repo](https://github.com/dfarrell07/submariner-release-management) | `~/konflux/submariner-release-management` | `.agents/workflows/` (main) | Release orchestration |
+| [submariner-io/releases](https://github.com/submariner-io/releases) | `~/go/src/submariner-io/releases` | `README.md` (devel) | Branch creation, tags |
+| [submariner-io/submariner-operator](https://github.com/submariner-io/submariner-operator) | `~/go/src/submariner-io/submariner-operator` | `.agents/workflows/` (devel) | Operator + bundle |
+| [submariner-io/submariner](https://github.com/submariner-io/submariner) | `~/go/src/submariner-io/submariner` | `.agents/workflows/` (devel) | Gateway, globalnet, route-agent |
+| [submariner-io/lighthouse](https://github.com/submariner-io/lighthouse) | `~/go/src/submariner-io/lighthouse` | `.agents/workflows/` (devel) | Agent, coredns |
+| [submariner-io/shipyard](https://github.com/submariner-io/shipyard) | `~/go/src/submariner-io/shipyard` | `.agents/workflows/` (devel) | Nettest |
+| [submariner-io/subctl](https://github.com/submariner-io/subctl) | `~/go/src/submariner-io/subctl` | `.agents/workflows/` (devel) | Subctl CLI |
+| [stolostron/submariner-operator-fbc](https://github.com/stolostron/submariner-operator-fbc) | `~/konflux/submariner-operator-fbc` | `.agents/workflows/` (main) | FBC catalogs (6 OCP) |
+| [konflux-release-data](https://gitlab.cee.redhat.com/releng/konflux-release-data) (GitLab) | `~/konflux/konflux-release-data` | `tenants-config/.../CLAUDE.md` (main) | Konflux tenant config |
+| [konflux-ci/docs](https://github.com/konflux-ci/docs) | `~/konflux/konflux-ci/docs` | `modules/` (main) | Konflux platform docs |
+| [rhtap-ec-policy](https://github.com/release-engineering/rhtap-ec-policy) | `~/konflux/konflux-ci/rhtap-ec-policy` | `data/` (main) | EC policy definitions |
+| [users-docs](https://gitlab.cee.redhat.com/konflux/docs/users) (GitLab) | `~/konflux/users-docs` | `docs/modules/` (main) | Konflux user guides |
