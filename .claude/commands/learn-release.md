@@ -42,7 +42,16 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 
 - **Snapshot**: Build artifact containing immutable component references (image SHAs). Created after builds complete. Event types: `push` (merge) or `pull_request`.
 - **Bundle**: Container with operator metadata (CSV, CRDs). References 7 component images via `relatedImages`.
-- **FBC**: File-Based Catalog. Operator index for OLM. We maintain 6 catalogs (OCP 4.16-4.21).
+- **FBC**: File-Based Catalog. Operator index for OLM. See FBC section below.
+
+**FBC (File-Based Catalog):**
+
+- **Purpose**: Makes Submariner discoverable in OperatorHub. Each OCP version needs its own catalog.
+- **Template**: `catalog-template.yaml` is the source of truth. Contains all bundles and channels. `make build-catalogs` generates 6 `catalog-4-XX/` directories from this single file.
+- **Bundles**: Version entries (e.g., `submariner.v0.22.0`) containing bundle image SHA and `relatedImages` (7 components).
+- **Channels**: Update paths (e.g., `stable-0.22`). Users subscribe to a channel and get upgrades within it.
+- **Version pruning**: `drop-versions.json` maps OCP versions to minimum Submariner versions (e.g., OCP 4.20 drops anything before 0.20).
+- **Image lifecycle**: Bundles initially reference temporary `quay.io` URLs (~90 day TTL). Step 20 updates to permanent `registry.redhat.io` URLs.
 
 **Konflux resources:**
 
