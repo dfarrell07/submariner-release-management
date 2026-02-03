@@ -28,7 +28,7 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 **Z-stream** (0.21.1→0.21.2): Patch release. Skip to Step 4 (branch already exists).
 
 **Component gates:** Setup (Y-stream only) → Builds → EC → CVE triage → Release notes → Stage release
-**FBC gates:** Catalog update → FBC builds (6 OCP versions) → EC → FBC stage releases
+**FBC gates:** (after bundle built) Catalog update → FBC builds (6 OCP versions) → EC → FBC stage releases
 **Final gate:** QE approval (tests stage) → Prod releases (component + FBC)
 
 ## Key Concepts
