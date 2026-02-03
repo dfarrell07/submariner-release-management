@@ -27,8 +27,8 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 **Y-stream** (0.21→0.22): New minor version. Run all steps starting from Step 1.
 **Z-stream** (0.21.1→0.21.2): Patch release. Skip to Step 4 (branch already exists).
 
-**Gates:** Setup (Y-stream) → Builds → EC → CVE triage → Release notes →
-**Stage:** Component release → FBC update → FBC builds → EC → FBC releases → **QE approval** →
+**Gates:** Setup (Y-stream) → Builds + EC → CVE triage → Release notes →
+**Stage:** Component release → FBC update + builds + EC → FBC releases → **QE approval** →
 **Prod:** Component release → FBC releases
 
 ## Key Concepts
