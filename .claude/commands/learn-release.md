@@ -31,18 +31,29 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 
 ## Key Concepts
 
-- **FBC**: File-Based Catalog. Operator index for OLM. We maintain 6 catalogs (OCP 4.16-4.21).
-- **Bundle**: Container with operator metadata (CSV, CRDs). References 7 component images.
-- **Snapshot**: Konflux build artifact. Contains component images with SHAs. Event types: `push` (merge) or `retest-comment` (manual).
-- **EC**: Enterprise Contract. Policy checks: labels, hermetic builds, CVEs, signatures, provenance. Violations block releases.
+**Build:**
+
+- **Component**: Konflux build unit. Each produces one container image. Submariner has 9 components across 5 repos.
+- **Snapshot**: Konflux build artifact. Contains component images with SHAs. Event types: `push` (merge) or `pull_request`.
 - **Hermetic**: Isolated builds with pre-fetched dependencies (Go mods, RPMs). Required by EC for reproducibility.
-- **SBOM**: Software Bill of Materials. Lists all dependencies. Required by EC for security/compliance tracking.
+- **SBOM**: Software Bill of Materials. Lists all dependencies. Required by EC for security/compliance.
 - **Multi-arch**: Builds for x86_64, aarch64, ppc64le, s390x. Requires Customer Portal activation key for RPM access.
-- **Component**: Konflux build unit. Each component produces one container image. Submariner has 9 components across 5 repos.
+
+**Release artifacts:**
+
+- **Bundle**: Container with operator metadata (CSV, CRDs). References 7 component images via `relatedImages`.
+- **FBC**: File-Based Catalog. Operator index for OLM. We maintain 6 catalogs (OCP 4.16-4.21).
+
+**Konflux resources:**
+
+- **EC**: Enterprise Contract. Policy checks: labels, hermetic builds, CVEs, signatures, provenance. Violations block releases.
 - **ReleasePlan**: Tenant config linking application to RPA. Created in Step 2, referenced by Release CRs.
 - **RPA**: ReleasePlanAdmission. Defines registry URLs, signing, policies. Created in Step 2, lives in releng namespace.
+
+**Reference:**
+
 - **Stage vs Prod**: Stage publishes to registry.stage.redhat.io; prod to registry.redhat.io.
-- **Version formats**: `0.21` (branch), `0-21` (Konflux names), `v0.21.2` (make bundle), `0.21.2` (commits/PRs).
+- **Version formats**: `0.21` (branch), `0-21` (Konflux names), `v0.21.2` (Dockerfile labels), `0.21.2` (commits/PRs).
 - **ACM mapping**: Submariner 0.X → ACM 2.(X-7). Example: 0.21 → 2.14, 0.22 → 2.15.
 
 ## Steps
