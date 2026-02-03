@@ -46,7 +46,7 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 
 **FBC (File-Based Catalog):**
 
-- **Purpose**: Makes Submariner discoverable in OperatorHub. Each OCP version needs its own catalog.
+- **Purpose**: Makes Submariner installable via OLM in OpenShift. Publishes to Red Hat's operator index, which appears in the cluster's OperatorHub UI.
 - **Template**: `catalog-template.yaml` is the source of truth. Contains all bundles and channels. `make build-catalogs` generates 6 `catalog-4-XX/` directories from this single file.
 - **Bundles**: Version entries (e.g., `submariner.v0.22.0`) containing bundle image SHA and `relatedImages` (7 components).
 - **Channels**: Update paths (e.g., `stable-0.22`). Users subscribe to a channel and get upgrades within it.
