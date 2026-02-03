@@ -65,7 +65,7 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 - **FBC**: File-Based Catalog. Operator index for OLM. We maintain 6 catalogs (OCP 4.16-4.21).
 - **Bundle**: Container with operator metadata (CSV, CRDs). References 7 component images.
 - **Snapshot**: Konflux build artifact. Contains component images with SHAs. Event types: `push` (merge) or `retest-comment` (manual).
-- **EC**: Enterprise Contract. Validates hermetic builds, task provenance, signatures. Fix: update Tekton task refs.
+- **EC**: Enterprise Contract. Policy checks: labels, hermetic builds, CVEs, signatures, provenance. Violations block releases.
 - **Hermetic**: Isolated builds with pre-fetched dependencies (Go mods, RPMs). Required by EC for reproducibility.
 - **SBOM**: Software Bill of Materials. Lists all dependencies. Required by EC for security/compliance tracking.
 - **Multi-arch**: Builds for x86_64, aarch64, ppc64le, s390x. Requires Customer Portal activation key for RPM access.
