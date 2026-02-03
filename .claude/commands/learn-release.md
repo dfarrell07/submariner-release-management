@@ -34,7 +34,7 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 | Step | What happens | Y/Z |
 | ---- | ------------ | --- |
 | 1 | Create `release-0.X` branches across all upstream repos | Y |
-| 2 | Add Konflux release plans and overlays in konflux-release-data | Y |
+| 2 | Add Konflux components, ReleasePlans, and RPAs in konflux-release-data | Y |
 | 3 | Customize bot-generated Tekton configs, set version labels | Y |
 | 3b | Update bundle SHAs from component builds, set up bundle pipeline | Y |
 | 4 | Fix Enterprise Contract violations in component and FBC repos | Y/Z |
@@ -68,7 +68,8 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 - **EC**: Enterprise Contract. Policy checks that must pass before release.
 - **Hermetic**: Isolated builds with pre-fetched dependencies (Go mods, RPMs). Required by EC for reproducibility.
 - **Multi-arch**: Builds for x86_64, aarch64, ppc64le, s390x. Requires Customer Portal activation key for RPM access.
-- **ReleasePlan**: Konflux config defining release target/policies. Created in Step 2, referenced by Release CRs.
+- **ReleasePlan**: Tenant config linking application to RPA. Created in Step 2, referenced by Release CRs.
+- **RPA**: ReleasePlanAdmission. Defines registry URLs, signing, policies. Created in Step 2, lives in releng namespace.
 - **Stage vs Prod**: Stage publishes to registry.stage.redhat.io; prod to registry.redhat.io.
 - **Version formats**: `0.21` (branch), `0-21` (Konflux names), `v0.21.2` (make bundle), `0.21.2` (commits/PRs).
 - **ACM mapping**: Submariner 0.X → ACM 2.(X-7). Example: 0.21 → 2.14, 0.22 → 2.15.
@@ -96,7 +97,7 @@ Each repo has agent workflow docs. This repo orchestrates; other repos have impl
 | Step | Details |
 | ---- | ------- |
 | 1 | Use releases repo tooling to create `release-0.X` branches across 9 upstream repos (8 PROJECTS + releases). |
-| 2 | Add overlays and release plans in konflux-release-data (GitLab). ArgoCD syncs; triggers Konflux bot to create PRs. |
+| 2 | Add overlays (app, 9 components, ReleasePlans) and RPAs in konflux-release-data. ArgoCD syncs; triggers bot PRs. |
 | 3 | Customize Tekton configs: hermetic builds (Go mods, RPM lockfiles), multi-arch, SBOM. Version labels. 8 components, 5 repos. |
 | 3b | Two parts: (1) update bundle CSV with component SHAs from snapshot, (2) set up bundle Tekton pipeline. Components must build first. |
 | 4 | Enterprise Contract validates Red Hat release policies. Fix violations in component repos (9 images) and FBC repo (6 catalogs). |
