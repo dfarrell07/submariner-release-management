@@ -34,7 +34,7 @@ Submariner releases 9 container images through Konflux to Red Hat's registry. Th
 **Build:**
 
 - **Component**: Konflux build unit. Each produces one container image. Submariner has 9 components across 5 repos.
-- **Snapshot**: Konflux build artifact. Contains component images with SHAs. Event types: `push` (merge) or `pull_request`.
+- **Snapshot**: Immutable set of component references (image SHAs). Created after builds complete. Event types: `push` (merge) or `pull_request`.
 - **Hermetic**: Isolated builds with pre-fetched dependencies (Go mods, RPMs). Required by EC for reproducibility.
 - **SBOM**: Software Bill of Materials. Lists all dependencies. Required by EC for security/compliance.
 - **Multi-arch**: Builds for x86_64, aarch64, ppc64le, s390x. Requires Customer Portal activation key for RPM access.
