@@ -95,8 +95,8 @@ Each repo has agent workflow docs. This repo orchestrates; other repos have impl
 
 | Step | Details |
 | ---- | ------- |
-| 1 | Use releases repo tooling to create `release-0.X` branches across 9 upstream repos (8 PROJECTS + releases). Triggers Konflux bot. |
-| 2 | Add overlays and release plans in konflux-release-data (GitLab). ArgoCD syncs ReleasePlans to cluster automatically. |
+| 1 | Use releases repo tooling to create `release-0.X` branches across 9 upstream repos (8 PROJECTS + releases). |
+| 2 | Add overlays and release plans in konflux-release-data (GitLab). ArgoCD syncs; triggers Konflux bot to create PRs. |
 | 3 | Customize Tekton configs: hermetic builds (Go mods, RPM lockfiles), multi-arch, SBOM. Version labels. 8 components, 5 repos. |
 | 3b | Two parts: (1) update bundle CSV with component SHAs from snapshot, (2) set up bundle Tekton pipeline. Components must build first. |
 | 4 | Enterprise Contract validates Red Hat release policies. Fix violations in component repos (9 images) and FBC repo (6 catalogs). |
