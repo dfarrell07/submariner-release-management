@@ -149,10 +149,86 @@ count_fbc_yamls_by_date() {
   echo "$count"
 }
 
+# Helper function: Detect if release is completed, in-progress, or not-started
+# Returns: "complete" | "in-progress" | "not-started"
+#
+# Uses component prod YAML existence as completion signal (permanent record).
+# NOTE: Cannot rely on cluster state (Release CRs deleted after completion)
+# NOTE: Cannot use FBC YAMLs (filenames don't contain Submariner version)
+detect_release_state() {
+  # Check for component prod YAML (permanent record, has version in filename)
+  local prod_yaml=$(find "releases/$MAJOR_MINOR/prod/" -name "*$FULL_VERSION_DASH-prod-*.yaml" 2>/dev/null | head -1)
+  if [ -n "$prod_yaml" ]; then
+    echo "complete"
+    return
+  fi
+
+  # Check for component stage YAML (release started but not complete)
+  local stage_yaml=$(find "releases/$MAJOR_MINOR/stage/" -name "*$FULL_VERSION_DASH-stage-*.yaml" 2>/dev/null | head -1)
+  if [ -n "$stage_yaml" ]; then
+    echo "in-progress"
+    return
+  fi
+
+  echo "not-started"
+}
+
+# Helper function: Infer which OCP versions were in scope for this release
+# Uses date heuristic to find FBC YAMLs created around component release time
+# Args:
+#   $1 - Environment type ("stage" or "prod")
+# Returns: space-separated list (e.g., "16 17 18 19 20")
+#
+# This handles the case where new OCP versions are added over time.
+# E.g., 0.22.0 released with OCP 4-16 through 4-20, then 4-21 support added later
+#
+# NOTE: FBC YAML filenames don't contain Submariner version (catalogs are cumulative),
+# so we use date-matching to find FBC YAMLs created near the component release.
+get_release_ocp_scope() {
+  local env=$1
+  local versions=""
+
+  # Find component YAML to get release date
+  local component_yaml=$(find "releases/$MAJOR_MINOR/$env/" -name "*$FULL_VERSION_DASH-$env-*.yaml" 2>/dev/null | head -1)
+  [ -z "$component_yaml" ] && return  # No component YAML, can't determine scope
+
+  # Extract date from component filename: submariner-0-22-0-stage-20251203-01.yaml → 20251203
+  local component_date_str=$(basename "$component_yaml" | grep -oP '\d{8}')
+  local component_epoch=$(date -d "$component_date_str" +%s 2>/dev/null || echo 0)
+
+  [ "$component_epoch" -eq 0 ] && return  # Invalid date, can't determine scope
+
+  # Find FBC YAMLs created within ±3 days of component release
+  for ocp_version in 16 17 18 19 20 21; do
+    for yaml in releases/fbc/4-$ocp_version/$env/*.yaml; do
+      [ ! -f "$yaml" ] && continue
+
+      # Extract date from FBC filename: submariner-fbc-4-16-stage-20251204-01.yaml → 20251204
+      local fbc_date_str=$(basename "$yaml" | grep -oP '\d{8}')
+      local fbc_epoch=$(date -d "$fbc_date_str" +%s 2>/dev/null || echo 0)
+
+      [ "$fbc_epoch" -eq 0 ] && continue
+
+      # Calculate date difference (absolute value)
+      local date_diff=$((fbc_epoch - component_epoch))
+      local date_diff_abs=${date_diff#-}
+
+      # Check if within ±3 days (259200 seconds = 3 * 24 * 60 * 60)
+      if [ "$date_diff_abs" -lt 259200 ]; then
+        versions="$versions $ocp_version"
+        break  # Found match for this OCP version, move to next
+      fi
+    done
+  done
+
+  echo "$versions" | xargs  # Trim whitespace
+}
+
 # Helper function: Check component release status on cluster
 # Args:
 #   $1 - Release name from YAML
 #   $2 - Environment type ("stage" or "prod") for error messages
+# Uses global: RELEASE_STATE for conditional reporting
 check_component_release_status() {
   local release_name=$1
   local env=$2
@@ -169,8 +245,15 @@ check_component_release_status() {
     -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
 
   if [ -z "$status" ]; then
-    echo "   ⏳ Not applied to cluster"
-    echo "   ⮕ Next: Apply $env release"
+    # Release CR not found on cluster
+    if [ "$RELEASE_STATE" = "complete" ]; then
+      # For completed releases, missing CR is normal (deleted after completion)
+      echo "   ℹ️  Not on cluster (deleted after completion)"
+    else
+      # For in-progress releases, missing CR is a blocker
+      echo "   ⏳ Not applied to cluster"
+      echo "   ⮕ Next: Apply $env release"
+    fi
   elif [ "$status" = "True" ] && [ "$reason" = "Succeeded" ]; then
     echo "   ✅ Release succeeded"
   elif [ "$reason" = "Progressing" ]; then
@@ -219,6 +302,21 @@ check_version_label() {
 # Returns one of: upstream-prep, component-prep, upstream-release, component-stage,
 #                 fbc-stage, qe-approval, component-prod, fbc-prod, complete
 detect_current_phase() {
+  # Use release state detection FIRST (most reliable signal)
+  # Completed releases have prod YAML, so they return "complete" immediately
+  # This prevents false phase detection based on missing/cleaned-up resources
+  if [ "$RELEASE_STATE" = "complete" ]; then
+    echo "complete"
+    return
+  fi
+
+  # Not-started releases have no YAMLs
+  if [ "$RELEASE_STATE" = "not-started" ]; then
+    echo "not-started"
+    return
+  fi
+
+  # For in-progress releases, check blockers in workflow order
   # Y-stream blockers first (early exit pattern)
   if [ "$IS_ZSTREAM" = "false" ]; then
     [ -z "$BRANCH_CHECK" ] && echo "upstream-prep" && return
@@ -247,26 +345,30 @@ detect_current_phase() {
   # Stage blockers
   [ -z "$STAGE_YAML" ] && echo "component-stage" && return
   [ "$FBC_STAGE_YAML_COUNT" -eq 0 ] && echo "fbc-stage" && return
-  [ "$FBC_SUCCEEDED" -lt 6 ] && echo "fbc-stage" && return
+  [ "$FBC_SUCCEEDED" -lt "$FBC_STAGE_YAML_COUNT" ] && echo "fbc-stage" && return
 
   # QE approval checkpoint
   [ -z "$PROD_YAML" ] && echo "qe-approval" && return
 
-  # Prod blockers
+  # Prod blockers (should not reach here if RELEASE_STATE = "complete")
   [ "$FBC_PROD_YAML_COUNT" -eq 0 ] && echo "component-prod" && return
-  [ "$FBC_PROD_SUCCEEDED" -lt 6 ] && echo "fbc-prod" && return
+  [ "$FBC_PROD_SUCCEEDED" -lt "$FBC_PROD_YAML_COUNT" ] && echo "fbc-prod" && return
 
-  # All conditions met
+  # All in-progress conditions met (should match "complete" state)
   echo "complete"
 }
 
-# Helper function: Check FBC release status across all OCP versions
-# Args: $1=environment (stage/prod), $2=full_version_dash
+# Helper function: Check FBC release status across OCP versions in scope
+# Args:
+#   $1 = environment (stage/prod)
+#   $2 = full_version_dash
+#   $3 = scope (space-separated OCP versions, e.g., "16 17 18 19 20") [optional, defaults to all]
 # Sets globals: FBC_NOT_APPLIED, FBC_IN_PROGRESS, FBC_SUCCEEDED, FBC_RELEASE_FAILED (for stage)
 #              FBC_PROD_NOT_APPLIED, FBC_PROD_IN_PROGRESS, FBC_PROD_SUCCEEDED, FBC_PROD_FAILED (for prod)
 check_fbc_release_status() {
   local env=$1
   local version_dash=$2
+  local scope="${3:-16 17 18 19 20 21}"  # Default to all if not specified
 
   # Initialize counters based on environment
   if [ "$env" = "stage" ]; then
@@ -281,8 +383,8 @@ check_fbc_release_status() {
     FBC_PROD_FAILED=0
   fi
 
-  # Loop through OCP versions
-  for OCP_VERSION in 16 17 18 19 20 21; do
+  # Loop through OCP versions in scope
+  for OCP_VERSION in $scope; do
     local FBC_RELEASE
     FBC_RELEASE=$(oc get release -n submariner-tenant --no-headers 2>/dev/null \
       | grep "submariner-fbc-4-$OCP_VERSION-$env.*$version_dash" | tail -1 | awk '{print $1}' || true)
@@ -714,42 +816,63 @@ check_step_12_13() {
     return
   fi
 
-  # Count FBC YAMLs created within ±3 days of component release
-  # Uses filename dates as source of truth (e.g., submariner-fbc-4-16-stage-20251204-01.yaml → Dec 4)
-  FBC_STAGE_YAML_COUNT=$(count_fbc_yamls_by_date "$STAGE_YAML" "stage")
+  # Get OCP version scope for this release (inferred from YAMLs created near component release)
+  SCOPE_STAGE=$(get_release_ocp_scope "stage")
+  FBC_STAGE_YAML_COUNT=$(echo "$SCOPE_STAGE" | wc -w)
+
+  CURRENT_TOTAL=6  # Current supported OCP versions (4-16 through 4-21)
 
   if [ "$FBC_STAGE_YAML_COUNT" -eq 0 ]; then
     echo "❌ No FBC stage YAMLs"
     echo "   ⮕ Next: Create FBC stage releases (Step 12)"
-  elif [ "$FBC_STAGE_YAML_COUNT" -lt 6 ]; then
-    echo "⚠️  Incomplete: $FBC_STAGE_YAML_COUNT/6 FBC stage YAMLs"
-    echo "   ⮕ Next: Create missing FBC stage releases (Step 12)"
-  else
-    echo "📄 FBC Stage YAMLs: 6/6"
-  fi
-
-  # Check cluster status using helper function
-  if [ "$FBC_STAGE_YAML_COUNT" -eq 6 ]; then
-    check_fbc_release_status "stage" "$FULL_VERSION_DASH"
-  else
-    # Initialize counters even if no YAMLs, for summary section
+    # Initialize counters for summary section
     FBC_NOT_APPLIED=0
     FBC_IN_PROGRESS=0
     FBC_SUCCEEDED=0
     FBC_RELEASE_FAILED=0
+    return
   fi
 
-  if [ "$FBC_STAGE_YAML_COUNT" -eq 6 ]; then
+  # Report scope with context about OCP versions
+  if [ "$FBC_STAGE_YAML_COUNT" -lt "$CURRENT_TOTAL" ]; then
+    if [ "$RELEASE_STATE" = "complete" ]; then
+      # For completed releases, show what was released at the time
+      echo "📄 FBC stage YAMLs: $FBC_STAGE_YAML_COUNT at release time (OCP 4-$SCOPE_STAGE)"
+      # Calculate missing versions
+      ALL_VERSIONS="16 17 18 19 20 21"
+      MISSING_VERSIONS=$(comm -13 <(echo "$SCOPE_STAGE" | tr ' ' '\n' | sort) <(echo "$ALL_VERSIONS" | tr ' ' '\n' | sort) | tr '\n' ' ' | xargs)
+      [ -n "$MISSING_VERSIONS" ] && echo "   ℹ️  OCP 4-$MISSING_VERSIONS support added after this release"
+    else
+      # For in-progress releases, incomplete scope is a blocker
+      echo "⚠️  Incomplete: $FBC_STAGE_YAML_COUNT/$CURRENT_TOTAL FBC stage YAMLs"
+      echo "   ⮕ Next: Create missing FBC stage releases (Step 12)"
+    fi
+  else
+    echo "✅ All $FBC_STAGE_YAML_COUNT FBC stage YAMLs"
+  fi
 
-    if [ "$FBC_SUCCEEDED" -eq 6 ]; then
-      echo "   ✅ All releases succeeded (6/6)"
+  # Check cluster status using helper function (only check versions in scope)
+  check_fbc_release_status "stage" "$FULL_VERSION_DASH" "$SCOPE_STAGE"
+
+  # Report status (conditional based on release state)
+  if [ "$RELEASE_STATE" = "complete" ]; then
+    # For completed releases, only show actual state without "Next" suggestions
+    if [ "$FBC_SUCCEEDED" -gt 0 ]; then
+      echo "   ✅ Releases succeeded: $FBC_SUCCEEDED/$FBC_STAGE_YAML_COUNT"
     elif [ "$FBC_NOT_APPLIED" -gt 0 ]; then
-      echo "   ⏳ Not applied: $FBC_NOT_APPLIED/6"
+      echo "   ℹ️  Not on cluster: $FBC_NOT_APPLIED/$FBC_STAGE_YAML_COUNT (may be deleted)"
+    fi
+  else
+    # For in-progress releases, report blockers with "Next" steps
+    if [ "$FBC_SUCCEEDED" -eq "$FBC_STAGE_YAML_COUNT" ]; then
+      echo "   ✅ All releases succeeded ($FBC_SUCCEEDED/$FBC_STAGE_YAML_COUNT)"
+    elif [ "$FBC_NOT_APPLIED" -gt 0 ]; then
+      echo "   ⏳ Not applied: $FBC_NOT_APPLIED/$FBC_STAGE_YAML_COUNT"
       echo "   ⮕ Next: Apply FBC stage releases (Step 13)"
     elif [ "$FBC_IN_PROGRESS" -gt 0 ]; then
-      echo "   🔄 In progress: $FBC_IN_PROGRESS/6"
+      echo "   🔄 In progress: $FBC_IN_PROGRESS/$FBC_STAGE_YAML_COUNT"
     elif [ "$FBC_RELEASE_FAILED" -gt 0 ]; then
-      echo "   ❌ Failed: $FBC_RELEASE_FAILED/6"
+      echo "   ❌ Failed: $FBC_RELEASE_FAILED/$FBC_STAGE_YAML_COUNT"
       echo "   ⮕ Next: Debug failures (Step 13b)"
     fi
   fi
@@ -807,43 +930,65 @@ check_step_17_18() {
     return
   fi
 
-  # Count FBC YAMLs created within ±3 days of component release
-  # Uses filename dates as source of truth (e.g., submariner-fbc-4-16-prod-20251204-01.yaml → Dec 4)
-  FBC_PROD_YAML_COUNT=$(count_fbc_yamls_by_date "$PROD_YAML" "prod")
+  # Get OCP version scope for this release (inferred from YAMLs created near component release)
+  SCOPE_PROD=$(get_release_ocp_scope "prod")
+  FBC_PROD_YAML_COUNT=$(echo "$SCOPE_PROD" | wc -w)
+
+  CURRENT_TOTAL=6  # Current supported OCP versions (4-16 through 4-21)
 
   if [ "$FBC_PROD_YAML_COUNT" -eq 0 ]; then
     echo "❌ No FBC prod YAMLs"
     echo "   ⮕ Next: Create FBC prod releases (Step 17)"
-  elif [ "$FBC_PROD_YAML_COUNT" -lt 6 ]; then
-    echo "⚠️  Incomplete: $FBC_PROD_YAML_COUNT/6 FBC prod YAMLs"
-    echo "   ⮕ Next: Create missing FBC prod releases (Step 17)"
-  else
-    echo "📄 FBC Prod YAMLs: 6/6"
-  fi
-
-  # Check cluster status using helper function
-  if [ "$FBC_PROD_YAML_COUNT" -eq 6 ]; then
-    check_fbc_release_status "prod" "$FULL_VERSION_DASH"
-  else
-    # Initialize counters even if no YAMLs, for summary section
+    # Initialize counters for summary section
     FBC_PROD_NOT_APPLIED=0
     FBC_PROD_IN_PROGRESS=0
     FBC_PROD_SUCCEEDED=0
     FBC_PROD_FAILED=0
+    return
   fi
 
-  if [ "$FBC_PROD_YAML_COUNT" -eq 6 ]; then
+  # Report scope with context about OCP versions
+  if [ "$FBC_PROD_YAML_COUNT" -lt "$CURRENT_TOTAL" ]; then
+    if [ "$RELEASE_STATE" = "complete" ]; then
+      # For completed releases, show what was released at the time
+      echo "📄 FBC prod YAMLs: $FBC_PROD_YAML_COUNT at release time (OCP 4-$SCOPE_PROD)"
+      # Calculate missing versions
+      ALL_VERSIONS="16 17 18 19 20 21"
+      MISSING_VERSIONS=$(comm -13 <(echo "$SCOPE_PROD" | tr ' ' '\n' | sort) <(echo "$ALL_VERSIONS" | tr ' ' '\n' | sort) | tr '\n' ' ' | xargs)
+      [ -n "$MISSING_VERSIONS" ] && echo "   ℹ️  OCP 4-$MISSING_VERSIONS support added after this release"
+    else
+      # For in-progress releases, incomplete scope is a blocker
+      echo "⚠️  Incomplete: $FBC_PROD_YAML_COUNT/$CURRENT_TOTAL FBC prod YAMLs"
+      echo "   ⮕ Next: Create missing FBC prod releases (Step 17)"
+    fi
+  else
+    echo "✅ All $FBC_PROD_YAML_COUNT FBC prod YAMLs"
+  fi
 
-    if [ "$FBC_PROD_SUCCEEDED" -eq 6 ]; then
-      echo "   ✅ All releases succeeded (6/6)"
+  # Check cluster status using helper function (only check versions in scope)
+  check_fbc_release_status "prod" "$FULL_VERSION_DASH" "$SCOPE_PROD"
+
+  # Report status (conditional based on release state)
+  if [ "$RELEASE_STATE" = "complete" ]; then
+    # For completed releases, only show actual state without "Next" suggestions
+    if [ "$FBC_PROD_SUCCEEDED" -gt 0 ]; then
+      echo "   ✅ Releases succeeded: $FBC_PROD_SUCCEEDED/$FBC_PROD_YAML_COUNT"
+      [ "$FBC_PROD_SUCCEEDED" -eq "$FBC_PROD_YAML_COUNT" ] && echo "   🎉 Release complete!"
+    elif [ "$FBC_PROD_NOT_APPLIED" -gt 0 ]; then
+      echo "   ℹ️  Not on cluster: $FBC_PROD_NOT_APPLIED/$FBC_PROD_YAML_COUNT (may be deleted)"
+    fi
+  else
+    # For in-progress releases, report blockers with "Next" steps
+    if [ "$FBC_PROD_SUCCEEDED" -eq "$FBC_PROD_YAML_COUNT" ]; then
+      echo "   ✅ All releases succeeded ($FBC_PROD_SUCCEEDED/$FBC_PROD_YAML_COUNT)"
       echo "   🎉 Release complete!"
     elif [ "$FBC_PROD_NOT_APPLIED" -gt 0 ]; then
-      echo "   ⏳ Not applied: $FBC_PROD_NOT_APPLIED/6"
+      echo "   ⏳ Not applied: $FBC_PROD_NOT_APPLIED/$FBC_PROD_YAML_COUNT"
       echo "   ⮕ Next: Apply FBC prod releases (Step 18)"
     elif [ "$FBC_PROD_IN_PROGRESS" -gt 0 ]; then
-      echo "   🔄 In progress: $FBC_PROD_IN_PROGRESS/6"
+      echo "   🔄 In progress: $FBC_PROD_IN_PROGRESS/$FBC_PROD_YAML_COUNT"
     elif [ "$FBC_PROD_FAILED" -gt 0 ]; then
-      echo "   ❌ Failed: $FBC_PROD_FAILED/6"
+      echo "   ❌ Failed: $FBC_PROD_FAILED/$FBC_PROD_YAML_COUNT"
       echo "   ⮕ Next: Debug failures (Step 18b)"
     fi
   fi
@@ -880,6 +1025,9 @@ SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTim
 
 # Initialize variables that may not be set if steps are skipped
 WRONG_COUNT=0
+
+# Detect release state (complete/in-progress/not-started) for conditional reporting
+RELEASE_STATE=$(detect_release_state)
 
 # Main loop: Iterate through steps
 CURRENT_PHASE=""
@@ -939,6 +1087,22 @@ fi
 CURRENT_PHASE=$(detect_current_phase)
 
 case "$CURRENT_PHASE" in
+  not-started)
+    echo "Current Phase: Not Started"
+    echo "Status: No release artifacts found for $VERSION"
+    echo ""
+    echo "ℹ️  This version was not released via Konflux"
+    echo ""
+    echo "NEXT STEPS:"
+    if [ "$IS_ZSTREAM" = "false" ]; then
+      echo "1. [Step 1] Create release-$MAJOR_MINOR branches (for Y-stream $VERSION.0)"
+      echo "2. [Step 2] Configure Konflux ReleasePlans"
+    else
+      echo "1. [Step 5b] Update version labels in Dockerfiles"
+      echo "2. [Step 6] Cut upstream release tag v$VERSION"
+    fi
+    ;;
+
   upstream-prep)
     if [ -z "$BRANCH_CHECK" ]; then
       echo "Current Phase: Branch Setup"
@@ -1060,11 +1224,44 @@ case "$CURRENT_PHASE" in
 
   complete)
     echo "Current Phase: Complete"
-    echo "Status: ✅ Release $VERSION fully deployed to production"
+    echo "Status: ✅ Release $VERSION deployed to production"
     echo ""
-    echo "OPTIONAL FOLLOW-UP:"
-    echo "1. [Step 19] Share prod URLs with QE"
-    echo "2. [Step 20] Update FBC templates with prod bundle URLs"
+
+    # Show what was released (use prod scope, fall back to stage if no prod YAMLs)
+    PROD_SCOPE=$(get_release_ocp_scope "prod")
+    PROD_COUNT=$(echo "$PROD_SCOPE" | wc -w)
+
+    # If no prod FBC YAMLs, check stage (release might have completed before FBC was added)
+    if [ "$PROD_COUNT" -eq 0 ]; then
+      STAGE_SCOPE=$(get_release_ocp_scope "stage")
+      STAGE_COUNT=$(echo "$STAGE_SCOPE" | wc -w)
+      if [ "$STAGE_COUNT" -gt 0 ]; then
+        echo "RELEASED:"
+        echo "- Component: submariner-$VERSION"
+        echo "- FBC catalogs: $STAGE_COUNT stage only (OCP 4-$STAGE_SCOPE)"
+        echo ""
+        echo "ℹ️  No prod FBC releases found (release may predate FBC workflow)"
+      else
+        echo "RELEASED:"
+        echo "- Component: submariner-$VERSION"
+        echo "- FBC catalogs: None found"
+      fi
+    else
+      echo "RELEASED:"
+      echo "- Component: submariner-$VERSION"
+      echo "- FBC catalogs: $PROD_COUNT (OCP 4-$PROD_SCOPE)"
+
+      # Note if OCP versions were added since this release
+      CURRENT_TOTAL=6
+      if [ "$PROD_COUNT" -lt "$CURRENT_TOTAL" ]; then
+        ALL_VERSIONS="16 17 18 19 20 21"
+        MISSING_VERSIONS=$(comm -13 <(echo "$PROD_SCOPE" | tr ' ' '\n' | sort) <(echo "$ALL_VERSIONS" | tr ' ' '\n' | sort) | tr '\n' ' ' | xargs)
+        if [ -n "$MISSING_VERSIONS" ]; then
+          echo ""
+          echo "ℹ️  OCP 4-$MISSING_VERSIONS support added after this release"
+        fi
+      fi
+    fi
     ;;
 
   *)
