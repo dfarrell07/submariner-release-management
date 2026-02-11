@@ -195,6 +195,37 @@ get_missing_ocp_versions() {
   comm -13 <(echo "$scope" | tr ' ' '\n' | sort) <(echo "$OCP_VERSIONS" | tr ' ' '\n' | sort) | tr '\n' ' ' | xargs
 }
 
+# Helper function: Report FBC scope with context about OCP versions
+# Args:
+#   $1 - Environment (stage/prod)
+#   $2 - YAML count
+#   $3 - Scope (space-separated OCP versions)
+#   $4 - Step number for "Next" messages
+# Uses global: RELEASE_STATE, OCP_VERSIONS
+report_fbc_scope() {
+  local env=$1
+  local yaml_count=$2
+  local scope=$3
+  local step_num=$4
+  local current_total=$(echo "$OCP_VERSIONS" | wc -w)
+
+  if [ "$yaml_count" -lt "$current_total" ]; then
+    if [ "$RELEASE_STATE" = "complete" ]; then
+      # For completed releases, show what was released at the time
+      echo "📄 FBC $env YAMLs: $yaml_count at release time (OCP 4-$scope)"
+      # Calculate missing versions
+      local missing_versions=$(get_missing_ocp_versions "$scope")
+      [ -n "$missing_versions" ] && echo "   ℹ️  OCP 4-$missing_versions support added after this release"
+    else
+      # For in-progress releases, incomplete scope is a blocker
+      echo "⚠️  Incomplete: $yaml_count/$current_total FBC $env YAMLs"
+      echo "   ⮕ Next: Create missing FBC $env releases (Step $step_num)"
+    fi
+  else
+    echo "✅ All $yaml_count FBC $env YAMLs"
+  fi
+}
+
 # Helper function: Check component release status on cluster
 # Args:
 #   $1 - Release name from YAML
@@ -805,21 +836,7 @@ check_step_12_13() {
   fi
 
   # Report scope with context about OCP versions
-  if [ "$FBC_STAGE_YAML_COUNT" -lt "$CURRENT_TOTAL" ]; then
-    if [ "$RELEASE_STATE" = "complete" ]; then
-      # For completed releases, show what was released at the time
-      echo "📄 FBC stage YAMLs: $FBC_STAGE_YAML_COUNT at release time (OCP 4-$SCOPE_STAGE)"
-      # Calculate missing versions
-      MISSING_VERSIONS=$(get_missing_ocp_versions "$SCOPE_STAGE")
-      [ -n "$MISSING_VERSIONS" ] && echo "   ℹ️  OCP 4-$MISSING_VERSIONS support added after this release"
-    else
-      # For in-progress releases, incomplete scope is a blocker
-      echo "⚠️  Incomplete: $FBC_STAGE_YAML_COUNT/$CURRENT_TOTAL FBC stage YAMLs"
-      echo "   ⮕ Next: Create missing FBC stage releases (Step 12)"
-    fi
-  else
-    echo "✅ All $FBC_STAGE_YAML_COUNT FBC stage YAMLs"
-  fi
+  report_fbc_scope "stage" "$FBC_STAGE_YAML_COUNT" "$SCOPE_STAGE" "12"
 
   # Check cluster status using helper function (only check versions in scope)
   check_fbc_release_status "stage" "$FULL_VERSION_DASH" "$SCOPE_STAGE"
@@ -918,21 +935,7 @@ check_step_17_18() {
   fi
 
   # Report scope with context about OCP versions
-  if [ "$FBC_PROD_YAML_COUNT" -lt "$CURRENT_TOTAL" ]; then
-    if [ "$RELEASE_STATE" = "complete" ]; then
-      # For completed releases, show what was released at the time
-      echo "📄 FBC prod YAMLs: $FBC_PROD_YAML_COUNT at release time (OCP 4-$SCOPE_PROD)"
-      # Calculate missing versions
-      MISSING_VERSIONS=$(get_missing_ocp_versions "$SCOPE_PROD")
-      [ -n "$MISSING_VERSIONS" ] && echo "   ℹ️  OCP 4-$MISSING_VERSIONS support added after this release"
-    else
-      # For in-progress releases, incomplete scope is a blocker
-      echo "⚠️  Incomplete: $FBC_PROD_YAML_COUNT/$CURRENT_TOTAL FBC prod YAMLs"
-      echo "   ⮕ Next: Create missing FBC prod releases (Step 17)"
-    fi
-  else
-    echo "✅ All $FBC_PROD_YAML_COUNT FBC prod YAMLs"
-  fi
+  report_fbc_scope "prod" "$FBC_PROD_YAML_COUNT" "$SCOPE_PROD" "17"
 
   # Check cluster status using helper function (only check versions in scope)
   check_fbc_release_status "prod" "$FULL_VERSION_DASH" "$SCOPE_PROD"
