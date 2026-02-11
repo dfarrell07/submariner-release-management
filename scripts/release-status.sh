@@ -184,6 +184,77 @@ get_release_ocp_scope() {
   echo "$versions" | xargs  # Trim whitespace
 }
 
+# Helper function: Extract date from component release YAML filename
+# Args: $1 = env ("stage" or "prod")
+# Returns: YYYYMMDD date string or empty
+# Uses globals: MAJOR_MINOR, FULL_VERSION_DASH
+get_component_yaml_date() {
+  local env=$1
+  local yaml_file=$(find "releases/$MAJOR_MINOR/$env/" -name "submariner-$FULL_VERSION_DASH-$env-*.yaml" 2>/dev/null | tail -1)
+
+  if [ -z "$yaml_file" ]; then
+    echo ""
+    return
+  fi
+
+  # Extract date from filename: submariner-0-22-0-stage-20251203-01.yaml → 20251203
+  basename "$yaml_file" | grep -oP '\d{8}' | head -1
+}
+
+# Helper function: Find FBC YAML closest to component release date
+# Args:
+#   $1 = OCP version (e.g., "16" for 4-16)
+#   $2 = env ("stage" or "prod")
+#   $3 = target date (YYYYMMDD)
+# Returns: YAML filename or empty
+#
+# Matches FBC YAMLs by date proximity (within ±3 days) since FBC filenames
+# don't contain Submariner version (catalogs are cumulative across versions).
+find_fbc_yaml_by_date() {
+  local ocp_version=$1
+  local env=$2
+  local target_date=$3
+
+  if [ -z "$target_date" ]; then
+    echo ""
+    return
+  fi
+
+  # Convert target date to epoch for math
+  local target_epoch=$(date -d "$target_date" +%s 2>/dev/null || echo 0)
+  if [ "$target_epoch" -eq 0 ]; then
+    echo ""
+    return
+  fi
+
+  local best_yaml=""
+  local best_diff=999999
+
+  # Search all YAMLs in directory
+  for yaml in releases/fbc/4-$ocp_version/$env/*.yaml; do
+    [ ! -f "$yaml" ] && continue
+
+    # Extract date from filename
+    local yaml_date=$(basename "$yaml" | grep -oP '\d{8}' | head -1)
+    [ -z "$yaml_date" ] && continue
+
+    local yaml_epoch=$(date -d "$yaml_date" +%s 2>/dev/null || echo 0)
+    [ "$yaml_epoch" -eq 0 ] && continue
+
+    # Calculate absolute difference
+    local diff=$((yaml_epoch - target_epoch))
+    local abs_diff=${diff#-}  # Remove negative sign
+
+    # Within 3 days (259200 seconds) and closer than previous best?
+    if [ "$abs_diff" -lt 259200 ] && [ "$abs_diff" -lt "$best_diff" ]; then
+      best_yaml="$yaml"
+      best_diff="$abs_diff"
+    fi
+  done
+
+  echo "$best_yaml"
+}
+
 # Helper function: Calculate missing OCP versions
 # Args:
 #   $1 - Current scope (space-separated OCP versions, e.g., "16 17 18 19 20")
@@ -763,17 +834,31 @@ check_step_10b() {
 
 # Step 11: FBC Catalog Update
 check_step_11() {
-  # For completed releases: check snapshots from FBC stage YAMLs
-  # For pre-release: check latest FBC snapshots
+  # State-aware snapshot selection:
+  # - Complete: Use historical snapshots (from YAMLs matched by date)
+  # - In-progress: Use latest snapshots (current cluster state)
   FBC_MISSING=0
   FBC_FAILED=0
+
+  # Get component YAML date for historical matching (completed releases only)
+  local COMPONENT_DATE=""
+  if [ "$RELEASE_STATE" = "complete" ]; then
+    COMPONENT_DATE=$(get_component_yaml_date "stage")
+  fi
+
   for OCP_VERSION in $OCP_VERSIONS; do
-    # Try to get snapshot from FBC stage YAML first
-    FBC_YAML=$(ls -t releases/fbc/4-$OCP_VERSION/stage/*.yaml 2>/dev/null | head -1 || true)
-    if [ -n "$FBC_YAML" ]; then
-      FBC_SNAPSHOT=$(awk '/^  snapshot:/ {print $2}' "$FBC_YAML" 2>/dev/null || true)
+    FBC_SNAPSHOT=""
+
+    # State-aware snapshot selection
+    if [ "$RELEASE_STATE" = "complete" ] && [ -n "$COMPONENT_DATE" ]; then
+      # For completed releases: match FBC YAML by date proximity to component release
+      FBC_YAML=$(find_fbc_yaml_by_date "$OCP_VERSION" "stage" "$COMPONENT_DATE")
+
+      if [ -n "$FBC_YAML" ]; then
+        FBC_SNAPSHOT=$(awk '/^  snapshot:/ {print $2}' "$FBC_YAML" 2>/dev/null || true)
+      fi
     else
-      # Fall back to latest snapshot if no YAML exists
+      # For in-progress or not-started: use latest snapshot (current verification)
       FBC_SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
         | grep "^submariner-fbc-4-$OCP_VERSION" | tail -1 | awk '{print $1}' || true)
     fi
@@ -804,10 +889,28 @@ check_step_11() {
     fi
   done
 
-  if [ "$FBC_MISSING" -eq 0 ] && [ "$FBC_FAILED" -eq 0 ]; then
-    echo "✅ All 6 FBC snapshots ready (OCP 4.16-4.21)"
+  # State-aware reporting
+  if [ "$RELEASE_STATE" = "complete" ]; then
+    # Completed releases: show historical verification results
+    if [ "$FBC_MISSING" -eq 0 ] && [ "$FBC_FAILED" -eq 0 ]; then
+      echo "✅ All FBC stage releases succeeded (verified in catalog)"
+    else
+      echo "⚠️  FBC stage snapshots incomplete at release time"
+      if [ "$FBC_MISSING" -gt 0 ] || [ "$FBC_FAILED" -gt 0 ]; then
+        echo "   ℹ️  Note: Current FBC snapshots may differ (release is complete)"
+      fi
+    fi
   else
-    echo "   ⮕ Next: Update FBC catalog (Step 11)"
+    # In-progress or not-started: show current verification with actionable next steps
+    if [ "$FBC_MISSING" -eq 0 ] && [ "$FBC_FAILED" -eq 0 ]; then
+      echo "✅ All FBC snapshots ready (OCP 4.16-4.21)"
+    else
+      if [ "$FBC_FAILED" -gt 0 ]; then
+        echo "   ⮕ Next: Fix FBC tests and wait for rebuild"
+      else
+        echo "   ⮕ Next: Update FBC catalog (Step 11)"
+      fi
+    fi
   fi
 }
 
