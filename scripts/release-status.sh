@@ -184,6 +184,17 @@ get_release_ocp_scope() {
   echo "$versions" | xargs  # Trim whitespace
 }
 
+# Helper function: Calculate missing OCP versions
+# Args:
+#   $1 - Current scope (space-separated OCP versions, e.g., "16 17 18 19 20")
+# Returns: space-separated list of missing versions compared to OCP_VERSIONS
+#
+# Example: If OCP_VERSIONS="16 17 18 19 20 21" and scope="16 17 18 19 20", returns "21"
+get_missing_ocp_versions() {
+  local scope=$1
+  comm -13 <(echo "$scope" | tr ' ' '\n' | sort) <(echo "$OCP_VERSIONS" | tr ' ' '\n' | sort) | tr '\n' ' ' | xargs
+}
+
 # Helper function: Check component release status on cluster
 # Args:
 #   $1 - Release name from YAML
@@ -799,8 +810,7 @@ check_step_12_13() {
       # For completed releases, show what was released at the time
       echo "📄 FBC stage YAMLs: $FBC_STAGE_YAML_COUNT at release time (OCP 4-$SCOPE_STAGE)"
       # Calculate missing versions
-      ALL_VERSIONS="$OCP_VERSIONS"
-      MISSING_VERSIONS=$(comm -13 <(echo "$SCOPE_STAGE" | tr ' ' '\n' | sort) <(echo "$ALL_VERSIONS" | tr ' ' '\n' | sort) | tr '\n' ' ' | xargs)
+      MISSING_VERSIONS=$(get_missing_ocp_versions "$SCOPE_STAGE")
       [ -n "$MISSING_VERSIONS" ] && echo "   ℹ️  OCP 4-$MISSING_VERSIONS support added after this release"
     else
       # For in-progress releases, incomplete scope is a blocker
@@ -913,8 +923,7 @@ check_step_17_18() {
       # For completed releases, show what was released at the time
       echo "📄 FBC prod YAMLs: $FBC_PROD_YAML_COUNT at release time (OCP 4-$SCOPE_PROD)"
       # Calculate missing versions
-      ALL_VERSIONS="$OCP_VERSIONS"
-      MISSING_VERSIONS=$(comm -13 <(echo "$SCOPE_PROD" | tr ' ' '\n' | sort) <(echo "$ALL_VERSIONS" | tr ' ' '\n' | sort) | tr '\n' ' ' | xargs)
+      MISSING_VERSIONS=$(get_missing_ocp_versions "$SCOPE_PROD")
       [ -n "$MISSING_VERSIONS" ] && echo "   ℹ️  OCP 4-$MISSING_VERSIONS support added after this release"
     else
       # For in-progress releases, incomplete scope is a blocker
@@ -1214,8 +1223,7 @@ case "$CURRENT_PHASE" in
       # Note if OCP versions were added since this release
       CURRENT_TOTAL=6
       if [ "$PROD_COUNT" -lt "$CURRENT_TOTAL" ]; then
-        ALL_VERSIONS="$OCP_VERSIONS"
-        MISSING_VERSIONS=$(comm -13 <(echo "$PROD_SCOPE" | tr ' ' '\n' | sort) <(echo "$ALL_VERSIONS" | tr ' ' '\n' | sort) | tr '\n' ' ' | xargs)
+        MISSING_VERSIONS=$(get_missing_ocp_versions "$PROD_SCOPE")
         if [ -n "$MISSING_VERSIONS" ]; then
           echo ""
           echo "ℹ️  OCP 4-$MISSING_VERSIONS support added after this release"
