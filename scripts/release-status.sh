@@ -248,12 +248,8 @@ check_component_release_status() {
 
   if [ -z "$status" ]; then
     # Release CR not found on cluster
-    if [ "$RELEASE_STATE" = "complete" ]; then
-      # For completed releases, missing CR is normal (deleted after completion)
-      echo "   ℹ️  Not on cluster (deleted after completion)"
-    else
-      # For in-progress releases, missing CR is a blocker
-      echo "   ⏳ Not applied to cluster"
+    echo "   ⚠️  Not found on cluster"
+    if [ "$RELEASE_STATE" != "complete" ]; then
       echo "   ⮕ Next: Apply $env release"
     fi
   elif [ "$status" = "True" ] && [ "$reason" = "Succeeded" ]; then
