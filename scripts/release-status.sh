@@ -27,55 +27,23 @@ MAJOR_MINOR=$(echo "$VERSION" | grep -oE '^[0-9]+\.[0-9]+')
 MAJOR_MINOR_DASH=$(echo "$MAJOR_MINOR" | tr '.' '-')
 FULL_VERSION_DASH=$(echo "$VERSION" | tr '.' '-')
 
-# Header
-echo "=== Submariner $VERSION Release Status ==="
-echo ""
-
-# Check 1: Upstream Tags
-echo "━━━ UPSTREAM & BUILD PREPARATION ━━━"
-echo ""
-echo "[Step 6] Upstream Release"
-
-TAG_EXISTS=$(gh api repos/submariner-io/submariner-operator/tags \
-  --jq ".[] | select(.name == \"v$VERSION\") | .name" 2>/dev/null || true)
-
-if [ -n "$TAG_EXISTS" ]; then
-  # Get tag object URL, fetch tag details, extract date
-  TAG_DATE=$(gh api repos/submariner-io/submariner-operator/git/refs/tags/v$VERSION \
-    --jq '.object.url' 2>/dev/null | xargs gh api 2>/dev/null | jq -r '.tagger.date // .committer.date' || true)
-  if [ -n "$TAG_DATE" ]; then
-    FORMATTED_DATE=$(date -d "$TAG_DATE" +'%Y-%m-%d %H:%M UTC' 2>/dev/null || echo "$TAG_DATE")
-    echo "✅ v$VERSION tag exists (created $FORMATTED_DATE)"
-  else
-    echo "✅ v$VERSION tag exists"
-  fi
-else
-  echo "❌ v$VERSION tag not found"
-  echo "   ⮕ Next: Create upstream release (Step 6)"
-fi
-echo ""
-
-# Check 2: Version Labels
-echo "[Step 5b] Version Labels"
-
-BRANCH="release-$MAJOR_MINOR"
-declare -a INCORRECT
-
-# Check component release status on cluster
+# Helper function: Check component release status on cluster
 # Args:
 #   $1 - Release name from YAML
 #   $2 - Environment type ("stage" or "prod") for error messages
 check_component_release_status() {
   local release_name=$1
   local env=$2
+  local status
+  local reason
 
   if [ -z "$release_name" ]; then
     return 1
   fi
 
-  local status=$(oc get release "$release_name" -n submariner-tenant \
+  status=$(oc get release "$release_name" -n submariner-tenant \
     -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
-  local reason=$(oc get release "$release_name" -n submariner-tenant \
+  reason=$(oc get release "$release_name" -n submariner-tenant \
     -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
 
   if [ -z "$status" ]; then
@@ -91,7 +59,7 @@ check_component_release_status() {
   fi
 }
 
-# Check if a version label in a Dockerfile matches expected value
+# Helper function: Check if a version label in a Dockerfile matches expected value
 # Args:
 #   $1 - GitHub repo name (e.g., "submariner-operator")
 #   $2 - Dockerfile path in repo
@@ -102,6 +70,8 @@ check_version_label() {
   local file=$2
   local label_name=$3
   local expected=$4
+  local CONTENT
+  local ACTUAL
 
   CONTENT=$(gh api "repos/submariner-io/$repo/contents/$file?ref=$BRANCH" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null || true)
   if [ -z "$CONTENT" ]; then
@@ -123,6 +93,40 @@ check_version_label() {
   fi
 }
 
+# Header
+echo "=== Submariner $VERSION Release Status ==="
+echo ""
+
+# Check 1: Upstream Tags
+echo "━━━ UPSTREAM & BUILD PREPARATION ━━━"
+echo ""
+echo "[Step 6] Upstream Release"
+
+TAG_EXISTS=$(gh api repos/submariner-io/submariner-operator/tags \
+  --jq ".[] | select(.name == \"v$VERSION\") | .name" 2>/dev/null || true)
+
+if [ -n "$TAG_EXISTS" ]; then
+  # Get tag object URL, fetch tag details, extract date
+  TAG_DATE=$(gh api "repos/submariner-io/submariner-operator/git/refs/tags/v$VERSION" \
+    --jq '.object.url' 2>/dev/null | xargs gh api 2>/dev/null | jq -r '.tagger.date // .committer.date' || true)
+  if [ -n "$TAG_DATE" ]; then
+    FORMATTED_DATE=$(date -d "$TAG_DATE" +'%Y-%m-%d %H:%M UTC' 2>/dev/null || echo "$TAG_DATE")
+    echo "✅ v$VERSION tag exists (created $FORMATTED_DATE)"
+  else
+    echo "✅ v$VERSION tag exists"
+  fi
+else
+  echo "❌ v$VERSION tag not found"
+  echo "   ⮕ Next: Create upstream release (Step 6)"
+fi
+echo ""
+
+# Check 2: Version Labels
+echo "[Step 5b] Version Labels"
+
+BRANCH="release-$MAJOR_MINOR"
+declare -a INCORRECT
+
 # Check all Dockerfiles
 check_version_label "submariner-operator" "package/Dockerfile.submariner-operator.konflux" "version" "v$VERSION"
 check_version_label "submariner-operator" "bundle.Dockerfile.konflux" "csv-version" "$VERSION"
@@ -137,7 +141,7 @@ check_version_label "shipyard" "package/Dockerfile.nettest.konflux" "version" "v
 check_version_label "subctl" "package/Dockerfile.subctl.konflux" "version" "v$VERSION"
 
 WRONG_COUNT=${#INCORRECT[@]}
-if [ $WRONG_COUNT -eq 0 ]; then
+if [ "$WRONG_COUNT" -eq 0 ]; then
   echo "✅ All 9 Dockerfiles (11 version labels) correct"
 else
   echo "❌ $WRONG_COUNT version label(s) need update:"
@@ -158,7 +162,7 @@ if [ -z "$SNAPSHOT" ]; then
   echo "❌ No component snapshots found"
   echo "   ⮕ Next: Fix version labels, wait for rebuild"
 else
-  SNAPSHOT_AGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null || true)
+  SNAPSHOT_AGE=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null || true)
   if [ -n "$SNAPSHOT_AGE" ]; then
     FORMATTED_AGE=$(date -d "$SNAPSHOT_AGE" +'%Y-%m-%d %H:%M' 2>/dev/null || echo "$SNAPSHOT_AGE")
     echo "📸 Latest: $SNAPSHOT ($FORMATTED_AGE)"
@@ -166,7 +170,7 @@ else
     echo "📸 Latest: $SNAPSHOT"
   fi
 
-  TEST_STATUS=$(oc get snapshot $SNAPSHOT -n submariner-tenant \
+  TEST_STATUS=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
     -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}' 2>/dev/null || true)
 
   if [ -n "$TEST_STATUS" ]; then
@@ -176,7 +180,7 @@ else
     if [ "$ALL_PASSED" -eq "$TOTAL_TESTS" ] && [ "$TOTAL_TESTS" -gt 0 ] 2>/dev/null; then
       echo "   ✅ All tests passed ($ALL_PASSED/$TOTAL_TESTS)"
 
-      IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant \
+      IMAGE=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
         -o jsonpath="{.spec.components[?(@.name==\"lighthouse-agent-0-$MAJOR_MINOR_DASH\")].containerImage}" 2>/dev/null || true)
 
       if [ -n "$IMAGE" ]; then
@@ -204,7 +208,7 @@ echo ""
 echo "[Step 7] Bundle SHAs"
 
 if [ -n "$SNAPSHOT" ]; then
-  SNAPSHOT_TIME=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null || true)
+  SNAPSHOT_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null || true)
 
   if [ -n "$SNAPSHOT_TIME" ]; then
     SNAPSHOT_EPOCH=$(date -d "$SNAPSHOT_TIME" +%s 2>/dev/null || echo 0)
@@ -241,13 +245,13 @@ echo "━━━ STAGE RELEASE ━━━"
 echo ""
 echo "[Step 8-10] Component Stage Release"
 
-STAGE_YAML=$(ls releases/$MAJOR_MINOR/stage/submariner-$FULL_VERSION_DASH-stage-*.yaml 2>/dev/null | tail -1 || true)
+STAGE_YAML=$(find "releases/$MAJOR_MINOR/stage/" -name "submariner-$FULL_VERSION_DASH-stage-*.yaml" 2>/dev/null | tail -1 || true)
 
 if [ -z "$STAGE_YAML" ]; then
   echo "❌ No stage release YAML"
   echo "   ⮕ Next: Create stage release (Step 8)"
 else
-  echo "📄 Stage YAML: $(basename $STAGE_YAML)"
+  echo "📄 Stage YAML: $(basename "$STAGE_YAML")"
 
   # Check if release notes present (Step 9)
   if grep -q "releaseNotes:" "$STAGE_YAML" 2>/dev/null; then
@@ -371,13 +375,13 @@ echo "━━━ PRODUCTION RELEASE ━━━"
 echo ""
 echo "[Step 15-16] Component Prod Release"
 
-PROD_YAML=$(ls releases/$MAJOR_MINOR/prod/submariner-$FULL_VERSION_DASH-prod-*.yaml 2>/dev/null | tail -1 || true)
+PROD_YAML=$(find "releases/$MAJOR_MINOR/prod/" -name "submariner-$FULL_VERSION_DASH-prod-*.yaml" 2>/dev/null | tail -1 || true)
 
 if [ -z "$PROD_YAML" ]; then
   echo "❌ No prod release YAML"
   echo "   ⮕ Next: Create prod release (Step 15)"
 else
-  echo "📄 Prod YAML: $(basename $PROD_YAML)"
+  echo "📄 Prod YAML: $(basename "$PROD_YAML")"
 
   # Check if applied to cluster (Step 16)
   PROD_RELEASE_NAME=$(awk '/^  name:/ {print $2}' "$PROD_YAML" 2>/dev/null || true)
@@ -464,7 +468,7 @@ if [ -z "$TAG_EXISTS" ]; then
   echo "NEXT STEPS:"
   echo "1. [Step 6] Create upstream release (cut tag v$VERSION)"
 
-elif [ $WRONG_COUNT -gt 0 ]; then
+elif [ "$WRONG_COUNT" -gt 0 ]; then
   echo "Current Phase: Build Preparation"
   echo "Blocking: Version labels not updated"
   echo ""
@@ -484,14 +488,14 @@ elif [ -z "$SNAPSHOT" ]; then
 else
   # Reuse IMAGE_VERSION from test verification if available, otherwise fetch
   if [ "${IMAGE_VERSION_FETCHED:-false}" != "true" ]; then
-    IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant \
+    IMAGE=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
       -o jsonpath="{.spec.components[?(@.name==\"lighthouse-agent-0-$MAJOR_MINOR_DASH\")].containerImage}" 2>/dev/null || true)
     if [ -n "$IMAGE" ]; then
       IMAGE_VERSION=$(skopeo inspect "docker://$IMAGE" 2>/dev/null | jq -r '.Labels.version' 2>/dev/null || true)
     fi
   fi
 
-  if [ "$IMAGE_VERSION" != "v$VERSION" ]; then
+  if [ -n "$IMAGE_VERSION" ] && [ "$IMAGE_VERSION" != "v$VERSION" ]; then
     echo "Current Phase: Build Preparation"
     echo "Blocking: Waiting for snapshot rebuild"
     echo ""
