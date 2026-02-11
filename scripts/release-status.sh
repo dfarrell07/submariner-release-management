@@ -303,6 +303,13 @@ check_version_label() {
 # Helper function: Detect current release phase based on workflow state
 # Returns one of: upstream-prep, component-prep, upstream-release, component-stage,
 #                 fbc-stage, qe-approval, component-prod, fbc-prod, complete
+#
+# Uses globals (set by step check functions):
+#   RELEASE_STATE, IS_ZSTREAM, VERSION, MAJOR_MINOR_DASH, SNAPSHOT
+#   Y-stream: BRANCH_CHECK, STAGE_PLAN, MISSING_TEKTON
+#   Build: TAG_EXISTS, WRONG_COUNT, IMAGE_VERSION
+#   Stage: STAGE_YAML, FBC_STAGE_YAML_COUNT, FBC_SUCCEEDED
+#   Prod: PROD_YAML, FBC_PROD_YAML_COUNT, FBC_PROD_SUCCEEDED
 detect_current_phase() {
   # Use release state detection FIRST (most reliable signal)
   # Completed releases have prod YAML, so they return "complete" immediately
