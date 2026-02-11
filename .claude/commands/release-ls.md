@@ -20,4 +20,4 @@ Check Submariner release status across all 20 workflow steps.
 - Per-step status with ✅/❌/⚠️/ℹ️
 - Upstream tags, builds, stage/prod releases, FBC catalogs
 
-**Note:** Requires VPN for cluster access.
+**Note:** Requires `oc login` to Konflux cluster.
