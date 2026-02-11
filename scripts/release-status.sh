@@ -170,6 +170,51 @@ check_version_label() {
   fi
 }
 
+# Helper function: Detect current release phase based on workflow state
+# Returns one of: upstream-prep, component-prep, upstream-release, component-stage,
+#                 fbc-stage, qe-approval, component-prod, fbc-prod, complete
+detect_current_phase() {
+  # Y-stream blockers first (early exit pattern)
+  if [ "$IS_ZSTREAM" = "false" ]; then
+    [ -z "$BRANCH_CHECK" ] && echo "upstream-prep" && return
+    [ -z "$STAGE_PLAN" ] && echo "upstream-prep" && return
+    [ "$MISSING_TEKTON" -gt 0 ] && echo "component-prep" && return
+  fi
+
+  # Common blockers (apply to both Y and Z streams)
+  [ -z "$TAG_EXISTS" ] && echo "upstream-release" && return
+  [ "$WRONG_COUNT" -gt 0 ] && echo "upstream-release" && return
+  [ -z "$SNAPSHOT" ] && echo "upstream-release" && return
+
+  # Reuse IMAGE_VERSION from test verification if available, otherwise fetch
+  local IMAGE_VERSION_LOCAL="${IMAGE_VERSION:-}"
+  if [ "${IMAGE_VERSION_FETCHED:-false}" != "true" ]; then
+    local IMAGE
+    IMAGE=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
+      -o jsonpath="{.spec.components[?(@.name==\"lighthouse-agent-0-$MAJOR_MINOR_DASH\")].containerImage}" 2>/dev/null || true)
+    if [ -n "$IMAGE" ]; then
+      IMAGE_VERSION_LOCAL=$(skopeo inspect "docker://$IMAGE" 2>/dev/null | jq -r '.Labels.version' 2>/dev/null || true)
+    fi
+  fi
+
+  [ -n "$IMAGE_VERSION_LOCAL" ] && [ "$IMAGE_VERSION_LOCAL" != "v$VERSION" ] && echo "upstream-release" && return
+
+  # Stage blockers
+  [ -z "$STAGE_YAML" ] && echo "component-stage" && return
+  [ "$FBC_STAGE_YAML_COUNT" -eq 0 ] && echo "fbc-stage" && return
+  [ "$FBC_SUCCEEDED" -lt 6 ] && echo "fbc-stage" && return
+
+  # QE approval checkpoint
+  [ -z "$PROD_YAML" ] && echo "qe-approval" && return
+
+  # Prod blockers
+  [ "$FBC_PROD_YAML_COUNT" -eq 0 ] && echo "component-prod" && return
+  [ "$FBC_PROD_SUCCEEDED" -lt 6 ] && echo "fbc-prod" && return
+
+  # All conditions met
+  echo "complete"
+}
+
 # Helper function: Check FBC release status across all OCP versions
 # Args: $1=environment (stage/prod), $2=full_version_dash
 # Sets globals: FBC_NOT_APPLIED, FBC_IN_PROGRESS, FBC_SUCCEEDED, FBC_RELEASE_FAILED (for stage)
@@ -779,133 +824,139 @@ else
 fi
 
 # Determine current phase and next steps
-# For Y-stream only: check if blocked at early stages (reuse values from Steps 1-3)
-if [ "$IS_ZSTREAM" = "false" ]; then
-  if [ -z "$BRANCH_CHECK" ]; then
-    echo "Current Phase: Branch Setup"
-    echo "Blocking: Release branch not created"
-    echo ""
-    echo "NEXT STEPS:"
-    echo "1. [Step 1] Create release-$MAJOR_MINOR branches in all repos"
-    exit 0
-  fi
+CURRENT_PHASE=$(detect_current_phase)
 
-  if [ -z "$STAGE_PLAN" ]; then
-    echo "Current Phase: Downstream Configuration"
-    echo "Blocking: ReleasePlans not configured"
-    echo ""
-    echo "NEXT STEPS:"
-    echo "1. [Step 2] Configure Konflux ReleasePlans"
-    exit 0
-  fi
+case "$CURRENT_PHASE" in
+  upstream-prep)
+    if [ -z "$BRANCH_CHECK" ]; then
+      echo "Current Phase: Branch Setup"
+      echo "Blocking: Release branch not created"
+      echo ""
+      echo "NEXT STEPS:"
+      echo "1. [Step 1] Create release-$MAJOR_MINOR branches in all repos"
+    elif [ -z "$STAGE_PLAN" ]; then
+      echo "Current Phase: Downstream Configuration"
+      echo "Blocking: ReleasePlans not configured"
+      echo ""
+      echo "NEXT STEPS:"
+      echo "1. [Step 2] Configure Konflux ReleasePlans"
+    fi
+    ;;
 
-  # Reuse MISSING_TEKTON from Step 3 (already set for Y-stream releases)
-  if [ "$MISSING_TEKTON" -gt 0 ]; then
+  component-prep)
     echo "Current Phase: Tekton Configuration"
     echo "Blocking: Component Tekton configs not set up"
     echo ""
     echo "NEXT STEPS:"
     echo "1. [Step 3] Fix Tekton config PRs for components"
-    exit 0
-  fi
-fi
+    ;;
 
-if [ -z "$TAG_EXISTS" ]; then
-  echo "Current Phase: Upstream Release"
-  echo "Blocking: Upstream tag not created"
-  echo ""
-  echo "NEXT STEPS:"
-  echo "1. [Step 6] Create upstream release (cut tag v$VERSION)"
+  upstream-release)
+    if [ -z "$TAG_EXISTS" ]; then
+      echo "Current Phase: Upstream Release"
+      echo "Blocking: Upstream tag not created"
+      echo ""
+      echo "NEXT STEPS:"
+      echo "1. [Step 6] Create upstream release (cut tag v$VERSION)"
+    elif [ "$WRONG_COUNT" -gt 0 ]; then
+      echo "Current Phase: Build Preparation"
+      echo "Blocking: Version labels not updated"
+      echo ""
+      echo "NEXT STEPS:"
+      echo "1. [Step 5b] Update $WRONG_COUNT Dockerfile version labels"
+      echo "2. [Wait] Snapshot rebuild (~15-30 min after PRs merge)"
+      echo "3. [Step 7] Update bundle SHAs"
+    elif [ -z "$SNAPSHOT" ]; then
+      echo "Current Phase: Build Preparation"
+      echo "Blocking: No snapshots found"
+      echo ""
+      echo "NEXT STEPS:"
+      echo "1. [Check] Verify builds are running"
+      echo "2. [Wait] Wait for first snapshot (~15-30 min)"
+    else
+      # Reuse IMAGE_VERSION from test verification if available, otherwise fetch
+      if [ "${IMAGE_VERSION_FETCHED:-false}" != "true" ]; then
+        IMAGE=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
+          -o jsonpath="{.spec.components[?(@.name==\"lighthouse-agent-0-$MAJOR_MINOR_DASH\")].containerImage}" 2>/dev/null || true)
+        if [ -n "$IMAGE" ]; then
+          IMAGE_VERSION=$(skopeo inspect "docker://$IMAGE" 2>/dev/null | jq -r '.Labels.version' 2>/dev/null || true)
+        fi
+      fi
 
-elif [ "$WRONG_COUNT" -gt 0 ]; then
-  echo "Current Phase: Build Preparation"
-  echo "Blocking: Version labels not updated"
-  echo ""
-  echo "NEXT STEPS:"
-  echo "1. [Step 5b] Update $WRONG_COUNT Dockerfile version labels"
-  echo "2. [Wait] Snapshot rebuild (~15-30 min after PRs merge)"
-  echo "3. [Step 7] Update bundle SHAs"
-
-elif [ -z "$SNAPSHOT" ]; then
-  echo "Current Phase: Build Preparation"
-  echo "Blocking: No snapshots found"
-  echo ""
-  echo "NEXT STEPS:"
-  echo "1. [Check] Verify builds are running"
-  echo "2. [Wait] Wait for first snapshot (~15-30 min)"
-
-else
-  # Reuse IMAGE_VERSION from test verification if available, otherwise fetch
-  if [ "${IMAGE_VERSION_FETCHED:-false}" != "true" ]; then
-    IMAGE=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
-      -o jsonpath="{.spec.components[?(@.name==\"lighthouse-agent-0-$MAJOR_MINOR_DASH\")].containerImage}" 2>/dev/null || true)
-    if [ -n "$IMAGE" ]; then
-      IMAGE_VERSION=$(skopeo inspect "docker://$IMAGE" 2>/dev/null | jq -r '.Labels.version' 2>/dev/null || true)
+      echo "Current Phase: Build Preparation"
+      echo "Blocking: Waiting for snapshot rebuild"
+      echo ""
+      echo "NEXT STEPS:"
+      echo "1. [Wait] Snapshot rebuild in progress"
+      echo "2. [Step 7] Update bundle SHAs after rebuild"
     fi
-  fi
+    ;;
 
-  if [ -n "$IMAGE_VERSION" ] && [ "$IMAGE_VERSION" != "v$VERSION" ]; then
-    echo "Current Phase: Build Preparation"
-    echo "Blocking: Waiting for snapshot rebuild"
-    echo ""
-    echo "NEXT STEPS:"
-    echo "1. [Wait] Snapshot rebuild in progress"
-    echo "2. [Step 7] Update bundle SHAs after rebuild"
-
-  elif [ -z "$STAGE_YAML" ]; then
+  component-stage)
     echo "Current Phase: Stage Preparation"
     echo "Blocking: Ready for stage release"
     echo ""
     echo "NEXT STEPS:"
     echo "1. [Step 7] Update bundle SHAs with latest snapshot"
     echo "2. [Step 8] Create stage release YAML"
+    ;;
 
-  elif [ -n "$STAGE_YAML" ] && [ "$FBC_STAGE_YAML_COUNT" -eq 0 ]; then
-    echo "Current Phase: Stage Release"
-    echo "Blocking: Component stage in progress or complete"
-    echo ""
-    echo "NEXT STEPS:"
-    echo "1. [Step 11] Update FBC catalog with stage bundle"
-    echo "2. [Step 12] Create FBC stage releases (6 OCP versions)"
+  fbc-stage)
+    if [ "$FBC_STAGE_YAML_COUNT" -eq 0 ]; then
+      echo "Current Phase: Stage Release"
+      echo "Blocking: Component stage in progress or complete"
+      echo ""
+      echo "NEXT STEPS:"
+      echo "1. [Step 11] Update FBC catalog with stage bundle"
+      echo "2. [Step 12] Create FBC stage releases (6 OCP versions)"
+    else
+      echo "Current Phase: Stage Release"
+      echo "Blocking: FBC stage releases incomplete"
+      echo ""
+      echo "NEXT STEPS:"
+      echo "1. [Step 13] Apply/monitor FBC stage releases"
+      echo "2. [Step 14] Share with QE for approval"
+    fi
+    ;;
 
-  elif [ "$FBC_STAGE_YAML_COUNT" -gt 0 ] && [ "$FBC_SUCCEEDED" -lt 6 ]; then
-    echo "Current Phase: Stage Release"
-    echo "Blocking: FBC stage releases incomplete"
-    echo ""
-    echo "NEXT STEPS:"
-    echo "1. [Step 13] Apply/monitor FBC stage releases"
-    echo "2. [Step 14] Share with QE for approval"
-
-  elif [ -z "$PROD_YAML" ]; then
+  qe-approval)
     echo "Current Phase: QE Approval"
     echo "Blocking: Awaiting QE approval"
     echo ""
     echo "NEXT STEPS:"
     echo "1. [Step 14] Share stage with QE"
     echo "2. [Step 15] Create prod release after QE approval"
+    ;;
 
-  elif [ -n "$PROD_YAML" ] && [ "$FBC_PROD_YAML_COUNT" -eq 0 ]; then
+  component-prod)
     echo "Current Phase: Production Release"
     echo "Blocking: Component prod in progress or complete"
     echo ""
     echo "NEXT STEPS:"
     echo "1. [Step 17] Create FBC prod releases (6 OCP versions)"
     echo "2. [Step 18] Apply FBC prod releases"
+    ;;
 
-  elif [ "$FBC_PROD_SUCCEEDED" -eq 6 ]; then
-    echo "Current Phase: Complete"
-    echo "Status: ✅ Release $VERSION fully deployed to production"
-    echo ""
-    echo "OPTIONAL FOLLOW-UP:"
-    echo "1. [Step 19] Share prod URLs with QE"
-    echo "2. [Step 20] Update FBC templates with prod bundle URLs"
-
-  else
+  fbc-prod)
     echo "Current Phase: Production Release"
     echo "Blocking: FBC prod releases incomplete"
     echo ""
     echo "NEXT STEPS:"
     echo "1. [Step 18] Apply/monitor FBC prod releases"
     echo "2. [Step 19] Share with QE when complete"
-  fi
-fi
+    ;;
+
+  complete)
+    echo "Current Phase: Complete"
+    echo "Status: ✅ Release $VERSION fully deployed to production"
+    echo ""
+    echo "OPTIONAL FOLLOW-UP:"
+    echo "1. [Step 19] Share prod URLs with QE"
+    echo "2. [Step 20] Update FBC templates with prod bundle URLs"
+    ;;
+
+  *)
+    echo "Current Phase: Unknown"
+    echo "Status: Unable to determine release phase"
+    ;;
+esac
