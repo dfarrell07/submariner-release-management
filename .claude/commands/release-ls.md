@@ -5,27 +5,19 @@ argument-hint: <version>
 
 # Submariner Release Status Checker
 
-Check release status across all 20 workflow steps: upstream release, build preparation, stage/prod releases, and FBC catalogs.
+Check Submariner release status across all 20 workflow steps.
 
 **Usage:** `/release-ls <version>`
 
 **Examples:**
 
-- `/release-ls 0.22.1` - Check Z-stream release
-- `/release-ls 0.22.0` - Check Y-stream release
+- `/release-ls 0.22.1` - Z-stream release
+- `/release-ls 0.22.0` - Y-stream release
 
-**Output:**
+**Shows:**
 
-- Current phase (complete, in-progress, or not-started)
-- Status for each workflow step with ✅/❌/⚠️/ℹ️ indicators
-- Next steps to advance the release
-- Context-aware reporting (handles completed releases correctly)
+- Current phase and next steps
+- Per-step status with ✅/❌/⚠️/ℹ️
+- Upstream tags, builds, stage/prod releases, FBC catalogs
 
-**What It Checks:**
-
-- Upstream tags and version labels
-- Component builds, snapshots, and tests
-- Stage and prod releases (component + FBC for 6 OCP versions)
-- Bundle SHAs and catalog updates
-
-**Note:** Requires VPN for cluster access (`oc login`).
+**Note:** Requires VPN for cluster access.
