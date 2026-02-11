@@ -106,6 +106,49 @@ step_applies_to_stream() {
   return 1
 }
 
+# Helper function: Count FBC YAMLs created within ±3 days of component release
+# Uses filename dates (YYYYMMDD) as source of truth, not filesystem mtime
+# Args:
+#   $1 - Component YAML path
+#   $2 - Environment type ("stage" or "prod")
+# Returns: Count of matching FBC YAMLs (0-6)
+count_fbc_yamls_by_date() {
+  local component_yaml=$1
+  local env=$2
+
+  # Extract date from component filename: submariner-0-22-0-stage-20251203-01.yaml → 20251203
+  local component_date_str=$(basename "$component_yaml" | grep -oP '\d{8}')
+  local component_epoch=$(date -d "$component_date_str" +%s 2>/dev/null || echo 0)
+
+  [ "$component_epoch" -eq 0 ] && echo 0 && return
+
+  local count=0
+  for ocp_version in 16 17 18 19 20 21; do
+    # Check each FBC YAML for this OCP version
+    for yaml in releases/fbc/4-$ocp_version/$env/*.yaml; do
+      [ ! -f "$yaml" ] && continue
+
+      # Extract date from FBC filename: submariner-fbc-4-16-stage-20251204-01.yaml → 20251204
+      local fbc_date_str=$(basename "$yaml" | grep -oP '\d{8}')
+      local fbc_epoch=$(date -d "$fbc_date_str" +%s 2>/dev/null || echo 0)
+
+      [ "$fbc_epoch" -eq 0 ] && continue
+
+      # Calculate date difference (absolute value)
+      local date_diff=$((fbc_epoch - component_epoch))
+      local date_diff_abs=${date_diff#-}  # Remove leading minus for absolute value
+
+      # Check if within ±3 days (259200 seconds = 3 * 24 * 60 * 60)
+      if [ "$date_diff_abs" -lt 259200 ]; then
+        count=$((count + 1))
+        break  # Found match for this OCP version, move to next
+      fi
+    done
+  done
+
+  echo "$count"
+}
+
 # Helper function: Check component release status on cluster
 # Args:
 #   $1 - Release name from YAML
@@ -671,24 +714,9 @@ check_step_12_13() {
     return
   fi
 
-  # Find FBC YAMLs created within ±3 days of component release (date heuristic)
-  # FBC YAML filenames use dates, not versions (e.g., submariner-fbc-4-16-stage-20251204-01.yaml)
-  COMPONENT_DATE=$(stat -c %Y "$STAGE_YAML" 2>/dev/null || echo 0)
-
-  FBC_STAGE_YAML_COUNT=0
-  for OCP_VERSION in 16 17 18 19 20 21; do
-    # Find YAMLs in date range (±3 days = 259200 seconds)
-    for yaml in releases/fbc/4-$OCP_VERSION/stage/*.yaml; do
-      [ ! -f "$yaml" ] && continue
-      YAML_DATE=$(stat -c %Y "$yaml" 2>/dev/null || echo 0)
-      DATE_DIFF=$((YAML_DATE - COMPONENT_DATE))
-      # Check if within ±3 days
-      if [ "${DATE_DIFF#-}" -lt 259200 ]; then
-        FBC_STAGE_YAML_COUNT=$((FBC_STAGE_YAML_COUNT + 1))
-        break  # Found one for this OCP version
-      fi
-    done
-  done
+  # Count FBC YAMLs created within ±3 days of component release
+  # Uses filename dates as source of truth (e.g., submariner-fbc-4-16-stage-20251204-01.yaml → Dec 4)
+  FBC_STAGE_YAML_COUNT=$(count_fbc_yamls_by_date "$STAGE_YAML" "stage")
 
   if [ "$FBC_STAGE_YAML_COUNT" -eq 0 ]; then
     echo "❌ No FBC stage YAMLs"
@@ -779,24 +807,9 @@ check_step_17_18() {
     return
   fi
 
-  # Find FBC YAMLs created within ±3 days of component release (date heuristic)
-  # FBC YAML filenames use dates, not versions (e.g., submariner-fbc-4-16-prod-20251204-01.yaml)
-  COMPONENT_DATE=$(stat -c %Y "$PROD_YAML" 2>/dev/null || echo 0)
-
-  FBC_PROD_YAML_COUNT=0
-  for OCP_VERSION in 16 17 18 19 20 21; do
-    # Find YAMLs in date range (±3 days = 259200 seconds)
-    for yaml in releases/fbc/4-$OCP_VERSION/prod/*.yaml; do
-      [ ! -f "$yaml" ] && continue
-      YAML_DATE=$(stat -c %Y "$yaml" 2>/dev/null || echo 0)
-      DATE_DIFF=$((YAML_DATE - COMPONENT_DATE))
-      # Check if within ±3 days
-      if [ "${DATE_DIFF#-}" -lt 259200 ]; then
-        FBC_PROD_YAML_COUNT=$((FBC_PROD_YAML_COUNT + 1))
-        break  # Found one for this OCP version
-      fi
-    done
-  done
+  # Count FBC YAMLs created within ±3 days of component release
+  # Uses filename dates as source of truth (e.g., submariner-fbc-4-16-prod-20251204-01.yaml → Dec 4)
+  FBC_PROD_YAML_COUNT=$(count_fbc_yamls_by_date "$PROD_YAML" "prod")
 
   if [ "$FBC_PROD_YAML_COUNT" -eq 0 ]; then
     echo "❌ No FBC prod YAMLs"
