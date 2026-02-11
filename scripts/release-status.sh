@@ -27,9 +27,11 @@ MAJOR_MINOR=$(echo "$VERSION" | grep -oE '^[0-9]+\.[0-9]+')
 MAJOR_MINOR_DASH=$(echo "$MAJOR_MINOR" | tr '.' '-')
 FULL_VERSION_DASH=$(echo "$VERSION" | tr '.' '-')
 
-# Detect stream type (Z-stream has patch version: X.Y.Z, Y-stream is X.Y)
+# Detect stream type
+# Y-stream: X.Y or X.Y.0 (initial release)
+# Z-stream: X.Y.Z where Z>0 (patch releases)
 IS_ZSTREAM=false
-if echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+if echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[1-9][0-9]*$'; then
   IS_ZSTREAM=true
 fi
 
@@ -820,7 +822,14 @@ if [ "$IS_ZSTREAM" = "true" ]; then
   BASE_VERSION=$(echo "$VERSION" | grep -oE '^[0-9]+\.[0-9]+')
   echo "Release Type: Z-stream ($BASE_VERSION → $VERSION)"
 else
-  echo "Release Type: Y-stream ($VERSION.0)"
+  # Y-stream: handle both X.Y and X.Y.0 formats
+  if echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    # Already has patch version (X.Y.0)
+    echo "Release Type: Y-stream ($VERSION)"
+  else
+    # Just X.Y format
+    echo "Release Type: Y-stream ($VERSION.0)"
+  fi
 fi
 
 # Determine current phase and next steps
