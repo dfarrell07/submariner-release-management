@@ -177,7 +177,7 @@ else
     ALL_PASSED=$(echo "$TEST_STATUS" | jq -r '.[] | select(.status == "TestPassed") | .status' 2>/dev/null | wc -l || echo 0)
     TOTAL_TESTS=$(echo "$TEST_STATUS" | jq '. | length' 2>/dev/null || echo 0)
 
-    if [ "$ALL_PASSED" -eq "$TOTAL_TESTS" ] && [ "$TOTAL_TESTS" -gt 0 ] 2>/dev/null; then
+    if [ "$ALL_PASSED" -eq "$TOTAL_TESTS" ] && [ "$TOTAL_TESTS" -gt 0 ]; then
       echo "   ✅ All tests passed ($ALL_PASSED/$TOTAL_TESTS)"
 
       IMAGE=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
