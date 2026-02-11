@@ -193,7 +193,7 @@ detect_current_phase() {
   if [ "${IMAGE_VERSION_FETCHED:-false}" != "true" ]; then
     local IMAGE
     IMAGE=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
-      -o jsonpath="{.spec.components[?(@.name==\"lighthouse-agent-0-$MAJOR_MINOR_DASH\")].containerImage}" 2>/dev/null || true)
+      -o jsonpath="{.spec.components[?(@.name==\"lighthouse-agent-$MAJOR_MINOR_DASH\")].containerImage}" 2>/dev/null || true)
     if [ -n "$IMAGE" ]; then
       IMAGE_VERSION_LOCAL=$(skopeo inspect "docker://$IMAGE" 2>/dev/null | jq -r '.Labels.version' 2>/dev/null || true)
     fi
@@ -357,7 +357,7 @@ check_step_3b() {
     # Reuse snapshot from global scope (fetched before step checks)
     if [ -n "$SNAPSHOT" ]; then
       BUNDLE_IN_SNAPSHOT=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
-        -o jsonpath="{.spec.components[?(@.name==\"submariner-bundle-0-$MAJOR_MINOR_DASH\")].name}" 2>/dev/null || true)
+        -o jsonpath="{.spec.components[?(@.name==\"submariner-bundle-$MAJOR_MINOR_DASH\")].name}" 2>/dev/null || true)
 
       if [ -n "$BUNDLE_IN_SNAPSHOT" ]; then
         TEST_STATUS=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
@@ -500,7 +500,7 @@ check_step_7() {
         echo "   ✅ All tests passed ($ALL_PASSED/$TOTAL_TESTS)"
 
         IMAGE=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
-          -o jsonpath="{.spec.components[?(@.name==\"lighthouse-agent-0-$MAJOR_MINOR_DASH\")].containerImage}" 2>/dev/null || true)
+          -o jsonpath="{.spec.components[?(@.name==\"lighthouse-agent-$MAJOR_MINOR_DASH\")].containerImage}" 2>/dev/null || true)
 
         if [ -n "$IMAGE" ]; then
           IMAGE_VERSION=$(skopeo inspect "docker://$IMAGE" 2>/dev/null | jq -r '.Labels.version' 2>/dev/null || true)
@@ -889,7 +889,7 @@ case "$CURRENT_PHASE" in
       # Reuse IMAGE_VERSION from test verification if available, otherwise fetch
       if [ "${IMAGE_VERSION_FETCHED:-false}" != "true" ]; then
         IMAGE=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
-          -o jsonpath="{.spec.components[?(@.name==\"lighthouse-agent-0-$MAJOR_MINOR_DASH\")].containerImage}" 2>/dev/null || true)
+          -o jsonpath="{.spec.components[?(@.name==\"lighthouse-agent-$MAJOR_MINOR_DASH\")].containerImage}" 2>/dev/null || true)
         if [ -n "$IMAGE" ]; then
           IMAGE_VERSION=$(skopeo inspect "docker://$IMAGE" 2>/dev/null | jq -r '.Labels.version' 2>/dev/null || true)
         fi
