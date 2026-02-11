@@ -170,6 +170,69 @@ check_version_label() {
   fi
 }
 
+# Helper function: Check FBC release status across all OCP versions
+# Args: $1=environment (stage/prod), $2=full_version_dash
+# Sets globals: FBC_NOT_APPLIED, FBC_IN_PROGRESS, FBC_SUCCEEDED, FBC_RELEASE_FAILED (for stage)
+#              FBC_PROD_NOT_APPLIED, FBC_PROD_IN_PROGRESS, FBC_PROD_SUCCEEDED, FBC_PROD_FAILED (for prod)
+check_fbc_release_status() {
+  local env=$1
+  local version_dash=$2
+
+  # Initialize counters based on environment
+  if [ "$env" = "stage" ]; then
+    FBC_NOT_APPLIED=0
+    FBC_IN_PROGRESS=0
+    FBC_SUCCEEDED=0
+    FBC_RELEASE_FAILED=0
+  else
+    FBC_PROD_NOT_APPLIED=0
+    FBC_PROD_IN_PROGRESS=0
+    FBC_PROD_SUCCEEDED=0
+    FBC_PROD_FAILED=0
+  fi
+
+  # Loop through OCP versions
+  for OCP_VERSION in 16 17 18 19 20 21; do
+    local FBC_RELEASE
+    FBC_RELEASE=$(oc get release -n submariner-tenant --no-headers 2>/dev/null \
+      | grep "submariner-fbc-4-$OCP_VERSION-$env.*$version_dash" | tail -1 | awk '{print $1}' || true)
+
+    if [ -z "$FBC_RELEASE" ]; then
+      if [ "$env" = "stage" ]; then
+        FBC_NOT_APPLIED=$((FBC_NOT_APPLIED + 1))
+      else
+        FBC_PROD_NOT_APPLIED=$((FBC_PROD_NOT_APPLIED + 1))
+      fi
+    else
+      local FBC_STATUS FBC_REASON
+      FBC_STATUS=$(oc get release "$FBC_RELEASE" -n submariner-tenant \
+        -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
+      FBC_REASON=$(oc get release "$FBC_RELEASE" -n submariner-tenant \
+        -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
+
+      if [ "$FBC_STATUS" = "True" ] && [ "$FBC_REASON" = "Succeeded" ]; then
+        if [ "$env" = "stage" ]; then
+          FBC_SUCCEEDED=$((FBC_SUCCEEDED + 1))
+        else
+          FBC_PROD_SUCCEEDED=$((FBC_PROD_SUCCEEDED + 1))
+        fi
+      elif [ "$FBC_REASON" = "Progressing" ]; then
+        if [ "$env" = "stage" ]; then
+          FBC_IN_PROGRESS=$((FBC_IN_PROGRESS + 1))
+        else
+          FBC_PROD_IN_PROGRESS=$((FBC_PROD_IN_PROGRESS + 1))
+        fi
+      else
+        if [ "$env" = "stage" ]; then
+          FBC_RELEASE_FAILED=$((FBC_RELEASE_FAILED + 1))
+        else
+          FBC_PROD_FAILED=$((FBC_PROD_FAILED + 1))
+        fi
+      fi
+    fi
+  done
+}
+
 # ============================================================================
 # Check Functions (one per workflow step)
 # ============================================================================
@@ -366,9 +429,7 @@ check_step_6() {
 
 # Step 7: Component Snapshots and Bundle SHAs
 check_step_7() {
-  SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
-    | grep "^submariner-0-$MAJOR_MINOR_DASH" | tail -1 | awk '{print $1}' || true)
-
+  # Reuse snapshot from global scope (fetched before step checks)
   if [ -z "$SNAPSHOT" ]; then
     echo "❌ No component snapshots found"
     echo "   ⮕ Next: Fix version labels, wait for rebuild"
@@ -536,35 +597,18 @@ check_step_12_13() {
     echo "📄 FBC Stage YAMLs: 6/6"
   fi
 
-  # Check cluster status (initialize counters even if no YAMLs, for summary section)
-  FBC_NOT_APPLIED=0
-  FBC_IN_PROGRESS=0
-  FBC_SUCCEEDED=0
-  FBC_RELEASE_FAILED=0
+  # Check cluster status using helper function
+  if [ "$FBC_STAGE_YAML_COUNT" -eq 6 ]; then
+    check_fbc_release_status "stage" "$FULL_VERSION_DASH"
+  else
+    # Initialize counters even if no YAMLs, for summary section
+    FBC_NOT_APPLIED=0
+    FBC_IN_PROGRESS=0
+    FBC_SUCCEEDED=0
+    FBC_RELEASE_FAILED=0
+  fi
 
   if [ "$FBC_STAGE_YAML_COUNT" -eq 6 ]; then
-
-    for OCP_VERSION in 16 17 18 19 20 21; do
-      FBC_RELEASE=$(oc get release -n submariner-tenant --no-headers 2>/dev/null \
-        | grep "submariner-fbc-4-$OCP_VERSION-stage.*$FULL_VERSION_DASH" | tail -1 | awk '{print $1}' || true)
-
-      if [ -z "$FBC_RELEASE" ]; then
-        FBC_NOT_APPLIED=$((FBC_NOT_APPLIED + 1))
-      else
-        FBC_STATUS=$(oc get release "$FBC_RELEASE" -n submariner-tenant \
-          -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
-        FBC_REASON=$(oc get release "$FBC_RELEASE" -n submariner-tenant \
-          -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
-
-        if [ "$FBC_STATUS" = "True" ] && [ "$FBC_REASON" = "Succeeded" ]; then
-          FBC_SUCCEEDED=$((FBC_SUCCEEDED + 1))
-        elif [ "$FBC_REASON" = "Progressing" ]; then
-          FBC_IN_PROGRESS=$((FBC_IN_PROGRESS + 1))
-        else
-          FBC_RELEASE_FAILED=$((FBC_RELEASE_FAILED + 1))
-        fi
-      fi
-    done
 
     if [ "$FBC_SUCCEEDED" -eq 6 ]; then
       echo "   ✅ All releases succeeded (6/6)"
@@ -630,35 +674,18 @@ check_step_17_18() {
     echo "📄 FBC Prod YAMLs: 6/6"
   fi
 
-  # Check cluster status (initialize counters even if no YAMLs, for summary section)
-  FBC_PROD_NOT_APPLIED=0
-  FBC_PROD_IN_PROGRESS=0
-  FBC_PROD_SUCCEEDED=0
-  FBC_PROD_FAILED=0
+  # Check cluster status using helper function
+  if [ "$FBC_PROD_YAML_COUNT" -eq 6 ]; then
+    check_fbc_release_status "prod" "$FULL_VERSION_DASH"
+  else
+    # Initialize counters even if no YAMLs, for summary section
+    FBC_PROD_NOT_APPLIED=0
+    FBC_PROD_IN_PROGRESS=0
+    FBC_PROD_SUCCEEDED=0
+    FBC_PROD_FAILED=0
+  fi
 
   if [ "$FBC_PROD_YAML_COUNT" -eq 6 ]; then
-
-    for OCP_VERSION in 16 17 18 19 20 21; do
-      FBC_PROD_RELEASE=$(oc get release -n submariner-tenant --no-headers 2>/dev/null \
-        | grep "submariner-fbc-4-$OCP_VERSION-prod.*$FULL_VERSION_DASH" | tail -1 | awk '{print $1}' || true)
-
-      if [ -z "$FBC_PROD_RELEASE" ]; then
-        FBC_PROD_NOT_APPLIED=$((FBC_PROD_NOT_APPLIED + 1))
-      else
-        FBC_PROD_STATUS=$(oc get release "$FBC_PROD_RELEASE" -n submariner-tenant \
-          -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
-        FBC_PROD_REASON=$(oc get release "$FBC_PROD_RELEASE" -n submariner-tenant \
-          -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
-
-        if [ "$FBC_PROD_STATUS" = "True" ] && [ "$FBC_PROD_REASON" = "Succeeded" ]; then
-          FBC_PROD_SUCCEEDED=$((FBC_PROD_SUCCEEDED + 1))
-        elif [ "$FBC_PROD_REASON" = "Progressing" ]; then
-          FBC_PROD_IN_PROGRESS=$((FBC_PROD_IN_PROGRESS + 1))
-        else
-          FBC_PROD_FAILED=$((FBC_PROD_FAILED + 1))
-        fi
-      fi
-    done
 
     if [ "$FBC_PROD_SUCCEEDED" -eq 6 ]; then
       echo "   ✅ All releases succeeded (6/6)"
