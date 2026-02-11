@@ -525,8 +525,19 @@ check_step_7() {
   echo ""
   echo "[Step 7] Bundle SHAs"
 
-  if [ -n "$SNAPSHOT" ]; then
-    SNAPSHOT_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null || true)
+  # For completed releases: check bundle against snapshot in release YAML
+  # For pre-release: check bundle against latest snapshot
+  RELEASE_SNAPSHOT=""
+  STAGE_YAML=$(find "releases/$MAJOR_MINOR/stage/" -name "submariner-$FULL_VERSION_DASH-stage-*.yaml" 2>/dev/null | tail -1 || true)
+  if [ -n "$STAGE_YAML" ]; then
+    RELEASE_SNAPSHOT=$(awk '/^  snapshot:/ {print $2}' "$STAGE_YAML" 2>/dev/null || true)
+  fi
+
+  # Use release snapshot if exists, otherwise latest
+  CHECK_SNAPSHOT="${RELEASE_SNAPSHOT:-$SNAPSHOT}"
+
+  if [ -n "$CHECK_SNAPSHOT" ]; then
+    SNAPSHOT_TIME=$(oc get snapshot "$CHECK_SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null || true)
 
     if [ -n "$SNAPSHOT_TIME" ]; then
       SNAPSHOT_EPOCH=$(date -d "$SNAPSHOT_TIME" +%s 2>/dev/null || echo 0)
@@ -538,10 +549,15 @@ check_step_7() {
       if [ -n "$BUNDLE_CSV_DATE" ] && [ "$SNAPSHOT_EPOCH" -gt 0 ]; then
         BUNDLE_EPOCH=$(date -d "$BUNDLE_CSV_DATE" +%s 2>/dev/null || echo 0)
 
-        # Bundle should be updated AFTER snapshot
-        if [ "$BUNDLE_EPOCH" -gt "$SNAPSHOT_EPOCH" ]; then
+        # Bundle should be updated AFTER snapshot (or close enough - within 1 hour before for clock skew)
+        TIME_DIFF=$((BUNDLE_EPOCH - SNAPSHOT_EPOCH))
+        if [ "$TIME_DIFF" -gt -3600 ]; then
           FORMATTED_BUNDLE_DATE=$(date -d "$BUNDLE_CSV_DATE" +'%Y-%m-%d %H:%M' 2>/dev/null || echo "$BUNDLE_CSV_DATE")
-          echo "✅ Bundle updated ($FORMATTED_BUNDLE_DATE)"
+          if [ -n "$RELEASE_SNAPSHOT" ]; then
+            echo "✅ Bundle matches release ($FORMATTED_BUNDLE_DATE)"
+          else
+            echo "✅ Bundle updated ($FORMATTED_BUNDLE_DATE)"
+          fi
         else
           FORMATTED_BUNDLE_DATE=$(date -d "$BUNDLE_CSV_DATE" +'%Y-%m-%d' 2>/dev/null || echo "$BUNDLE_CSV_DATE")
           echo "❌ Bundle outdated ($FORMATTED_BUNDLE_DATE, older than snapshot)"
@@ -591,11 +607,20 @@ check_step_10b() {
 
 # Step 11: FBC Catalog Update
 check_step_11() {
+  # For completed releases: check snapshots from FBC stage YAMLs
+  # For pre-release: check latest FBC snapshots
   FBC_MISSING=0
   FBC_FAILED=0
   for OCP_VERSION in 16 17 18 19 20 21; do
-    FBC_SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
-      | grep "^submariner-fbc-4-$OCP_VERSION" | tail -1 | awk '{print $1}' || true)
+    # Try to get snapshot from FBC stage YAML first
+    FBC_YAML=$(ls -t releases/fbc/4-$OCP_VERSION/stage/*.yaml 2>/dev/null | head -1 || true)
+    if [ -n "$FBC_YAML" ]; then
+      FBC_SNAPSHOT=$(awk '/^  snapshot:/ {print $2}' "$FBC_YAML" 2>/dev/null || true)
+    else
+      # Fall back to latest snapshot if no YAML exists
+      FBC_SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
+        | grep "^submariner-fbc-4-$OCP_VERSION" | tail -1 | awk '{print $1}' || true)
+    fi
 
     if [ -z "$FBC_SNAPSHOT" ]; then
       if [ "$FBC_MISSING" -eq 0 ]; then
@@ -632,7 +657,14 @@ check_step_11() {
 
 # Step 12-13: FBC Stage Releases
 check_step_12_13() {
-  FBC_STAGE_YAML_COUNT=$(find releases/fbc/4-*/stage/ -name "*-$FULL_VERSION_DASH-*" 2>/dev/null | wc -l || echo 0)
+  # FBC YAML filenames use dates, not versions (e.g., submariner-fbc-4-16-stage-20251204-01.yaml)
+  # Count most recent YAML for each OCP version (4-16 through 4-21)
+  FBC_STAGE_YAML_COUNT=0
+  for OCP_VERSION in 16 17 18 19 20 21; do
+    if ls releases/fbc/4-$OCP_VERSION/stage/*.yaml >/dev/null 2>&1; then
+      FBC_STAGE_YAML_COUNT=$((FBC_STAGE_YAML_COUNT + 1))
+    fi
+  done
 
   if [ "$FBC_STAGE_YAML_COUNT" -eq 0 ]; then
     echo "❌ No FBC stage YAMLs"
@@ -709,7 +741,14 @@ check_step_16b() {
 
 # Step 17-18: FBC Prod Releases
 check_step_17_18() {
-  FBC_PROD_YAML_COUNT=$(find releases/fbc/4-*/prod/ -name "*-$FULL_VERSION_DASH-*" 2>/dev/null | wc -l || echo 0)
+  # FBC YAML filenames use dates, not versions (e.g., submariner-fbc-4-16-prod-20251204-01.yaml)
+  # Count most recent YAML for each OCP version (4-16 through 4-21)
+  FBC_PROD_YAML_COUNT=0
+  for OCP_VERSION in 16 17 18 19 20 21; do
+    if ls releases/fbc/4-$OCP_VERSION/prod/*.yaml >/dev/null 2>&1; then
+      FBC_PROD_YAML_COUNT=$((FBC_PROD_YAML_COUNT + 1))
+    fi
+  done
 
   if [ "$FBC_PROD_YAML_COUNT" -eq 0 ]; then
     echo "❌ No FBC prod YAMLs"
