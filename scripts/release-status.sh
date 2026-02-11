@@ -35,6 +35,9 @@ if echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[1-9][0-9]*$'; then
   IS_ZSTREAM=true
 fi
 
+# OCP versions currently supported (4-16 through 4-21)
+OCP_VERSIONS="16 17 18 19 20 21"
+
 # Step Metadata: number|name|phase|stream|workflow|check-numbers
 # stream: Y=Y-stream only, Z=Z-stream only, B=both
 # check-numbers: optional, for multi-step checks (e.g., "12-13")
@@ -156,7 +159,7 @@ get_release_ocp_scope() {
   [ "$component_epoch" -eq 0 ] && return  # Invalid date, can't determine scope
 
   # Find FBC YAMLs created within ±3 days of component release
-  for ocp_version in 16 17 18 19 20 21; do
+  for ocp_version in $OCP_VERSIONS; do
     for yaml in releases/fbc/4-$ocp_version/$env/*.yaml; do
       [ ! -f "$yaml" ] && continue
 
@@ -325,7 +328,7 @@ detect_current_phase() {
 check_fbc_release_status() {
   local env=$1
   local version_dash=$2
-  local scope="${3:-16 17 18 19 20 21}"  # Default to all if not specified
+  local scope="${3:-$OCP_VERSIONS}"  # Default to all if not specified
 
   # Initialize counters based on environment
   if [ "$env" = "stage" ]; then
@@ -713,7 +716,7 @@ check_step_11() {
   # For pre-release: check latest FBC snapshots
   FBC_MISSING=0
   FBC_FAILED=0
-  for OCP_VERSION in 16 17 18 19 20 21; do
+  for OCP_VERSION in $OCP_VERSIONS; do
     # Try to get snapshot from FBC stage YAML first
     FBC_YAML=$(ls -t releases/fbc/4-$OCP_VERSION/stage/*.yaml 2>/dev/null | head -1 || true)
     if [ -n "$FBC_YAML" ]; then
@@ -796,7 +799,7 @@ check_step_12_13() {
       # For completed releases, show what was released at the time
       echo "📄 FBC stage YAMLs: $FBC_STAGE_YAML_COUNT at release time (OCP 4-$SCOPE_STAGE)"
       # Calculate missing versions
-      ALL_VERSIONS="16 17 18 19 20 21"
+      ALL_VERSIONS="$OCP_VERSIONS"
       MISSING_VERSIONS=$(comm -13 <(echo "$SCOPE_STAGE" | tr ' ' '\n' | sort) <(echo "$ALL_VERSIONS" | tr ' ' '\n' | sort) | tr '\n' ' ' | xargs)
       [ -n "$MISSING_VERSIONS" ] && echo "   ℹ️  OCP 4-$MISSING_VERSIONS support added after this release"
     else
@@ -910,7 +913,7 @@ check_step_17_18() {
       # For completed releases, show what was released at the time
       echo "📄 FBC prod YAMLs: $FBC_PROD_YAML_COUNT at release time (OCP 4-$SCOPE_PROD)"
       # Calculate missing versions
-      ALL_VERSIONS="16 17 18 19 20 21"
+      ALL_VERSIONS="$OCP_VERSIONS"
       MISSING_VERSIONS=$(comm -13 <(echo "$SCOPE_PROD" | tr ' ' '\n' | sort) <(echo "$ALL_VERSIONS" | tr ' ' '\n' | sort) | tr '\n' ' ' | xargs)
       [ -n "$MISSING_VERSIONS" ] && echo "   ℹ️  OCP 4-$MISSING_VERSIONS support added after this release"
     else
@@ -1211,7 +1214,7 @@ case "$CURRENT_PHASE" in
       # Note if OCP versions were added since this release
       CURRENT_TOTAL=6
       if [ "$PROD_COUNT" -lt "$CURRENT_TOTAL" ]; then
-        ALL_VERSIONS="16 17 18 19 20 21"
+        ALL_VERSIONS="$OCP_VERSIONS"
         MISSING_VERSIONS=$(comm -13 <(echo "$PROD_SCOPE" | tr ' ' '\n' | sort) <(echo "$ALL_VERSIONS" | tr ' ' '\n' | sort) | tr '\n' ' ' | xargs)
         if [ -n "$MISSING_VERSIONS" ]; then
           echo ""
