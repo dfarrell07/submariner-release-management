@@ -421,7 +421,7 @@ if [ "$FBC_PROD_YAML_COUNT" -eq 6 ]; then
       | grep "submariner-fbc-4-$OCP_VERSION-prod.*$FULL_VERSION_DASH" | tail -1 | awk '{print $1}' || true)
 
     if [ -z "$FBC_PROD_RELEASE" ]; then
-      ((FBC_PROD_NOT_APPLIED++))
+      FBC_PROD_NOT_APPLIED=$((FBC_PROD_NOT_APPLIED + 1))
     else
       FBC_PROD_STATUS=$(oc get release "$FBC_PROD_RELEASE" -n submariner-tenant \
         -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
@@ -429,11 +429,11 @@ if [ "$FBC_PROD_YAML_COUNT" -eq 6 ]; then
         -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
 
       if [ "$FBC_PROD_STATUS" = "True" ] && [ "$FBC_PROD_REASON" = "Succeeded" ]; then
-        ((FBC_PROD_SUCCEEDED++))
+        FBC_PROD_SUCCEEDED=$((FBC_PROD_SUCCEEDED + 1))
       elif [ "$FBC_PROD_REASON" = "Progressing" ]; then
-        ((FBC_PROD_IN_PROGRESS++))
+        FBC_PROD_IN_PROGRESS=$((FBC_PROD_IN_PROGRESS + 1))
       else
-        ((FBC_PROD_FAILED++))
+        FBC_PROD_FAILED=$((FBC_PROD_FAILED + 1))
       fi
     fi
   done
