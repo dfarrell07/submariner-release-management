@@ -433,102 +433,86 @@ check_fbc_release_status() {
 
 # Step 1: Release Branch
 check_step_1() {
-  if [ "$IS_ZSTREAM" = "true" ]; then
-    echo "⏭️  N/A (Y-stream only)"
-  else
-    BRANCH_CHECK=$(git ls-remote --heads https://github.com/submariner-io/submariner-operator refs/heads/release-$MAJOR_MINOR 2>/dev/null | grep -o "refs/heads/release-$MAJOR_MINOR" || true)
+  BRANCH_CHECK=$(git ls-remote --heads https://github.com/submariner-io/submariner-operator refs/heads/release-$MAJOR_MINOR 2>/dev/null | grep -o "refs/heads/release-$MAJOR_MINOR" || true)
 
-    if [ -n "$BRANCH_CHECK" ]; then
-      echo "✅ release-$MAJOR_MINOR branch exists"
-    else
-      echo "❌ release-$MAJOR_MINOR branch not found"
-      echo "   ⮕ Next: Create upstream release branches (Step 1)"
-    fi
+  if [ -n "$BRANCH_CHECK" ]; then
+    echo "✅ release-$MAJOR_MINOR branch exists"
+  else
+    echo "❌ release-$MAJOR_MINOR branch not found"
+    echo "   ⮕ Next: Create upstream release branches (Step 1)"
   fi
 }
 
 # Step 2: Konflux ReleasePlans
 check_step_2() {
-  if [ "$IS_ZSTREAM" = "true" ]; then
-    echo "⏭️  N/A (Y-stream only)"
-  else
-    STAGE_PLAN=$(oc get releaseplans -n submariner-tenant --no-headers 2>/dev/null | grep -E "submariner-release-plan-stage-$MAJOR_MINOR_DASH\s" | awk '{print $1}' || true)
-    PROD_PLAN=$(oc get releaseplans -n submariner-tenant --no-headers 2>/dev/null | grep -E "submariner-release-plan-prod-$MAJOR_MINOR_DASH\s" | awk '{print $1}' || true)
+  STAGE_PLAN=$(oc get releaseplans -n submariner-tenant --no-headers 2>/dev/null | grep -E "submariner-release-plan-stage-$MAJOR_MINOR_DASH\s" | awk '{print $1}' || true)
+  PROD_PLAN=$(oc get releaseplans -n submariner-tenant --no-headers 2>/dev/null | grep -E "submariner-release-plan-prod-$MAJOR_MINOR_DASH\s" | awk '{print $1}' || true)
 
-    if [ -n "$STAGE_PLAN" ] && [ -n "$PROD_PLAN" ]; then
-      echo "✅ ReleasePlans deployed"
-    elif [ -n "$STAGE_PLAN" ] || [ -n "$PROD_PLAN" ]; then
-      echo "⚠️  Partial: $([ -n "$STAGE_PLAN" ] && echo "stage" || echo "prod") only"
-      echo "   ⮕ Next: Complete downstream configuration (Step 2)"
-    else
-      echo "❌ ReleasePlans not found"
-      echo "   ⮕ Next: Configure downstream release (Step 2)"
-    fi
+  if [ -n "$STAGE_PLAN" ] && [ -n "$PROD_PLAN" ]; then
+    echo "✅ ReleasePlans deployed"
+  elif [ -n "$STAGE_PLAN" ] || [ -n "$PROD_PLAN" ]; then
+    echo "⚠️  Partial: $([ -n "$STAGE_PLAN" ] && echo "stage" || echo "prod") only"
+    echo "   ⮕ Next: Complete downstream configuration (Step 2)"
+  else
+    echo "❌ ReleasePlans not found"
+    echo "   ⮕ Next: Configure downstream release (Step 2)"
   fi
 }
 
 # Step 3: Component Tekton Config
 check_step_3() {
-  if [ "$IS_ZSTREAM" = "true" ]; then
-    echo "⏭️  N/A (Y-stream only)"
-  else
-    MISSING_TEKTON=0
-    MISSING_REPOS=()
+  MISSING_TEKTON=0
+  MISSING_REPOS=()
 
-    for repo in submariner-operator submariner lighthouse shipyard subctl; do
-      TEKTON_COUNT=$(gh api "repos/submariner-io/$repo/contents/.tekton?ref=release-$MAJOR_MINOR" --jq 'length' 2>/dev/null || echo "0")
+  for repo in submariner-operator submariner lighthouse shipyard subctl; do
+    TEKTON_COUNT=$(gh api "repos/submariner-io/$repo/contents/.tekton?ref=release-$MAJOR_MINOR" --jq 'length' 2>/dev/null || echo "0")
 
-      if [ "$TEKTON_COUNT" = "0" ] || ! echo "$TEKTON_COUNT" | grep -qE '^[0-9]+$'; then
-        MISSING_REPOS+=("$repo")
-        MISSING_TEKTON=$((MISSING_TEKTON + 1))
-      fi
-    done
-
-    if [ "$MISSING_TEKTON" -eq 0 ]; then
-      echo "✅ All 5 repos configured"
-    else
-      echo "❌ Missing Tekton configs: $MISSING_TEKTON/5"
-      for repo in "${MISSING_REPOS[@]}"; do
-        echo "   - $repo"
-      done
-      echo "   ⮕ Next: Fix Tekton config PRs (Step 3)"
+    if [ "$TEKTON_COUNT" = "0" ] || ! echo "$TEKTON_COUNT" | grep -qE '^[0-9]+$'; then
+      MISSING_REPOS+=("$repo")
+      MISSING_TEKTON=$((MISSING_TEKTON + 1))
     fi
+  done
+
+  if [ "$MISSING_TEKTON" -eq 0 ]; then
+    echo "✅ All 5 repos configured"
+  else
+    echo "❌ Missing Tekton configs: $MISSING_TEKTON/5"
+    for repo in "${MISSING_REPOS[@]}"; do
+      echo "   - $repo"
+    done
+    echo "   ⮕ Next: Fix Tekton config PRs (Step 3)"
   fi
 }
 
 # Step 3b: Bundle Tekton Config
 check_step_3b() {
-  if [ "$IS_ZSTREAM" = "true" ]; then
-    echo "⏭️  N/A (Y-stream only)"
-  else
-    # Reuse snapshot from global scope (fetched before step checks)
-    if [ -n "$SNAPSHOT" ]; then
-      BUNDLE_IN_SNAPSHOT=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
-        -o jsonpath="{.spec.components[?(@.name==\"submariner-bundle-$MAJOR_MINOR_DASH\")].name}" 2>/dev/null || true)
+  # Reuse snapshot from global scope (fetched before step checks)
+  if [ -n "$SNAPSHOT" ]; then
+    BUNDLE_IN_SNAPSHOT=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
+      -o jsonpath="{.spec.components[?(@.name==\"submariner-bundle-$MAJOR_MINOR_DASH\")].name}" 2>/dev/null || true)
 
-      if [ -n "$BUNDLE_IN_SNAPSHOT" ]; then
-        TEST_STATUS=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
-          -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}' 2>/dev/null || true)
+    if [ -n "$BUNDLE_IN_SNAPSHOT" ]; then
+      TEST_STATUS=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
+        -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}' 2>/dev/null || true)
 
-        if [ -n "$TEST_STATUS" ]; then
-          EC_PASSED=$(echo "$TEST_STATUS" | jq -r '.[] | select(.scenario | contains("enterprise-contract")) | select(.status == "TestPassed") | .status' 2>/dev/null || true)
+      if [ -n "$TEST_STATUS" ]; then
+        EC_PASSED=$(echo "$TEST_STATUS" | jq -r '.[] | select(.scenario | contains("enterprise-contract")) | select(.status == "TestPassed") | .status' 2>/dev/null || true)
 
-          if [ -n "$EC_PASSED" ]; then
-            echo "✅ Bundle configured and passing EC"
-          else
-            echo "⚠️  Bundle in snapshot but EC tests failing"
-            echo "   ⮕ Next: Fix bundle EC violations (Step 4)"
-          fi
+        if [ -n "$EC_PASSED" ]; then
+          echo "✅ Bundle configured and passing EC"
         else
-          echo "⚠️  Bundle in snapshot, no test status"
+          echo "⚠️  Bundle in snapshot but EC tests failing"
+          echo "   ⮕ Next: Fix bundle EC violations (Step 4)"
         fi
       else
-        echo "❌ Bundle not in snapshot"
-        echo "   ⮕ Next: Fix bundle Tekton config (Step 3b)"
+        echo "⚠️  Bundle in snapshot, no test status"
       fi
     else
-      echo "⏭️  Skipped (no component snapshot)"
+      echo "❌ Bundle not in snapshot"
+      echo "   ⮕ Next: Fix bundle Tekton config (Step 3b)"
     fi
+  else
+    echo "⏭️  Skipped (no component snapshot)"
   fi
 }
 
