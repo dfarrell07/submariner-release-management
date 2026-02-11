@@ -61,6 +61,42 @@ echo "[Step 5b] Version Labels"
 BRANCH="release-$MAJOR_MINOR"
 declare -a INCORRECT
 
+# Check component release status on cluster
+# Args:
+#   $1 - Release name from YAML
+#   $2 - Environment type ("stage" or "prod") for error messages
+check_component_release_status() {
+  local release_name=$1
+  local env=$2
+
+  if [ -z "$release_name" ]; then
+    return 1
+  fi
+
+  local status=$(oc get release "$release_name" -n submariner-tenant \
+    -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
+  local reason=$(oc get release "$release_name" -n submariner-tenant \
+    -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
+
+  if [ -z "$status" ]; then
+    echo "   ⏳ Not applied to cluster"
+    echo "   ⮕ Next: Apply $env release"
+  elif [ "$status" = "True" ] && [ "$reason" = "Succeeded" ]; then
+    echo "   ✅ Release succeeded"
+  elif [ "$reason" = "Progressing" ]; then
+    echo "   🔄 Release in progress"
+  else
+    echo "   ❌ Release failed: $reason"
+    echo "   ⮕ Next: Debug failure"
+  fi
+}
+
+# Check if a version label in a Dockerfile matches expected value
+# Args:
+#   $1 - GitHub repo name (e.g., "submariner-operator")
+#   $2 - Dockerfile path in repo
+#   $3 - Label name to check ("version", "csv-version", etc.)
+#   $4 - Expected value
 check_version_label() {
   local repo=$1
   local file=$2
@@ -223,24 +259,7 @@ else
 
   # Check if applied to cluster (Step 10)
   RELEASE_NAME=$(awk '/^  name:/ {print $2}' "$STAGE_YAML" 2>/dev/null || true)
-  if [ -n "$RELEASE_NAME" ]; then
-    RELEASE_STATUS=$(oc get release "$RELEASE_NAME" -n submariner-tenant \
-      -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
-    RELEASE_REASON=$(oc get release "$RELEASE_NAME" -n submariner-tenant \
-      -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
-
-    if [ -z "$RELEASE_STATUS" ]; then
-      echo "   ⏳ Not applied to cluster"
-      echo "   ⮕ Next: Apply stage release (Step 10)"
-    elif [ "$RELEASE_STATUS" = "True" ] && [ "$RELEASE_REASON" = "Succeeded" ]; then
-      echo "   ✅ Release succeeded"
-    elif [ "$RELEASE_REASON" = "Progressing" ]; then
-      echo "   🔄 Release in progress"
-    else
-      echo "   ❌ Release failed: $RELEASE_REASON"
-      echo "   ⮕ Next: Debug failure (Step 10b)"
-    fi
-  fi
+  check_component_release_status "$RELEASE_NAME" "stage (Step 10)"
 fi
 echo ""
 
@@ -295,12 +314,15 @@ elif [ "$FBC_STAGE_YAML_COUNT" -lt 6 ]; then
   echo "   ⮕ Next: Create missing FBC stage releases (Step 12)"
 else
   echo "📄 FBC Stage YAMLs: 6/6"
+fi
 
-  # Check cluster status
-  FBC_NOT_APPLIED=0
-  FBC_IN_PROGRESS=0
-  FBC_SUCCEEDED=0
-  FBC_RELEASE_FAILED=0
+# Check cluster status (initialize counters even if no YAMLs, for summary section)
+FBC_NOT_APPLIED=0
+FBC_IN_PROGRESS=0
+FBC_SUCCEEDED=0
+FBC_RELEASE_FAILED=0
+
+if [ "$FBC_STAGE_YAML_COUNT" -eq 6 ]; then
 
   for OCP_VERSION in 16 17 18 19 20 21; do
     FBC_RELEASE=$(oc get release -n submariner-tenant --no-headers 2>/dev/null \
@@ -359,24 +381,7 @@ else
 
   # Check if applied to cluster (Step 16)
   PROD_RELEASE_NAME=$(awk '/^  name:/ {print $2}' "$PROD_YAML" 2>/dev/null || true)
-  if [ -n "$PROD_RELEASE_NAME" ]; then
-    PROD_RELEASE_STATUS=$(oc get release "$PROD_RELEASE_NAME" -n submariner-tenant \
-      -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
-    PROD_RELEASE_REASON=$(oc get release "$PROD_RELEASE_NAME" -n submariner-tenant \
-      -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
-
-    if [ -z "$PROD_RELEASE_STATUS" ]; then
-      echo "   ⏳ Not applied to cluster"
-      echo "   ⮕ Next: Apply prod release (Step 16)"
-    elif [ "$PROD_RELEASE_STATUS" = "True" ] && [ "$PROD_RELEASE_REASON" = "Succeeded" ]; then
-      echo "   ✅ Release succeeded"
-    elif [ "$PROD_RELEASE_REASON" = "Progressing" ]; then
-      echo "   🔄 Release in progress"
-    else
-      echo "   ❌ Release failed: $PROD_RELEASE_REASON"
-      echo "   ⮕ Next: Debug failure (Step 16b)"
-    fi
-  fi
+  check_component_release_status "$PROD_RELEASE_NAME" "prod (Step 16)"
 fi
 echo ""
 
@@ -393,12 +398,15 @@ elif [ "$FBC_PROD_YAML_COUNT" -lt 6 ]; then
   echo "   ⮕ Next: Create missing FBC prod releases (Step 17)"
 else
   echo "📄 FBC Prod YAMLs: 6/6"
+fi
 
-  # Check cluster status
-  FBC_PROD_NOT_APPLIED=0
-  FBC_PROD_IN_PROGRESS=0
-  FBC_PROD_SUCCEEDED=0
-  FBC_PROD_FAILED=0
+# Check cluster status (initialize counters even if no YAMLs, for summary section)
+FBC_PROD_NOT_APPLIED=0
+FBC_PROD_IN_PROGRESS=0
+FBC_PROD_SUCCEEDED=0
+FBC_PROD_FAILED=0
+
+if [ "$FBC_PROD_YAML_COUNT" -eq 6 ]; then
 
   for OCP_VERSION in 16 17 18 19 20 21; do
     FBC_PROD_RELEASE=$(oc get release -n submariner-tenant --no-headers 2>/dev/null \
