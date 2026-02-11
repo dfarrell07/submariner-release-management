@@ -231,6 +231,10 @@ report_fbc_scope() {
 #   $1 - Release name from YAML
 #   $2 - Environment type ("stage" or "prod") for error messages
 # Uses global: RELEASE_STATE for conditional reporting
+#
+# Note: Release CRs are created in submariner-tenant namespace but get archived
+# after completion (visible in Konflux UI but not via 'oc get'). For completed
+# prod releases, we verify via registry.redhat.io instead.
 check_component_release_status() {
   local release_name=$1
   local env=$2
@@ -245,13 +249,15 @@ check_component_release_status() {
   # Extract just "stage" or "prod" from env parameter (may include step numbers)
   env_type=$(echo "$env" | grep -oE '^(stage|prod)' || echo "")
 
+  # Check submariner-tenant namespace (where Release CRs are created per ReleasePlanAdmission origin)
   status=$(oc get release "$release_name" -n submariner-tenant \
     -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
   reason=$(oc get release "$release_name" -n submariner-tenant \
     -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
 
   if [ -z "$status" ]; then
-    # Release CR not found on cluster - check registry for completed prod releases
+    # Release CR not found - may be archived or not yet applied
+    # For completed prod releases, verify via production registry
     if [ "$RELEASE_STATE" = "complete" ] && [ "$env_type" = "prod" ]; then
       # For completed prod releases, check production registry as source of truth
       local bundle_version
