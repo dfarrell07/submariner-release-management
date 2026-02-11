@@ -657,13 +657,37 @@ check_step_11() {
 
 # Step 12-13: FBC Stage Releases
 check_step_12_13() {
+  # FBC releases follow component releases - check if component release exists first
+  STAGE_YAML=$(find "releases/$MAJOR_MINOR/stage/" -name "submariner-$FULL_VERSION_DASH-stage-*.yaml" 2>/dev/null | tail -1 || true)
+
+  if [ -z "$STAGE_YAML" ]; then
+    echo "ℹ️  Not released via Konflux (no component release)"
+    echo "   FBC releases follow component releases"
+    # Initialize counters for summary section
+    FBC_NOT_APPLIED=0
+    FBC_IN_PROGRESS=0
+    FBC_SUCCEEDED=0
+    FBC_RELEASE_FAILED=0
+    return
+  fi
+
+  # Find FBC YAMLs created within ±3 days of component release (date heuristic)
   # FBC YAML filenames use dates, not versions (e.g., submariner-fbc-4-16-stage-20251204-01.yaml)
-  # Count most recent YAML for each OCP version (4-16 through 4-21)
+  COMPONENT_DATE=$(stat -c %Y "$STAGE_YAML" 2>/dev/null || echo 0)
+
   FBC_STAGE_YAML_COUNT=0
   for OCP_VERSION in 16 17 18 19 20 21; do
-    if ls releases/fbc/4-$OCP_VERSION/stage/*.yaml >/dev/null 2>&1; then
-      FBC_STAGE_YAML_COUNT=$((FBC_STAGE_YAML_COUNT + 1))
-    fi
+    # Find YAMLs in date range (±3 days = 259200 seconds)
+    for yaml in releases/fbc/4-$OCP_VERSION/stage/*.yaml; do
+      [ ! -f "$yaml" ] && continue
+      YAML_DATE=$(stat -c %Y "$yaml" 2>/dev/null || echo 0)
+      DATE_DIFF=$((YAML_DATE - COMPONENT_DATE))
+      # Check if within ±3 days
+      if [ "${DATE_DIFF#-}" -lt 259200 ]; then
+        FBC_STAGE_YAML_COUNT=$((FBC_STAGE_YAML_COUNT + 1))
+        break  # Found one for this OCP version
+      fi
+    done
   done
 
   if [ "$FBC_STAGE_YAML_COUNT" -eq 0 ]; then
@@ -741,13 +765,37 @@ check_step_16b() {
 
 # Step 17-18: FBC Prod Releases
 check_step_17_18() {
+  # FBC releases follow component releases - check if component release exists first
+  PROD_YAML=$(find "releases/$MAJOR_MINOR/prod/" -name "submariner-$FULL_VERSION_DASH-prod-*.yaml" 2>/dev/null | tail -1 || true)
+
+  if [ -z "$PROD_YAML" ]; then
+    echo "ℹ️  Not released via Konflux (no component release)"
+    echo "   FBC releases follow component releases"
+    # Initialize counters for summary section
+    FBC_PROD_NOT_APPLIED=0
+    FBC_PROD_IN_PROGRESS=0
+    FBC_PROD_SUCCEEDED=0
+    FBC_PROD_FAILED=0
+    return
+  fi
+
+  # Find FBC YAMLs created within ±3 days of component release (date heuristic)
   # FBC YAML filenames use dates, not versions (e.g., submariner-fbc-4-16-prod-20251204-01.yaml)
-  # Count most recent YAML for each OCP version (4-16 through 4-21)
+  COMPONENT_DATE=$(stat -c %Y "$PROD_YAML" 2>/dev/null || echo 0)
+
   FBC_PROD_YAML_COUNT=0
   for OCP_VERSION in 16 17 18 19 20 21; do
-    if ls releases/fbc/4-$OCP_VERSION/prod/*.yaml >/dev/null 2>&1; then
-      FBC_PROD_YAML_COUNT=$((FBC_PROD_YAML_COUNT + 1))
-    fi
+    # Find YAMLs in date range (±3 days = 259200 seconds)
+    for yaml in releases/fbc/4-$OCP_VERSION/prod/*.yaml; do
+      [ ! -f "$yaml" ] && continue
+      YAML_DATE=$(stat -c %Y "$yaml" 2>/dev/null || echo 0)
+      DATE_DIFF=$((YAML_DATE - COMPONENT_DATE))
+      # Check if within ±3 days
+      if [ "${DATE_DIFF#-}" -lt 259200 ]; then
+        FBC_PROD_YAML_COUNT=$((FBC_PROD_YAML_COUNT + 1))
+        break  # Found one for this OCP version
+      fi
+    done
   done
 
   if [ "$FBC_PROD_YAML_COUNT" -eq 0 ]; then
