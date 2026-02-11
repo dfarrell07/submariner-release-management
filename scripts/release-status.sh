@@ -173,14 +173,16 @@ else
 fi
 echo ""
 
+# Fetch latest component snapshot once for Steps 3b-5
+SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
+  | grep "^submariner-0-$MAJOR_MINOR_DASH" | tail -1 | awk '{print $1}' || true)
+
 # Check 3b: Bundle Tekton Config (Step 3b)
 echo "[Step 3b] Bundle Tekton Config"
 
 if [ "$IS_ZSTREAM" = "true" ]; then
   echo "⏭️  N/A (Y-stream only)"
 else
-  SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
-    | grep "^submariner-0-$MAJOR_MINOR_DASH" | tail -1 | awk '{print $1}' || true)
 
   if [ -n "$SNAPSHOT" ]; then
     BUNDLE_IN_SNAPSHOT=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
@@ -217,9 +219,6 @@ echo "━━━ CI/CD & QUALITY CHECKS ━━━"
 echo ""
 echo "[Step 4] Enterprise Contract Validation"
 
-SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
-  | grep "^submariner-0-$MAJOR_MINOR_DASH" | tail -1 | awk '{print $1}' || true)
-
 if [ -z "$SNAPSHOT" ]; then
   echo "⏭️  Skipped (no snapshot)"
 else
@@ -246,9 +245,6 @@ echo ""
 
 # Check 5: CVE Scanning
 echo "[Step 5] CVE Scanning"
-
-SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
-  | grep "^submariner-0-$MAJOR_MINOR_DASH" | tail -1 | awk '{print $1}' || true)
 
 if [ -z "$SNAPSHOT" ]; then
   echo "⏭️  Skipped (no snapshot)"
@@ -628,10 +624,8 @@ else
 fi
 
 # Determine current phase and next steps
-# For Y-stream only: check if blocked at early stages
+# For Y-stream only: check if blocked at early stages (reuse values from Steps 1-3)
 if [ "$IS_ZSTREAM" = "false" ]; then
-  BRANCH_CHECK=$(git ls-remote --heads https://github.com/submariner-io/submariner-operator refs/heads/release-$MAJOR_MINOR 2>/dev/null | grep -o "refs/heads/release-$MAJOR_MINOR" || true)
-
   if [ -z "$BRANCH_CHECK" ]; then
     echo "Current Phase: Branch Setup"
     echo "Blocking: Release branch not created"
@@ -640,8 +634,6 @@ if [ "$IS_ZSTREAM" = "false" ]; then
     echo "1. [Step 1] Create release-$MAJOR_MINOR branches in all repos"
     exit 0
   fi
-
-  STAGE_PLAN=$(oc get releaseplans -n submariner-tenant --no-headers 2>/dev/null | grep -E "submariner-release-plan-stage-0-$MAJOR_MINOR_DASH\s" | awk '{print $1}' || true)
 
   if [ -z "$STAGE_PLAN" ]; then
     echo "Current Phase: Downstream Configuration"
@@ -652,9 +644,8 @@ if [ "$IS_ZSTREAM" = "false" ]; then
     exit 0
   fi
 
-  TEKTON_COUNT=$(gh api "repos/submariner-io/submariner-operator/contents/.tekton?ref=release-$MAJOR_MINOR" --jq 'length' 2>/dev/null || echo "0")
-
-  if [ "$TEKTON_COUNT" = "0" ] || ! echo "$TEKTON_COUNT" | grep -qE '^[0-9]+$'; then
+  # Reuse MISSING_TEKTON from Step 3 (already set for Y-stream releases)
+  if [ "$MISSING_TEKTON" -gt 0 ]; then
     echo "Current Phase: Tekton Configuration"
     echo "Blocking: Component Tekton configs not set up"
     echo ""
