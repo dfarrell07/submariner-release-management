@@ -27,6 +27,12 @@ MAJOR_MINOR=$(echo "$VERSION" | grep -oE '^[0-9]+\.[0-9]+')
 MAJOR_MINOR_DASH=$(echo "$MAJOR_MINOR" | tr '.' '-')
 FULL_VERSION_DASH=$(echo "$VERSION" | tr '.' '-')
 
+# Detect stream type (Z-stream has patch version: X.Y.Z, Y-stream is X.Y)
+IS_ZSTREAM=false
+if echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+  IS_ZSTREAM=true
+fi
+
 # Helper function: Check component release status on cluster
 # Args:
 #   $1 - Release name from YAML
@@ -97,7 +103,164 @@ check_version_label() {
 echo "=== Submariner $VERSION Release Status ==="
 echo ""
 
-# Check 1: Upstream Tags
+# Check 1: Release Branch (Step 1)
+echo "━━━ BRANCH & CONFIGURATION SETUP ━━━"
+echo ""
+echo "[Step 1] Upstream Release Branch"
+
+if [ "$IS_ZSTREAM" = "true" ]; then
+  echo "⏭️  N/A (Y-stream only)"
+else
+  BRANCH_CHECK=$(git ls-remote --heads https://github.com/submariner-io/submariner-operator refs/heads/release-$MAJOR_MINOR 2>/dev/null | grep -o "refs/heads/release-$MAJOR_MINOR" || true)
+
+  if [ -n "$BRANCH_CHECK" ]; then
+    echo "✅ release-$MAJOR_MINOR branch exists"
+  else
+    echo "❌ release-$MAJOR_MINOR branch not found"
+    echo "   ⮕ Next: Create upstream release branches (Step 1)"
+  fi
+fi
+echo ""
+
+# Check 2: Konflux ReleasePlans (Step 2)
+echo "[Step 2] Konflux ReleasePlans"
+
+if [ "$IS_ZSTREAM" = "true" ]; then
+  echo "⏭️  N/A (Y-stream only)"
+else
+  STAGE_PLAN=$(oc get releaseplans -n submariner-tenant --no-headers 2>/dev/null | grep -E "submariner-release-plan-stage-0-$MAJOR_MINOR_DASH\s" | awk '{print $1}' || true)
+  PROD_PLAN=$(oc get releaseplans -n submariner-tenant --no-headers 2>/dev/null | grep -E "submariner-release-plan-prod-0-$MAJOR_MINOR_DASH\s" | awk '{print $1}' || true)
+
+  if [ -n "$STAGE_PLAN" ] && [ -n "$PROD_PLAN" ]; then
+    echo "✅ ReleasePlans deployed"
+  elif [ -n "$STAGE_PLAN" ] || [ -n "$PROD_PLAN" ]; then
+    echo "⚠️  Partial: $([ -n "$STAGE_PLAN" ] && echo "stage" || echo "prod") only"
+    echo "   ⮕ Next: Complete downstream configuration (Step 2)"
+  else
+    echo "❌ ReleasePlans not found"
+    echo "   ⮕ Next: Configure downstream release (Step 2)"
+  fi
+fi
+echo ""
+
+# Check 3: Component Tekton Config (Step 3)
+echo "[Step 3] Component Tekton Config"
+
+if [ "$IS_ZSTREAM" = "true" ]; then
+  echo "⏭️  N/A (Y-stream only)"
+else
+  MISSING_TEKTON=0
+  MISSING_REPOS=()
+
+  for repo in submariner-operator submariner lighthouse shipyard subctl; do
+    TEKTON_COUNT=$(gh api "repos/submariner-io/$repo/contents/.tekton?ref=release-$MAJOR_MINOR" --jq 'length' 2>/dev/null || echo "0")
+
+    if [ "$TEKTON_COUNT" = "0" ] || ! echo "$TEKTON_COUNT" | grep -qE '^[0-9]+$'; then
+      MISSING_REPOS+=("$repo")
+      MISSING_TEKTON=$((MISSING_TEKTON + 1))
+    fi
+  done
+
+  if [ "$MISSING_TEKTON" -eq 0 ]; then
+    echo "✅ All 5 repos configured"
+  else
+    echo "❌ Missing Tekton configs: $MISSING_TEKTON/5"
+    for repo in "${MISSING_REPOS[@]}"; do
+      echo "   - $repo"
+    done
+    echo "   ⮕ Next: Fix Tekton config PRs (Step 3)"
+  fi
+fi
+echo ""
+
+# Check 3b: Bundle Tekton Config (Step 3b)
+echo "[Step 3b] Bundle Tekton Config"
+
+if [ "$IS_ZSTREAM" = "true" ]; then
+  echo "⏭️  N/A (Y-stream only)"
+else
+  SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
+    | grep "^submariner-0-$MAJOR_MINOR_DASH" | tail -1 | awk '{print $1}' || true)
+
+  if [ -n "$SNAPSHOT" ]; then
+    BUNDLE_IN_SNAPSHOT=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
+      -o jsonpath="{.spec.components[?(@.name==\"submariner-bundle-0-$MAJOR_MINOR_DASH\")].name}" 2>/dev/null || true)
+
+    if [ -n "$BUNDLE_IN_SNAPSHOT" ]; then
+      TEST_STATUS=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
+        -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}' 2>/dev/null || true)
+
+      if [ -n "$TEST_STATUS" ]; then
+        EC_PASSED=$(echo "$TEST_STATUS" | jq -r '.[] | select(.scenario | contains("enterprise-contract")) | select(.status == "TestPassed") | .status' 2>/dev/null || true)
+
+        if [ -n "$EC_PASSED" ]; then
+          echo "✅ Bundle configured and passing EC"
+        else
+          echo "⚠️  Bundle in snapshot but EC tests failing"
+          echo "   ⮕ Next: Fix bundle EC violations (Step 4)"
+        fi
+      else
+        echo "⚠️  Bundle in snapshot, no test status"
+      fi
+    else
+      echo "❌ Bundle not in snapshot"
+      echo "   ⮕ Next: Fix bundle Tekton config (Step 3b)"
+    fi
+  else
+    echo "⏭️  Skipped (no component snapshot)"
+  fi
+fi
+echo ""
+
+# Check 4-5: CI/CD & Quality Checks
+echo "━━━ CI/CD & QUALITY CHECKS ━━━"
+echo ""
+echo "[Step 4] Enterprise Contract Validation"
+
+SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
+  | grep "^submariner-0-$MAJOR_MINOR_DASH" | tail -1 | awk '{print $1}' || true)
+
+if [ -z "$SNAPSHOT" ]; then
+  echo "⏭️  Skipped (no snapshot)"
+else
+  TEST_STATUS=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
+    -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}' 2>/dev/null || true)
+
+  if [ -n "$TEST_STATUS" ]; then
+    EC_FAILED=$(echo "$TEST_STATUS" | jq -r '.[] | select(.scenario | contains("enterprise-contract")) | select(.status != "TestPassed") | "\(.scenario): \(.status)"' 2>/dev/null || true)
+
+    if [ -z "$EC_FAILED" ]; then
+      echo "✅ All EC validations passed"
+    else
+      echo "❌ EC violations detected:"
+      echo "$EC_FAILED" | while IFS= read -r line; do
+        echo "   - $line"
+      done
+      echo "   ⮕ Next: Fix EC violations (Step 4)"
+    fi
+  else
+    echo "⚠️  No test status available"
+  fi
+fi
+echo ""
+
+# Check 5: CVE Scanning
+echo "[Step 5] CVE Scanning"
+
+SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
+  | grep "^submariner-0-$MAJOR_MINOR_DASH" | tail -1 | awk '{print $1}' || true)
+
+if [ -z "$SNAPSHOT" ]; then
+  echo "⏭️  Skipped (no snapshot)"
+else
+  echo "ℹ️  CVE scanning requires manual review"
+  echo "   - Upstream: grype scan on release-$MAJOR_MINOR (7 repos)"
+  echo "   - Downstream: Clair reports from snapshot $SNAPSHOT"
+  echo "   ⮕ Next: Run CVE scans and triage results (Step 5)"
+fi
+echo ""
+
+# Check 6: Upstream Tags
 echo "━━━ UPSTREAM & BUILD PREPARATION ━━━"
 echo ""
 echo "[Step 6] Upstream Release"
@@ -457,7 +620,7 @@ echo ""
 echo "━━━ SUMMARY ━━━"
 echo ""
 
-if echo "$VERSION" | grep -qE '\.[0-9]+$'; then
+if [ "$IS_ZSTREAM" = "true" ]; then
   BASE_VERSION=$(echo "$VERSION" | grep -oE '^[0-9]+\.[0-9]+')
   echo "Release Type: Z-stream ($BASE_VERSION → $VERSION)"
 else
@@ -465,6 +628,42 @@ else
 fi
 
 # Determine current phase and next steps
+# For Y-stream only: check if blocked at early stages
+if [ "$IS_ZSTREAM" = "false" ]; then
+  BRANCH_CHECK=$(git ls-remote --heads https://github.com/submariner-io/submariner-operator refs/heads/release-$MAJOR_MINOR 2>/dev/null | grep -o "refs/heads/release-$MAJOR_MINOR" || true)
+
+  if [ -z "$BRANCH_CHECK" ]; then
+    echo "Current Phase: Branch Setup"
+    echo "Blocking: Release branch not created"
+    echo ""
+    echo "NEXT STEPS:"
+    echo "1. [Step 1] Create release-$MAJOR_MINOR branches in all repos"
+    exit 0
+  fi
+
+  STAGE_PLAN=$(oc get releaseplans -n submariner-tenant --no-headers 2>/dev/null | grep -E "submariner-release-plan-stage-0-$MAJOR_MINOR_DASH\s" | awk '{print $1}' || true)
+
+  if [ -z "$STAGE_PLAN" ]; then
+    echo "Current Phase: Downstream Configuration"
+    echo "Blocking: ReleasePlans not configured"
+    echo ""
+    echo "NEXT STEPS:"
+    echo "1. [Step 2] Configure Konflux ReleasePlans"
+    exit 0
+  fi
+
+  TEKTON_COUNT=$(gh api "repos/submariner-io/submariner-operator/contents/.tekton?ref=release-$MAJOR_MINOR" --jq 'length' 2>/dev/null || echo "0")
+
+  if [ "$TEKTON_COUNT" = "0" ] || ! echo "$TEKTON_COUNT" | grep -qE '^[0-9]+$'; then
+    echo "Current Phase: Tekton Configuration"
+    echo "Blocking: Component Tekton configs not set up"
+    echo ""
+    echo "NEXT STEPS:"
+    echo "1. [Step 3] Fix Tekton config PRs for components"
+    exit 0
+  fi
+fi
+
 if [ -z "$TAG_EXISTS" ]; then
   echo "Current Phase: Upstream Release"
   echo "Blocking: Upstream tag not created"
