@@ -236,10 +236,14 @@ check_component_release_status() {
   local env=$2
   local status
   local reason
+  local env_type
 
   if [ -z "$release_name" ]; then
     return 1
   fi
+
+  # Extract just "stage" or "prod" from env parameter (may include step numbers)
+  env_type=$(echo "$env" | grep -oE '^(stage|prod)' || echo "")
 
   status=$(oc get release "$release_name" -n submariner-tenant \
     -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
@@ -247,10 +251,24 @@ check_component_release_status() {
     -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
 
   if [ -z "$status" ]; then
-    # Release CR not found on cluster
-    echo "   ⚠️  Not found on cluster"
-    if [ "$RELEASE_STATE" != "complete" ]; then
-      echo "   ⮕ Next: Apply $env release"
+    # Release CR not found on cluster - check registry for completed prod releases
+    if [ "$RELEASE_STATE" = "complete" ] && [ "$env_type" = "prod" ]; then
+      # For completed prod releases, check production registry as source of truth
+      local bundle_version
+      bundle_version=$(skopeo inspect "docker://registry.redhat.io/rhacm2/submariner-operator-bundle:v$VERSION" 2>/dev/null | \
+        jq -r '.Labels.version // empty' 2>/dev/null || true)
+
+      if [ "$bundle_version" = "v$VERSION" ]; then
+        echo "   ✅ Released to production (verified in registry)"
+      else
+        echo "   ⚠️  Not found on cluster or registry"
+      fi
+    else
+      # For in-progress or stage releases, missing CR is a blocker
+      echo "   ⚠️  Not found on cluster"
+      if [ "$RELEASE_STATE" != "complete" ]; then
+        echo "   ⮕ Next: Apply $env release"
+      fi
     fi
   elif [ "$status" = "True" ] && [ "$reason" = "Succeeded" ]; then
     echo "   ✅ Release succeeded"
