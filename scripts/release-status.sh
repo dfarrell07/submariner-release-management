@@ -125,7 +125,7 @@ echo ""
 echo "[Step 5b] Version Labels"
 
 BRANCH="release-$MAJOR_MINOR"
-declare -a INCORRECT
+INCORRECT=()
 
 # Check all Dockerfiles
 check_version_label "submariner-operator" "package/Dockerfile.submariner-operator.konflux" "version" "v$VERSION"
@@ -277,9 +277,11 @@ for OCP_VERSION in 16 17 18 19 20 21; do
     | grep "^submariner-fbc-4-$OCP_VERSION" | tail -1 | awk '{print $1}' || true)
 
   if [ -z "$FBC_SNAPSHOT" ]; then
-    [ $FBC_MISSING -eq 0 ] && echo "❌ Missing FBC snapshots:"
+    if [ "$FBC_MISSING" -eq 0 ]; then
+      echo "❌ Missing FBC snapshots:"
+    fi
     echo "   - OCP 4.$OCP_VERSION"
-    ((FBC_MISSING++))
+    FBC_MISSING=$((FBC_MISSING + 1))
   else
     # Check test status
     FBC_TEST_STATUS=$(oc get snapshot "$FBC_SNAPSHOT" -n submariner-tenant \
@@ -290,15 +292,17 @@ for OCP_VERSION in 16 17 18 19 20 21; do
       FBC_TOTAL=$(echo "$FBC_TEST_STATUS" | jq '. | length' 2>/dev/null || echo 0)
 
       if [ "$FBC_ALL_PASSED" -ne "$FBC_TOTAL" ] || [ "$FBC_TOTAL" -eq 0 ]; then
-        [ $FBC_FAILED -eq 0 ] && echo "❌ FBC snapshots with test failures:"
+        if [ "$FBC_FAILED" -eq 0 ]; then
+          echo "❌ FBC snapshots with test failures:"
+        fi
         echo "   - OCP 4.$OCP_VERSION: $FBC_ALL_PASSED/$FBC_TOTAL passed"
-        ((FBC_FAILED++))
+        FBC_FAILED=$((FBC_FAILED + 1))
       fi
     fi
   fi
 done
 
-if [ $FBC_MISSING -eq 0 ] && [ $FBC_FAILED -eq 0 ]; then
+if [ "$FBC_MISSING" -eq 0 ] && [ "$FBC_FAILED" -eq 0 ]; then
   echo "✅ All 6 FBC snapshots ready (OCP 4.16-4.21)"
 else
   echo "   ⮕ Next: Update FBC catalog (Step 11)"
@@ -333,7 +337,7 @@ if [ "$FBC_STAGE_YAML_COUNT" -eq 6 ]; then
       | grep "submariner-fbc-4-$OCP_VERSION-stage.*$FULL_VERSION_DASH" | tail -1 | awk '{print $1}' || true)
 
     if [ -z "$FBC_RELEASE" ]; then
-      ((FBC_NOT_APPLIED++))
+      FBC_NOT_APPLIED=$((FBC_NOT_APPLIED + 1))
     else
       FBC_STATUS=$(oc get release "$FBC_RELEASE" -n submariner-tenant \
         -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
@@ -341,23 +345,23 @@ if [ "$FBC_STAGE_YAML_COUNT" -eq 6 ]; then
         -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
 
       if [ "$FBC_STATUS" = "True" ] && [ "$FBC_REASON" = "Succeeded" ]; then
-        ((FBC_SUCCEEDED++))
+        FBC_SUCCEEDED=$((FBC_SUCCEEDED + 1))
       elif [ "$FBC_REASON" = "Progressing" ]; then
-        ((FBC_IN_PROGRESS++))
+        FBC_IN_PROGRESS=$((FBC_IN_PROGRESS + 1))
       else
-        ((FBC_RELEASE_FAILED++))
+        FBC_RELEASE_FAILED=$((FBC_RELEASE_FAILED + 1))
       fi
     fi
   done
 
-  if [ $FBC_SUCCEEDED -eq 6 ]; then
+  if [ "$FBC_SUCCEEDED" -eq 6 ]; then
     echo "   ✅ All releases succeeded (6/6)"
-  elif [ $FBC_NOT_APPLIED -gt 0 ]; then
+  elif [ "$FBC_NOT_APPLIED" -gt 0 ]; then
     echo "   ⏳ Not applied: $FBC_NOT_APPLIED/6"
     echo "   ⮕ Next: Apply FBC stage releases (Step 13)"
-  elif [ $FBC_IN_PROGRESS -gt 0 ]; then
+  elif [ "$FBC_IN_PROGRESS" -gt 0 ]; then
     echo "   🔄 In progress: $FBC_IN_PROGRESS/6"
-  elif [ $FBC_RELEASE_FAILED -gt 0 ]; then
+  elif [ "$FBC_RELEASE_FAILED" -gt 0 ]; then
     echo "   ❌ Failed: $FBC_RELEASE_FAILED/6"
     echo "   ⮕ Next: Debug failures (Step 13b)"
   fi
@@ -434,15 +438,15 @@ if [ "$FBC_PROD_YAML_COUNT" -eq 6 ]; then
     fi
   done
 
-  if [ $FBC_PROD_SUCCEEDED -eq 6 ]; then
+  if [ "$FBC_PROD_SUCCEEDED" -eq 6 ]; then
     echo "   ✅ All releases succeeded (6/6)"
     echo "   🎉 Release complete!"
-  elif [ $FBC_PROD_NOT_APPLIED -gt 0 ]; then
+  elif [ "$FBC_PROD_NOT_APPLIED" -gt 0 ]; then
     echo "   ⏳ Not applied: $FBC_PROD_NOT_APPLIED/6"
     echo "   ⮕ Next: Apply FBC prod releases (Step 18)"
-  elif [ $FBC_PROD_IN_PROGRESS -gt 0 ]; then
+  elif [ "$FBC_PROD_IN_PROGRESS" -gt 0 ]; then
     echo "   🔄 In progress: $FBC_PROD_IN_PROGRESS/6"
-  elif [ $FBC_PROD_FAILED -gt 0 ]; then
+  elif [ "$FBC_PROD_FAILED" -gt 0 ]; then
     echo "   ❌ Failed: $FBC_PROD_FAILED/6"
     echo "   ⮕ Next: Debug failures (Step 18b)"
   fi
