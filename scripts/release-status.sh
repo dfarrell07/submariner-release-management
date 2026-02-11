@@ -164,6 +164,279 @@ else
 fi
 echo ""
 
+# Check 4: Bundle SHAs (Step 7)
+echo "[Step 7] Bundle SHAs"
+
+if [ -n "$SNAPSHOT" ]; then
+  SNAPSHOT_TIME=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null || true)
+
+  if [ -n "$SNAPSHOT_TIME" ]; then
+    SNAPSHOT_EPOCH=$(date -d "$SNAPSHOT_TIME" +%s 2>/dev/null || echo 0)
+
+    # Get bundle CSV last commit time
+    BUNDLE_CSV_DATE=$(gh api "repos/submariner-io/submariner-operator/commits?path=bundle/manifests/submariner.clusterserviceversion.yaml&sha=release-$MAJOR_MINOR" \
+      --jq '.[0].commit.committer.date' 2>/dev/null || true)
+
+    if [ -n "$BUNDLE_CSV_DATE" ] && [ "$SNAPSHOT_EPOCH" -gt 0 ]; then
+      BUNDLE_EPOCH=$(date -d "$BUNDLE_CSV_DATE" +%s 2>/dev/null || echo 0)
+
+      # Bundle should be updated AFTER snapshot
+      if [ "$BUNDLE_EPOCH" -gt "$SNAPSHOT_EPOCH" ]; then
+        FORMATTED_BUNDLE_DATE=$(date -d "$BUNDLE_CSV_DATE" +'%Y-%m-%d %H:%M' 2>/dev/null || echo "$BUNDLE_CSV_DATE")
+        echo "✅ Bundle updated ($FORMATTED_BUNDLE_DATE)"
+      else
+        FORMATTED_BUNDLE_DATE=$(date -d "$BUNDLE_CSV_DATE" +'%Y-%m-%d' 2>/dev/null || echo "$BUNDLE_CSV_DATE")
+        echo "❌ Bundle outdated ($FORMATTED_BUNDLE_DATE, older than snapshot)"
+        echo "   ⮕ Next: Update bundle SHAs (Step 7)"
+      fi
+    else
+      echo "⚠️  Cannot verify bundle age"
+    fi
+  else
+    echo "⚠️  Cannot get snapshot timestamp"
+  fi
+else
+  echo "⏭️  Skipped (no snapshot)"
+fi
+echo ""
+
+# Check 5: Component Stage Release (Steps 8-10)
+echo "━━━ STAGE RELEASE ━━━"
+echo ""
+echo "[Step 8-10] Component Stage Release"
+
+STAGE_YAML=$(ls releases/$MAJOR_MINOR/stage/submariner-$FULL_VERSION_DASH-stage-*.yaml 2>/dev/null | tail -1 || true)
+
+if [ -z "$STAGE_YAML" ]; then
+  echo "❌ No stage release YAML"
+  echo "   ⮕ Next: Create stage release (Step 8)"
+else
+  echo "📄 Stage YAML: $(basename $STAGE_YAML)"
+
+  # Check if release notes present (Step 9)
+  if grep -q "releaseNotes:" "$STAGE_YAML" 2>/dev/null; then
+    echo "   ✅ Release notes present"
+  else
+    echo "   ⚠️  No release notes"
+    echo "   ⮕ Next: Add release notes (Step 9)"
+  fi
+
+  # Check if applied to cluster (Step 10)
+  RELEASE_NAME=$(awk '/^  name:/ {print $2}' "$STAGE_YAML" 2>/dev/null || true)
+  if [ -n "$RELEASE_NAME" ]; then
+    RELEASE_STATUS=$(oc get release "$RELEASE_NAME" -n submariner-tenant \
+      -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
+    RELEASE_REASON=$(oc get release "$RELEASE_NAME" -n submariner-tenant \
+      -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
+
+    if [ -z "$RELEASE_STATUS" ]; then
+      echo "   ⏳ Not applied to cluster"
+      echo "   ⮕ Next: Apply stage release (Step 10)"
+    elif [ "$RELEASE_STATUS" = "True" ] && [ "$RELEASE_REASON" = "Succeeded" ]; then
+      echo "   ✅ Release succeeded"
+    elif [ "$RELEASE_REASON" = "Progressing" ]; then
+      echo "   🔄 Release in progress"
+    else
+      echo "   ❌ Release failed: $RELEASE_REASON"
+      echo "   ⮕ Next: Debug failure (Step 10b)"
+    fi
+  fi
+fi
+echo ""
+
+# Check 6: FBC Catalog Update (Step 11)
+echo "[Step 11] FBC Catalog Update"
+
+FBC_MISSING=0
+FBC_FAILED=0
+for OCP_VERSION in 16 17 18 19 20 21; do
+  FBC_SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
+    | grep "^submariner-fbc-4-$OCP_VERSION" | tail -1 | awk '{print $1}' || true)
+
+  if [ -z "$FBC_SNAPSHOT" ]; then
+    [ $FBC_MISSING -eq 0 ] && echo "❌ Missing FBC snapshots:"
+    echo "   - OCP 4.$OCP_VERSION"
+    ((FBC_MISSING++))
+  else
+    # Check test status
+    FBC_TEST_STATUS=$(oc get snapshot "$FBC_SNAPSHOT" -n submariner-tenant \
+      -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}' 2>/dev/null || true)
+
+    if [ -n "$FBC_TEST_STATUS" ]; then
+      FBC_ALL_PASSED=$(echo "$FBC_TEST_STATUS" | jq -r '.[] | select(.status == "TestPassed") | .status' 2>/dev/null | wc -l || echo 0)
+      FBC_TOTAL=$(echo "$FBC_TEST_STATUS" | jq '. | length' 2>/dev/null || echo 0)
+
+      if [ "$FBC_ALL_PASSED" -ne "$FBC_TOTAL" ] || [ "$FBC_TOTAL" -eq 0 ]; then
+        [ $FBC_FAILED -eq 0 ] && echo "❌ FBC snapshots with test failures:"
+        echo "   - OCP 4.$OCP_VERSION: $FBC_ALL_PASSED/$FBC_TOTAL passed"
+        ((FBC_FAILED++))
+      fi
+    fi
+  fi
+done
+
+if [ $FBC_MISSING -eq 0 ] && [ $FBC_FAILED -eq 0 ]; then
+  echo "✅ All 6 FBC snapshots ready (OCP 4.16-4.21)"
+else
+  echo "   ⮕ Next: Update FBC catalog (Step 11)"
+fi
+echo ""
+
+# Check 7: FBC Stage Releases (Steps 12-13)
+echo "[Step 12-13] FBC Stage Releases"
+
+FBC_STAGE_YAML_COUNT=$(find releases/fbc/4-*/stage/ -name "*-$FULL_VERSION_DASH-*" 2>/dev/null | wc -l || echo 0)
+
+if [ "$FBC_STAGE_YAML_COUNT" -eq 0 ]; then
+  echo "❌ No FBC stage YAMLs"
+  echo "   ⮕ Next: Create FBC stage releases (Step 12)"
+elif [ "$FBC_STAGE_YAML_COUNT" -lt 6 ]; then
+  echo "⚠️  Incomplete: $FBC_STAGE_YAML_COUNT/6 FBC stage YAMLs"
+  echo "   ⮕ Next: Create missing FBC stage releases (Step 12)"
+else
+  echo "📄 FBC Stage YAMLs: 6/6"
+
+  # Check cluster status
+  FBC_NOT_APPLIED=0
+  FBC_IN_PROGRESS=0
+  FBC_SUCCEEDED=0
+  FBC_RELEASE_FAILED=0
+
+  for OCP_VERSION in 16 17 18 19 20 21; do
+    FBC_RELEASE=$(oc get release -n submariner-tenant --no-headers 2>/dev/null \
+      | grep "submariner-fbc-4-$OCP_VERSION-stage.*$FULL_VERSION_DASH" | tail -1 | awk '{print $1}' || true)
+
+    if [ -z "$FBC_RELEASE" ]; then
+      ((FBC_NOT_APPLIED++))
+    else
+      FBC_STATUS=$(oc get release "$FBC_RELEASE" -n submariner-tenant \
+        -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
+      FBC_REASON=$(oc get release "$FBC_RELEASE" -n submariner-tenant \
+        -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
+
+      if [ "$FBC_STATUS" = "True" ] && [ "$FBC_REASON" = "Succeeded" ]; then
+        ((FBC_SUCCEEDED++))
+      elif [ "$FBC_REASON" = "Progressing" ]; then
+        ((FBC_IN_PROGRESS++))
+      else
+        ((FBC_RELEASE_FAILED++))
+      fi
+    fi
+  done
+
+  if [ $FBC_SUCCEEDED -eq 6 ]; then
+    echo "   ✅ All releases succeeded (6/6)"
+  elif [ $FBC_NOT_APPLIED -gt 0 ]; then
+    echo "   ⏳ Not applied: $FBC_NOT_APPLIED/6"
+    echo "   ⮕ Next: Apply FBC stage releases (Step 13)"
+  elif [ $FBC_IN_PROGRESS -gt 0 ]; then
+    echo "   🔄 In progress: $FBC_IN_PROGRESS/6"
+  elif [ $FBC_RELEASE_FAILED -gt 0 ]; then
+    echo "   ❌ Failed: $FBC_RELEASE_FAILED/6"
+    echo "   ⮕ Next: Debug failures (Step 13b)"
+  fi
+fi
+echo ""
+
+# Check 8: QE Approval (Step 14)
+echo "[Step 14] QE Approval"
+echo "⏸️  Manual checkpoint"
+echo "   ⮕ Next: Share with QE, wait for approval"
+echo ""
+
+# Check 9: Component Prod Release (Steps 15-16)
+echo "━━━ PRODUCTION RELEASE ━━━"
+echo ""
+echo "[Step 15-16] Component Prod Release"
+
+PROD_YAML=$(ls releases/$MAJOR_MINOR/prod/submariner-$FULL_VERSION_DASH-prod-*.yaml 2>/dev/null | tail -1 || true)
+
+if [ -z "$PROD_YAML" ]; then
+  echo "❌ No prod release YAML"
+  echo "   ⮕ Next: Create prod release (Step 15)"
+else
+  echo "📄 Prod YAML: $(basename $PROD_YAML)"
+
+  # Check if applied to cluster (Step 16)
+  PROD_RELEASE_NAME=$(awk '/^  name:/ {print $2}' "$PROD_YAML" 2>/dev/null || true)
+  if [ -n "$PROD_RELEASE_NAME" ]; then
+    PROD_RELEASE_STATUS=$(oc get release "$PROD_RELEASE_NAME" -n submariner-tenant \
+      -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
+    PROD_RELEASE_REASON=$(oc get release "$PROD_RELEASE_NAME" -n submariner-tenant \
+      -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
+
+    if [ -z "$PROD_RELEASE_STATUS" ]; then
+      echo "   ⏳ Not applied to cluster"
+      echo "   ⮕ Next: Apply prod release (Step 16)"
+    elif [ "$PROD_RELEASE_STATUS" = "True" ] && [ "$PROD_RELEASE_REASON" = "Succeeded" ]; then
+      echo "   ✅ Release succeeded"
+    elif [ "$PROD_RELEASE_REASON" = "Progressing" ]; then
+      echo "   🔄 Release in progress"
+    else
+      echo "   ❌ Release failed: $PROD_RELEASE_REASON"
+      echo "   ⮕ Next: Debug failure (Step 16b)"
+    fi
+  fi
+fi
+echo ""
+
+# Check 10: FBC Prod Releases (Steps 17-18)
+echo "[Step 17-18] FBC Prod Releases"
+
+FBC_PROD_YAML_COUNT=$(find releases/fbc/4-*/prod/ -name "*-$FULL_VERSION_DASH-*" 2>/dev/null | wc -l || echo 0)
+
+if [ "$FBC_PROD_YAML_COUNT" -eq 0 ]; then
+  echo "❌ No FBC prod YAMLs"
+  echo "   ⮕ Next: Create FBC prod releases (Step 17)"
+elif [ "$FBC_PROD_YAML_COUNT" -lt 6 ]; then
+  echo "⚠️  Incomplete: $FBC_PROD_YAML_COUNT/6 FBC prod YAMLs"
+  echo "   ⮕ Next: Create missing FBC prod releases (Step 17)"
+else
+  echo "📄 FBC Prod YAMLs: 6/6"
+
+  # Check cluster status
+  FBC_PROD_NOT_APPLIED=0
+  FBC_PROD_IN_PROGRESS=0
+  FBC_PROD_SUCCEEDED=0
+  FBC_PROD_FAILED=0
+
+  for OCP_VERSION in 16 17 18 19 20 21; do
+    FBC_PROD_RELEASE=$(oc get release -n submariner-tenant --no-headers 2>/dev/null \
+      | grep "submariner-fbc-4-$OCP_VERSION-prod.*$FULL_VERSION_DASH" | tail -1 | awk '{print $1}' || true)
+
+    if [ -z "$FBC_PROD_RELEASE" ]; then
+      ((FBC_PROD_NOT_APPLIED++))
+    else
+      FBC_PROD_STATUS=$(oc get release "$FBC_PROD_RELEASE" -n submariner-tenant \
+        -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
+      FBC_PROD_REASON=$(oc get release "$FBC_PROD_RELEASE" -n submariner-tenant \
+        -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}' 2>/dev/null || true)
+
+      if [ "$FBC_PROD_STATUS" = "True" ] && [ "$FBC_PROD_REASON" = "Succeeded" ]; then
+        ((FBC_PROD_SUCCEEDED++))
+      elif [ "$FBC_PROD_REASON" = "Progressing" ]; then
+        ((FBC_PROD_IN_PROGRESS++))
+      else
+        ((FBC_PROD_FAILED++))
+      fi
+    fi
+  done
+
+  if [ $FBC_PROD_SUCCEEDED -eq 6 ]; then
+    echo "   ✅ All releases succeeded (6/6)"
+    echo "   🎉 Release complete!"
+  elif [ $FBC_PROD_NOT_APPLIED -gt 0 ]; then
+    echo "   ⏳ Not applied: $FBC_PROD_NOT_APPLIED/6"
+    echo "   ⮕ Next: Apply FBC prod releases (Step 18)"
+  elif [ $FBC_PROD_IN_PROGRESS -gt 0 ]; then
+    echo "   🔄 In progress: $FBC_PROD_IN_PROGRESS/6"
+  elif [ $FBC_PROD_FAILED -gt 0 ]; then
+    echo "   ❌ Failed: $FBC_PROD_FAILED/6"
+    echo "   ⮕ Next: Debug failures (Step 18b)"
+  fi
+fi
+echo ""
+
 # Summary
 echo "━━━ SUMMARY ━━━"
 echo ""
@@ -175,12 +448,14 @@ else
   echo "Release Type: Y-stream ($VERSION.0)"
 fi
 
+# Determine current phase and next steps
 if [ -z "$TAG_EXISTS" ]; then
   echo "Current Phase: Upstream Release"
   echo "Blocking: Upstream tag not created"
   echo ""
   echo "NEXT STEPS:"
   echo "1. [Step 6] Create upstream release (cut tag v$VERSION)"
+
 elif [ $WRONG_COUNT -gt 0 ]; then
   echo "Current Phase: Build Preparation"
   echo "Blocking: Version labels not updated"
@@ -189,8 +464,17 @@ elif [ $WRONG_COUNT -gt 0 ]; then
   echo "1. [Step 5b] Update $WRONG_COUNT Dockerfile version labels"
   echo "2. [Wait] Snapshot rebuild (~15-30 min after PRs merge)"
   echo "3. [Step 7] Update bundle SHAs"
-elif [ -n "$SNAPSHOT" ]; then
-  # Reuse IMAGE_VERSION from test verification (line 147) if available, otherwise fetch
+
+elif [ -z "$SNAPSHOT" ]; then
+  echo "Current Phase: Build Preparation"
+  echo "Blocking: No snapshots found"
+  echo ""
+  echo "NEXT STEPS:"
+  echo "1. [Check] Verify builds are running"
+  echo "2. [Wait] Wait for first snapshot (~15-30 min)"
+
+else
+  # Reuse IMAGE_VERSION from test verification if available, otherwise fetch
   if [ "${IMAGE_VERSION_FETCHED:-false}" != "true" ]; then
     IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant \
       -o jsonpath="{.spec.components[?(@.name==\"lighthouse-agent-0-$MAJOR_MINOR_DASH\")].containerImage}" 2>/dev/null || true)
@@ -206,19 +490,61 @@ elif [ -n "$SNAPSHOT" ]; then
     echo "NEXT STEPS:"
     echo "1. [Wait] Snapshot rebuild in progress"
     echo "2. [Step 7] Update bundle SHAs after rebuild"
-  else
-    echo "Current Phase: Bundle Update"
-    echo "Blocking: Ready for bundle SHA update"
+
+  elif [ -z "$STAGE_YAML" ]; then
+    echo "Current Phase: Stage Preparation"
+    echo "Blocking: Ready for stage release"
     echo ""
     echo "NEXT STEPS:"
     echo "1. [Step 7] Update bundle SHAs with latest snapshot"
     echo "2. [Step 8] Create stage release YAML"
+
+  elif [ -n "$STAGE_YAML" ] && [ "$FBC_STAGE_YAML_COUNT" -eq 0 ]; then
+    echo "Current Phase: Stage Release"
+    echo "Blocking: Component stage in progress or complete"
+    echo ""
+    echo "NEXT STEPS:"
+    echo "1. [Step 11] Update FBC catalog with stage bundle"
+    echo "2. [Step 12] Create FBC stage releases (6 OCP versions)"
+
+  elif [ "$FBC_STAGE_YAML_COUNT" -gt 0 ] && [ "$FBC_SUCCEEDED" -lt 6 ]; then
+    echo "Current Phase: Stage Release"
+    echo "Blocking: FBC stage releases incomplete"
+    echo ""
+    echo "NEXT STEPS:"
+    echo "1. [Step 13] Apply/monitor FBC stage releases"
+    echo "2. [Step 14] Share with QE for approval"
+
+  elif [ -z "$PROD_YAML" ]; then
+    echo "Current Phase: QE Approval"
+    echo "Blocking: Awaiting QE approval"
+    echo ""
+    echo "NEXT STEPS:"
+    echo "1. [Step 14] Share stage with QE"
+    echo "2. [Step 15] Create prod release after QE approval"
+
+  elif [ -n "$PROD_YAML" ] && [ "$FBC_PROD_YAML_COUNT" -eq 0 ]; then
+    echo "Current Phase: Production Release"
+    echo "Blocking: Component prod in progress or complete"
+    echo ""
+    echo "NEXT STEPS:"
+    echo "1. [Step 17] Create FBC prod releases (6 OCP versions)"
+    echo "2. [Step 18] Apply FBC prod releases"
+
+  elif [ "$FBC_PROD_SUCCEEDED" -eq 6 ]; then
+    echo "Current Phase: Complete"
+    echo "Status: ✅ Release $VERSION fully deployed to production"
+    echo ""
+    echo "OPTIONAL FOLLOW-UP:"
+    echo "1. [Step 19] Share prod URLs with QE"
+    echo "2. [Step 20] Update FBC templates with prod bundle URLs"
+
+  else
+    echo "Current Phase: Production Release"
+    echo "Blocking: FBC prod releases incomplete"
+    echo ""
+    echo "NEXT STEPS:"
+    echo "1. [Step 18] Apply/monitor FBC prod releases"
+    echo "2. [Step 19] Share with QE when complete"
   fi
-else
-  echo "Current Phase: Build Preparation"
-  echo "Blocking: No snapshots found"
-  echo ""
-  echo "NEXT STEPS:"
-  echo "1. [Check] Verify builds are running"
-  echo "2. [Wait] Wait for first snapshot (~15-30 min)"
 fi
