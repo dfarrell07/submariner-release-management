@@ -33,6 +33,82 @@ if echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
   IS_ZSTREAM=true
 fi
 
+# Step Metadata: number|name|phase|stream|workflow|check-numbers
+# stream: Y=Y-stream only, Z=Z-stream only, B=both
+# check-numbers: optional, for multi-step checks (e.g., "12-13")
+declare -a RELEASE_STEPS=(
+  # Phase 1: Upstream Preparation (Y-stream only)
+  "1|Upstream Release Branch|upstream-prep|Y|create-release-branch.md|"
+  "2|Konflux ReleasePlans|upstream-prep|Y|configure-downstream.md|"
+
+  # Phase 2: Component Preparation
+  "3|Component Tekton Config|component-prep|Y|fix-tekton-prs.md|"
+  "3b|Bundle Tekton Config|component-prep|Y|fix-tekton-bundle.md|"
+  "4|Enterprise Contract|component-prep|B|fix-ec-violations.md|"
+  "5|CVE Scanning|component-prep|B|scan-cves.md|"
+  "5b|Version Labels|component-prep|Z|update-version-labels.md|"
+
+  # Phase 3: Upstream Release
+  "6|Upstream Release|upstream-release|B|cut-upstream-release.md|"
+  "7|Bundle SHAs|upstream-release|B|update-bundle-shas.md|"
+
+  # Phase 4: Component Stage
+  "8|Create Stage Release|component-stage|B|create-release.md|"
+  "9|Add Release Notes|component-stage|B|add-release-notes.md|"
+  "10|Apply Stage Release|component-stage|B|apply-component-release.md|"
+  "10b|Check Stage Build|component-stage|B|check-component-release.md|"
+
+  # Phase 5: FBC Stage
+  "11|FBC Catalog Update|fbc-stage|B|update-fbc-stage.md|"
+  "12|Create FBC Stage|fbc-stage|B|create-fbc-stage-release.md|12-13"
+  "13|Apply FBC Stage|fbc-stage|B|apply-fbc-releases.md|12-13"
+  "13b|Check FBC Stage|fbc-stage|B|check-fbc-releases.md|"
+  "14|QE Approval|fbc-stage|B|share-with-qe.md|"
+
+  # Phase 6: Component Prod
+  "15|Create Prod Release|component-prod|B|create-prod-release.md|"
+  "16|Apply Prod Release|component-prod|B|apply-component-release.md|"
+  "16b|Check Prod Build|component-prod|B|check-component-release.md|"
+
+  # Phase 7: FBC Prod
+  "17|Create FBC Prod|fbc-prod|B|create-fbc-prod-release.md|17-18"
+  "18|Apply FBC Prod|fbc-prod|B|apply-fbc-releases.md|17-18"
+  "18b|Check FBC Prod|fbc-prod|B|check-fbc-releases.md|"
+  "19|Share Prod with QE|fbc-prod|B|share-with-qe.md|"
+  "20|Update FBC Templates|fbc-prod|B|update-fbc-templates-prod.md|"
+)
+
+# Phase display names (for section headers)
+declare -A PHASE_NAMES=(
+  ["upstream-prep"]="BRANCH & CONFIGURATION SETUP"
+  ["component-prep"]="CI/CD & QUALITY CHECKS"
+  ["upstream-release"]="UPSTREAM & BUILD PREPARATION"
+  ["component-stage"]="STAGE RELEASE"
+  ["fbc-stage"]="FBC STAGE RELEASE"
+  ["component-prod"]="PRODUCTION RELEASE"
+  ["fbc-prod"]="FBC PRODUCTION RELEASE"
+)
+
+# Helper function: Extract metadata field from step definition
+# Args: $1=step_definition $2=field_index (1=num, 2=name, 3=phase, 4=stream, 5=workflow, 6=check-numbers)
+get_step_field() {
+  echo "$1" | cut -d'|' -f"$2"
+}
+
+# Helper function: Check if step applies to current release stream
+# Args: $1=stream_code (Y/Z/B) $2=is_zstream_bool
+step_applies_to_stream() {
+  local stream=$1
+  local is_z=$2
+
+  case "$stream" in
+    B) return 0 ;;  # Both streams
+    Y) [ "$is_z" = "false" ] && return 0 ;;
+    Z) [ "$is_z" = "true" ] && return 0 ;;
+  esac
+  return 1
+}
+
 # Helper function: Check component release status on cluster
 # Args:
 #   $1 - Release name from YAML
