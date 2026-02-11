@@ -20,17 +20,19 @@ scripts/release-status.sh help      # Show usage
 
 **Phase 1: Upstream & Build Preparation**
 - [Step 6] Upstream release tags
-- [Step 5b] Version labels in 9 Dockerfiles
-- [Step 7] Component snapshots and test status
+- [Step 5b] Version labels in 9 Dockerfiles (11 labels)
+- [Step 7] Component snapshots, test status, and bundle SHAs
 
-**Phase 2: Stage Release** (future enhancement)
-- [Step 8-10] Component stage release
-- [Step 11-13] FBC stage releases
-- [Step 14] QE approval
+**Phase 2: Stage Release**
+- [Step 8-10] Component stage release (YAML, notes, cluster status)
+- [Step 11] FBC catalog update (6 OCP versions)
+- [Step 12-13] FBC stage releases (6 OCP versions)
+- [Step 14] QE approval checkpoint
 
-**Phase 3: Production Release** (future enhancement)
-- [Step 15-18] Prod releases
-- [Step 19] Share with QE
+**Phase 3: Production Release**
+- [Step 15-16] Component prod release
+- [Step 17-18] FBC prod releases (6 OCP versions)
+- Release completion indicator
 
 ## Implementation
 
