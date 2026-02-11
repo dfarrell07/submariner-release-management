@@ -731,9 +731,7 @@ check_step_8_10() {
 
 # Step 10b: Check Stage Build
 check_step_10b() {
-  # Status already displayed in check_step_8_10 via check_component_release_status
-  # This step is implicit in the combined 8-10 check
-  :
+  echo "⏭️  Skipped (status in Step 8-10)"
 }
 
 # Step 11: FBC Catalog Update
@@ -851,9 +849,7 @@ check_step_12_13() {
 
 # Step 13b: Check FBC Stage
 check_step_13b() {
-  # Status already displayed in check_step_12_13
-  # This step is implicit in the combined 12-13 check
-  :
+  echo "⏭️  Skipped (status in Step 12-13)"
 }
 
 # Step 14: QE Approval
@@ -880,9 +876,7 @@ check_step_15_16() {
 
 # Step 16b: Check Prod Build
 check_step_16b() {
-  # Status already displayed in check_step_15_16 via check_component_release_status
-  # This step is implicit in the combined 15-16 check
-  :
+  echo "⏭️  Skipped (status in Step 15-16)"
 }
 
 # Step 17-18: FBC Prod Releases
@@ -952,9 +946,7 @@ check_step_17_18() {
 
 # Step 18b: Check FBC Prod
 check_step_18b() {
-  # Status already displayed in check_step_17_18
-  # This step is implicit in the combined 17-18 check
-  :
+  echo "⏭️  Skipped (status in Step 17-18)"
 }
 
 # Step 19: Share Prod with QE
