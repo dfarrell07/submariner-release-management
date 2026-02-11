@@ -305,8 +305,8 @@ check_step_2() {
   if [ "$IS_ZSTREAM" = "true" ]; then
     echo "⏭️  N/A (Y-stream only)"
   else
-    STAGE_PLAN=$(oc get releaseplans -n submariner-tenant --no-headers 2>/dev/null | grep -E "submariner-release-plan-stage-0-$MAJOR_MINOR_DASH\s" | awk '{print $1}' || true)
-    PROD_PLAN=$(oc get releaseplans -n submariner-tenant --no-headers 2>/dev/null | grep -E "submariner-release-plan-prod-0-$MAJOR_MINOR_DASH\s" | awk '{print $1}' || true)
+    STAGE_PLAN=$(oc get releaseplans -n submariner-tenant --no-headers 2>/dev/null | grep -E "submariner-release-plan-stage-$MAJOR_MINOR_DASH\s" | awk '{print $1}' || true)
+    PROD_PLAN=$(oc get releaseplans -n submariner-tenant --no-headers 2>/dev/null | grep -E "submariner-release-plan-prod-$MAJOR_MINOR_DASH\s" | awk '{print $1}' || true)
 
     if [ -n "$STAGE_PLAN" ] && [ -n "$PROD_PLAN" ]; then
       echo "✅ ReleasePlans deployed"
@@ -776,7 +776,10 @@ echo ""
 
 # Fetch latest component snapshot once for Steps 3b-7 (optimization)
 SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp 2>/dev/null \
-  | grep "^submariner-0-$MAJOR_MINOR_DASH" | tail -1 | awk '{print $1}' || true)
+  | grep "^submariner-$MAJOR_MINOR_DASH" | tail -1 | awk '{print $1}' || true)
+
+# Initialize variables that may not be set if steps are skipped
+WRONG_COUNT=0
 
 # Main loop: Iterate through steps
 CURRENT_PHASE=""
