@@ -7,10 +7,7 @@
   "plugins": [
     {
       "name": "release-management",
-      "source": {
-        "source": "local",
-        "path": "."
-      },
+      "source": "../",
       "description": "Submariner release management skills and workflows",
       "version": "1.0.0"
     }
