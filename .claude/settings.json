@@ -2,8 +2,8 @@
   "extraKnownMarketplaces": {
     "submariner-release": {
       "source": {
-        "source": "directory",
-        "path": "/home/dfarrell07/konflux/submariner-release-management"
+        "source": "url",
+        "url": "https://raw.githubusercontent.com/dfarrell07/submariner-release-management/main/.claude-plugin/marketplace.json"
       }
     }
   },
