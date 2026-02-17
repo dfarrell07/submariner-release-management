@@ -3,3 +3,7 @@
 line-length:
   line_length: 140
   code_blocks: false
+
+# Disable first-line-heading rule for command files (they have frontmatter)
+MD041:
+  front_matter_title: "^description:"
