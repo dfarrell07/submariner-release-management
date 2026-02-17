@@ -4,13 +4,18 @@
     "name": "Daniel Farrell",
     "url": "https://github.com/dfarrell07"
   },
+  "metadata": {
+    "description": "Tools and workflows for managing Submariner releases, including CVE fixes and Konflux builds"
+  },
   "plugins": [
     {
       "name": "release-management",
       "description": "Submariner release management skills and workflows",
+      "version": "1.0.0",
       "author": {
         "name": "Daniel Farrell",
-        "email": "dfarrell@redhat.com"
+        "email": "dfarrell@redhat.com",
+        "url": "https://github.com/dfarrell07"
       },
       "source": "./",
       "category": "productivity",
