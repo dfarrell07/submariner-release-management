@@ -1070,6 +1070,14 @@ for FILE_TYPE in pull-request push; do
   echo "✅ Updated $CURRENT_FILE"
 done
 
+# Check if any changes were made
+if git diff --quiet .tekton/*.yaml; then
+  echo "⚠️  No changes made - previous branch may not have filters configured yet."
+  echo "   Skipping commit. Filters will need to be added manually."
+  rm -f /tmp/cel-expr-*.txt
+  exit 0
+fi
+
 # Validate YAML
 if ! yq eval '.' .tekton/*.yaml > /dev/null 2>&1; then
   echo "❌ ERROR: YAML validation failed after adding filters"
