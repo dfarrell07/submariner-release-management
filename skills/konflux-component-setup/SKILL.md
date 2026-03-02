@@ -610,9 +610,21 @@ case "$PREFETCH_TYPE" in
     PREFETCH_JSON="[{\"type\": \"gomod\", \"path\": \".\"}, {\"type\": \"gomod\", \"path\": \"tools\"}, {\"type\": \"rpm\", \"path\": \"./.rpm-lockfiles/${LOCKFILE_COMPONENT}\"}]"
     ;;
   gomod)
-    # Most gomod-only components use . and tools
-    # lighthouse-coredns is an exception but we'll handle it the same way
-    PREFETCH_JSON="[{\"type\": \"gomod\", \"path\": \".\"}, {\"type\": \"gomod\", \"path\": \"tools\"}]"
+    # Component-specific gomod paths
+    case "$COMPONENT" in
+      lighthouse-coredns)
+        # Uses only coredns module
+        PREFETCH_JSON="[{\"type\": \"gomod\", \"path\": \"./coredns\"}]"
+        ;;
+      subctl)
+        # Uses only root module
+        PREFETCH_JSON="[{\"type\": \"gomod\", \"path\": \".\"}]"
+        ;;
+      *)
+        # Default: root + tools (operator, lighthouse-agent)
+        PREFETCH_JSON="[{\"type\": \"gomod\", \"path\": \".\"}, {\"type\": \"gomod\", \"path\": \"tools\"}]"
+        ;;
+    esac
     ;;
   rpm)
     # nettest is rpm-only
