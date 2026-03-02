@@ -26,7 +26,6 @@ Automate the setup of Konflux CI/CD builds on new release branches for Submarine
 
 - `/konflux-component-setup operator 0.23` - setup operator for version 0.23
 - `/konflux-component-setup submariner gateway 0.23` - explicit repo + component + version
-- `/konflux-component-setup lighthouse agent 0-23` - version with dashes also accepted
 - `/konflux-component-setup` - auto-detect from current branch (if already checked out)
 
 **Shortcuts:** `operator` (submariner-operator), `submariner`, `lighthouse`, `shipyard`, `subctl`
@@ -35,7 +34,7 @@ Automate the setup of Konflux CI/CD builds on new release branches for Submarine
 
 - `repo-shortcut`: Repository shortcut, full path, or relative path
 - `component-name`: Component name (if not specified, auto-detect from branch)
-- `version`: Release version like `0.23` or `0-23` (if not specified, auto-detect from current branch)
+- `version`: Release version like `0.23` (if not specified, auto-detect from current branch)
 
 **What the skill does:**
 
@@ -294,7 +293,7 @@ fi
 if [[ ! "$CURRENT_BRANCH" =~ ^konflux- ]]; then
   echo "❌ ERROR: Not on a bot branch (current: $CURRENT_BRANCH)"
   echo "Expected pattern: konflux-{component}-{version}"
-  echo "Example: konflux-submariner-operator-0-22"
+  echo "Example: konflux-submariner-operator-0-23"
   echo ""
   echo "Either checkout a bot branch manually or provide version argument:"
   echo "  /konflux-component-setup <repo> <component> <version>"
@@ -304,7 +303,7 @@ fi
 # Extract component and version from branch if not specified
 if [ -z "$COMPONENT" ]; then
   # Branch format: konflux-{component}-{major}-{minor}
-  # Examples: konflux-submariner-operator-0-22, konflux-submariner-gateway-0-22
+  # Examples: konflux-submariner-operator-0-23, konflux-submariner-gateway-0-23
   if [[ "$CURRENT_BRANCH" =~ ^konflux-(.+)-([0-9]+)-([0-9]+)$ ]]; then
     COMPONENT="${BASH_REMATCH[1]}"
     echo "ℹ️  Detected component from branch: $COMPONENT"
