@@ -1,0 +1,838 @@
+---
+name: konflux-component-setup
+description: Automate Konflux component setup on new release branches - configures Tekton pipelines, Dockerfiles, RPM lockfiles, and hermetic builds for Submariner components. Supports 9 component types. Arguments are optional and order-independent.
+version: 1.0.0
+argument-hint: "[repo-shortcut] [component-name]"
+user-invocable: true
+allowed-tools: Bash, Read, Grep, Glob
+context: fork
+---
+
+# Konflux Component Setup Workflow
+
+Automate the setup of Konflux CI/CD builds on new release branches for Submariner components.
+
+**Handles 9 components** across 5 repositories:
+
+- submariner-operator (1): operator
+- submariner (3): gateway, globalnet, route-agent
+- lighthouse (2): agent, coredns
+- shipyard (1): nettest
+- subctl (1): subctl
+
+**Does NOT handle bundle** (different workflow - use separate skill if needed).
+
+**Usage from a component repository:**
+
+- `/konflux-component-setup` - auto-detect repo and component from current branch
+- `/konflux-component-setup operator` - use repo shortcut
+- `/konflux-component-setup submariner gateway` - explicit repo + component
+
+**Usage from submariner-release-management:**
+
+- `/konflux-component-setup operator` - use shortcut for submariner-operator
+- `/konflux-component-setup lighthouse agent` - explicit with shortcut
+- `/konflux-component-setup ~/go/src/submariner-io/shipyard nettest` - full path
+
+**Shortcuts:** `operator` (submariner-operator), `submariner`, `lighthouse`, `shipyard`, `subctl`
+
+**Arguments** (both optional, order-independent):
+
+- `repo-shortcut`: Repository shortcut, full path, or relative path
+- `component-name`: Component name (required if can't auto-detect from branch)
+
+**Requirements:**
+
+- Must be on bot branch: `konflux-{component}-{version}` (e.g., `konflux-submariner-operator-0-22`)
+- Bot must have created initial `.tekton/` files
+- Previous release branch must exist for reference (e.g., `release-0.21`)
+
+---
+
+## Step 0: Prerequisites Check
+
+**REQUIRED**: Verify tools and repository state. If this step fails, do not proceed to subsequent steps.
+
+```bash
+set -euo pipefail
+
+MISSING_TOOLS=()
+
+command -v git &>/dev/null || MISSING_TOOLS+=("git")
+command -v sed &>/dev/null || MISSING_TOOLS+=("sed")
+command -v awk &>/dev/null || MISSING_TOOLS+=("awk")
+command -v curl &>/dev/null || MISSING_TOOLS+=("curl")
+command -v jq &>/dev/null || MISSING_TOOLS+=("jq")
+command -v sha256sum &>/dev/null || command -v shasum &>/dev/null || MISSING_TOOLS+=("sha256sum")
+
+if [ "${#MISSING_TOOLS[@]}" -gt 0 ]; then
+  echo "❌ ERROR: Missing required tools: ${MISSING_TOOLS[*]}"
+  echo ""
+  echo "Installation instructions:"
+  for tool in "${MISSING_TOOLS[@]}"; do
+    case "$tool" in
+      git) echo "  git: https://git-scm.com/downloads" ;;
+      sed|awk) echo "  $tool: included in most systems" ;;
+      curl) echo "  curl: included in most systems" ;;
+      jq) echo "  jq: https://jqlang.github.io/jq/download/" ;;
+      sha256sum) echo "  sha256sum (Linux) or shasum -a 256 (macOS): included in most systems" ;;
+    esac
+  done
+  exit 1
+fi
+
+# Check bash version (works in both interactive and non-interactive shells)
+BASH_MAJOR=$(bash -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null)
+if [ -z "$BASH_MAJOR" ]; then
+  # Fallback: parse from bash --version
+  BASH_MAJOR=$(bash --version 2>/dev/null | head -1 | sed -nE 's/.*version ([0-9]+).*/\1/p')
+fi
+
+if [ -z "$BASH_MAJOR" ] || [ "$BASH_MAJOR" -lt 4 ]; then
+  BASH_VER=$(bash --version 2>/dev/null | head -1 || echo "unknown")
+  echo "❌ ERROR: bash 4.0+ required (current: $BASH_VER)"
+  echo "This script uses associative arrays (declare -A) which require bash 4.0+."
+  echo ""
+  echo "macOS users: brew install bash"
+  echo "Then ensure the new bash is in your PATH before /bin/bash"
+  exit 1
+fi
+
+echo ""
+echo "✓ Prerequisites verified: bash 4.0+, git, sed, awk, curl, jq, sha256sum/shasum"
+```
+
+---
+
+## Step 1: Detect Repository and Component
+
+Parse arguments to determine repository path, component name, and version information.
+
+```bash
+set -euo pipefail
+
+# Component metadata: component:prefetch_type:has_cpe:special_files
+# prefetch_type: gomod, gomod+rpm, rpm
+# has_cpe: yes/no (whether component needs CPE label update)
+# special_files: comma-separated list of special files to copy (e.g., metricsproxy)
+declare -A COMPONENT_META=(
+    ["submariner-operator"]="gomod:yes:"
+    ["submariner-gateway"]="gomod+rpm:yes:"
+    ["submariner-globalnet"]="gomod+rpm:yes:"
+    ["submariner-route-agent"]="gomod+rpm:yes:"
+    ["lighthouse-agent"]="gomod:yes:"
+    ["lighthouse-coredns"]="gomod:yes:"
+    ["nettest"]="rpm:yes:metricsproxy"
+    ["subctl"]="gomod:no:"
+)
+
+# Repository shortcuts
+declare -A REPO_SHORTCUTS=(
+    ["operator"]="$HOME/go/src/submariner-io/submariner-operator"
+    ["submariner-operator"]="$HOME/go/src/submariner-io/submariner-operator"
+    ["submariner"]="$HOME/go/src/submariner-io/submariner"
+    ["lighthouse"]="$HOME/go/src/submariner-io/lighthouse"
+    ["shipyard"]="$HOME/go/src/submariner-io/shipyard"
+    ["subctl"]="$HOME/go/src/submariner-io/subctl"
+)
+
+# Parse arguments
+read -r ARG1 ARG2 REST <<<"$ARGUMENTS"
+
+if [ -n "$REST" ]; then
+  echo "❌ ERROR: Too many arguments."
+  echo "Usage: /konflux-component-setup [repo] [component]"
+  exit 1
+fi
+
+REPO=""
+COMPONENT=""
+
+# Argument parsing logic
+for arg in "$ARG1" "$ARG2"; do
+  [ -z "$arg" ] && continue
+
+  # Expand tilde
+  arg="${arg/#\~/$HOME}"
+
+  # Check if it's a repository shortcut
+  if [ -n "${REPO_SHORTCUTS[$arg]:-}" ]; then
+    if [ -n "$REPO" ]; then
+      echo "❌ ERROR: Multiple repositories specified"
+      exit 1
+    fi
+    REPO="${REPO_SHORTCUTS[$arg]}"
+  # Check if it's a path (absolute or relative)
+  elif [[ "$arg" == /* || "$arg" == ./* || "$arg" == ../* ]]; then
+    if [ -n "$REPO" ]; then
+      echo "❌ ERROR: Multiple repositories specified"
+      exit 1
+    fi
+    REPO="$arg"
+  # Check if it's a known component name
+  elif [ -n "${COMPONENT_META[$arg]:-}" ]; then
+    if [ -n "$COMPONENT" ]; then
+      echo "❌ ERROR: Multiple components specified"
+      exit 1
+    fi
+    COMPONENT="$arg"
+  # Try as directory path
+  elif [ -d "$arg" ]; then
+    if [ -n "$REPO" ]; then
+      echo "❌ ERROR: Multiple repositories specified"
+      exit 1
+    fi
+    REPO="$arg"
+  else
+    # Unknown argument - could be component name
+    if [ -n "$COMPONENT" ]; then
+      echo "❌ ERROR: Unknown argument: $arg"
+      exit 1
+    fi
+    COMPONENT="$arg"
+  fi
+done
+
+# Default repo to current directory
+REPO="${REPO:-.}"
+
+# Validate repo exists
+if [ ! -d "$REPO" ]; then
+  echo "❌ ERROR: Repository not found: $REPO"
+  echo ""
+  # Check if it looks like a shortcut was used
+  if [[ "$REPO" == *"/go/src/submariner-io/"* ]]; then
+    SHORTCUT=$(basename "$REPO")
+    echo "The '$SHORTCUT' shortcut expects repos at: ~/go/src/submariner-io/"
+    echo "Your repos may be in a different location."
+    echo ""
+    echo "Solutions:"
+    echo "  1. Use full path: /konflux-component-setup /path/to/your/$SHORTCUT"
+    echo "  2. Clone repos to: ~/go/src/submariner-io/"
+  fi
+  exit 1
+fi
+
+# Validate it's a git repo
+if ! git -C "$REPO" rev-parse --git-dir &>/dev/null; then
+  echo "❌ ERROR: Not a git repository: $REPO"
+  exit 1
+fi
+
+# Change to repository directory
+if [ ! "$REPO" = "." ]; then
+  cd "$REPO" || {
+    echo "❌ ERROR: Cannot change to directory: $REPO"
+    exit 1
+  }
+  echo "ℹ️  Working in repository: $REPO"
+fi
+
+# Get current branch
+CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+if [ -z "$CURRENT_BRANCH" ] || [ "$CURRENT_BRANCH" = "HEAD" ]; then
+  echo "❌ ERROR: Not on a branch (detached HEAD)"
+  echo "Checkout a bot branch first: git checkout konflux-{component}-{version}"
+  exit 1
+fi
+
+# Validate branch is a bot branch (konflux-* pattern)
+if [[ ! "$CURRENT_BRANCH" =~ ^konflux- ]]; then
+  echo "❌ ERROR: Not on a bot branch (current: $CURRENT_BRANCH)"
+  echo "Expected pattern: konflux-{component}-{version}"
+  echo "Example: konflux-submariner-operator-0-22"
+  exit 1
+fi
+
+# Extract component and version from branch if not specified
+if [ -z "$COMPONENT" ]; then
+  # Branch format: konflux-{component}-{major}-{minor}
+  # Examples: konflux-submariner-operator-0-22, konflux-submariner-gateway-0-22
+  if [[ "$CURRENT_BRANCH" =~ ^konflux-(.+)-([0-9]+)-([0-9]+)$ ]]; then
+    COMPONENT="${BASH_REMATCH[1]}"
+    echo "ℹ️  Detected component from branch: $COMPONENT"
+  else
+    echo "❌ ERROR: Could not extract component from branch: $CURRENT_BRANCH"
+    echo "Expected pattern: konflux-{component}-{major}-{minor}"
+    echo "Please specify component explicitly: /konflux-component-setup $REPO {component}"
+    exit 1
+  fi
+fi
+
+# Validate component is known
+if [ -z "${COMPONENT_META[$COMPONENT]:-}" ]; then
+  echo "❌ ERROR: Unknown component: $COMPONENT"
+  echo ""
+  echo "Known components:"
+  for comp in "${!COMPONENT_META[@]}"; do
+    echo "  - $comp"
+  done | sort
+  exit 1
+fi
+
+# Extract version information from branch
+if [[ "$CURRENT_BRANCH" =~ ^konflux-.+-([0-9]+)-([0-9]+)$ ]]; then
+  VERSION_MAJOR="${BASH_REMATCH[1]}"
+  VERSION_MINOR="${BASH_REMATCH[2]}"
+  VERSION_DASHED="${VERSION_MAJOR}-${VERSION_MINOR}"
+  VERSION_DOTTED="${VERSION_MAJOR}.${VERSION_MINOR}"
+  TARGET_BRANCH="release-${VERSION_DOTTED}"
+  PREV_VERSION=$((VERSION_MINOR - 1))
+  ACM_VERSION=$((VERSION_MINOR - 7))
+else
+  echo "❌ ERROR: Could not extract version from branch: $CURRENT_BRANCH"
+  echo "Expected pattern: konflux-{component}-{major}-{minor}"
+  exit 1
+fi
+
+# Validate ACM version is non-negative
+if [ "$ACM_VERSION" -lt 0 ]; then
+  echo "❌ ERROR: ACM version would be negative: 2.$ACM_VERSION"
+  echo "Minimum supported version is 0.7 (ACM 2.0)"
+  exit 1
+fi
+
+# Validate .tekton directory exists (bot created it)
+if [ ! -d .tekton ]; then
+  echo "❌ ERROR: .tekton directory not found"
+  echo "The Konflux bot must create the initial PR with .tekton files first."
+  echo "Wait for the bot to create the PR, then checkout the bot branch."
+  exit 1
+fi
+
+# Validate previous release branch exists
+if ! git rev-parse --verify "origin/release-${VERSION_MAJOR}.${PREV_VERSION}" &>/dev/null; then
+  echo "❌ ERROR: Previous release branch not found: release-${VERSION_MAJOR}.${PREV_VERSION}"
+  echo "This script needs to copy files from the previous release."
+  exit 1
+fi
+
+# Extract component metadata
+IFS=':' read -r PREFETCH_TYPE HAS_CPE SPECIAL_FILES <<< "${COMPONENT_META[$COMPONENT]}"
+
+# Save state for subsequent steps
+echo "$COMPONENT" > /tmp/konflux-setup-component.txt
+echo "$VERSION_DASHED" > /tmp/konflux-setup-version-dashed.txt
+echo "$VERSION_DOTTED" > /tmp/konflux-setup-version-dotted.txt
+echo "$TARGET_BRANCH" > /tmp/konflux-setup-target-branch.txt
+echo "$PREV_VERSION" > /tmp/konflux-setup-prev-version.txt
+echo "$ACM_VERSION" > /tmp/konflux-setup-acm-version.txt
+echo "$PREFETCH_TYPE" > /tmp/konflux-setup-prefetch-type.txt
+echo "$HAS_CPE" > /tmp/konflux-setup-has-cpe.txt
+echo "$SPECIAL_FILES" > /tmp/konflux-setup-special-files.txt
+
+# Summary
+echo ""
+echo "━━━ Configuration Summary ━━━"
+echo "Component:      $COMPONENT"
+echo "Current branch: $CURRENT_BRANCH"
+echo "Target branch:  $TARGET_BRANCH"
+echo "Previous ver:   ${VERSION_MAJOR}.${PREV_VERSION}"
+echo "ACM version:    2.${ACM_VERSION}"
+echo "Prefetch type:  $PREFETCH_TYPE"
+echo "Has CPE label:  $HAS_CPE"
+if [ -n "$SPECIAL_FILES" ]; then
+  echo "Special files:  $SPECIAL_FILES"
+fi
+echo ""
+```
+
+---
+
+## Step 2: User Confirmation
+
+Ask user to confirm before making changes.
+
+```bash
+set -euo pipefail
+
+# Load state
+COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+TARGET_BRANCH=$(cat /tmp/konflux-setup-target-branch.txt 2>/dev/null)
+
+if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ]; then
+  echo "❌ ERROR: State not found. Run Step 1 first."
+  exit 1
+fi
+
+echo "This will configure Konflux build for: $COMPONENT"
+echo "Expected commits: 6-7 (some steps may be skipped if already configured)"
+echo ""
+
+read -p "Proceed with setup? [y/N] " -n 1 -r
+echo
+if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+  echo "ℹ️  Setup cancelled"
+  exit 0
+fi
+```
+
+---
+
+## Step 3: Configure YAMLlint Ignore
+
+Add `.tekton` and `.rpm-lockfiles` (if needed) to yamllint ignore list.
+
+```bash
+set -euo pipefail
+
+# Load state
+COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+PREFETCH_TYPE=$(cat /tmp/konflux-setup-prefetch-type.txt 2>/dev/null)
+
+if [ -z "$COMPONENT" ] || [ -z "$PREFETCH_TYPE" ]; then
+  echo "❌ ERROR: State not found. Run Steps 1-2 first."
+  exit 1
+fi
+
+echo "━━━ Step 3: Configure YAMLlint Ignore ━━━"
+
+CHANGED=false
+
+# Add .tekton
+if ! grep -q "\.tekton" .yamllint.yml 2>/dev/null; then
+  sed -i '/^ignore: |$/a\  .tekton' .yamllint.yml
+  echo "✓ Added .tekton to yamllint ignore"
+  CHANGED=true
+else
+  echo "ℹ️  .tekton already in yamllint ignore"
+fi
+
+# Add .rpm-lockfiles if component has RPM dependencies
+if [[ "$PREFETCH_TYPE" == *"rpm"* ]]; then
+  if ! grep -q "\.rpm-lockfiles" .yamllint.yml 2>/dev/null; then
+    sed -i '/^ignore: |$/a\  .rpm-lockfiles' .yamllint.yml
+    echo "✓ Added .rpm-lockfiles to yamllint ignore"
+    CHANGED=true
+  else
+    echo "ℹ️  .rpm-lockfiles already in yamllint ignore"
+  fi
+fi
+
+if [ "$CHANGED" = true ]; then
+  git add .yamllint.yml
+  git commit -s -m "Configure yamllint to ignore .tekton and .rpm-lockfiles"
+  echo "✅ Committed yamllint configuration"
+else
+  echo "✅ YAMLlint already configured (no commit needed)"
+fi
+```
+
+---
+
+## Step 4: Add RPM Lockfile Support
+
+**Only for components with RPM dependencies** (gateway, globalnet, route-agent, nettest).
+
+```bash
+set -euo pipefail
+
+# Load state
+COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+PREFETCH_TYPE=$(cat /tmp/konflux-setup-prefetch-type.txt 2>/dev/null)
+PREV_VERSION=$(cat /tmp/konflux-setup-prev-version.txt 2>/dev/null)
+
+if [ -z "$COMPONENT" ] || [ -z "$PREFETCH_TYPE" ] || [ -z "$PREV_VERSION" ]; then
+  echo "❌ ERROR: State not found. Run Steps 1-3 first."
+  exit 1
+fi
+
+# Skip if no RPM dependencies
+if [[ "$PREFETCH_TYPE" != *"rpm"* ]]; then
+  echo "━━━ Step 4: Add RPM Lockfile Support ━━━"
+  echo "ℹ️  Component has no RPM dependencies - skipping"
+  exit 0
+fi
+
+echo "━━━ Step 4: Add RPM Lockfile Support ━━━"
+
+# Determine lockfile directory name from component
+# submariner-gateway -> gateway
+# submariner-globalnet -> globalnet
+# submariner-route-agent -> route-agent
+# nettest -> nettest
+if [[ "$COMPONENT" == submariner-* ]]; then
+  LOCKFILE_COMPONENT="${COMPONENT#submariner-}"
+else
+  LOCKFILE_COMPONENT="$COMPONENT"
+fi
+
+# Copy lockfile infrastructure from previous release
+git checkout "origin/release-0.${PREV_VERSION}" -- \
+  .rpm-lockfiles/update-lockfile.sh \
+  ".rpm-lockfiles/${LOCKFILE_COMPONENT}/" 2>/dev/null || {
+  echo "❌ ERROR: Could not copy RPM lockfile files from previous release"
+  echo "Expected: .rpm-lockfiles/update-lockfile.sh and .rpm-lockfiles/${LOCKFILE_COMPONENT}/"
+  exit 1
+}
+
+# Make script executable
+chmod +x .rpm-lockfiles/update-lockfile.sh
+
+# Generate lockfile
+echo "ℹ️  Generating RPM lockfile for $LOCKFILE_COMPONENT..."
+if ! .rpm-lockfiles/update-lockfile.sh "$LOCKFILE_COMPONENT"; then
+  echo "❌ ERROR: Lockfile generation failed"
+  echo "Check RPM repository access and package availability"
+  exit 1
+fi
+
+# Verify lockfile was created
+if [ ! -f ".rpm-lockfiles/${LOCKFILE_COMPONENT}/rpms.lock.yaml" ]; then
+  echo "❌ ERROR: Lockfile not created: .rpm-lockfiles/${LOCKFILE_COMPONENT}/rpms.lock.yaml"
+  exit 1
+fi
+
+git add .rpm-lockfiles/
+git commit -s -m "Add RPM lockfile support for ${LOCKFILE_COMPONENT}"
+echo "✅ RPM lockfile added and committed"
+```
+
+---
+
+## Step 5: Add Konflux Dockerfile
+
+Copy Dockerfile from previous release and update version references.
+
+```bash
+set -euo pipefail
+
+# Load state
+COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+VERSION_MAJOR=$(cat /tmp/konflux-setup-version-dotted.txt 2>/dev/null | cut -d. -f1)
+VERSION_MINOR=$(cat /tmp/konflux-setup-version-dotted.txt 2>/dev/null | cut -d. -f2)
+TARGET_BRANCH=$(cat /tmp/konflux-setup-target-branch.txt 2>/dev/null)
+PREV_VERSION=$(cat /tmp/konflux-setup-prev-version.txt 2>/dev/null)
+ACM_VERSION=$(cat /tmp/konflux-setup-acm-version.txt 2>/dev/null)
+HAS_CPE=$(cat /tmp/konflux-setup-has-cpe.txt 2>/dev/null)
+SPECIAL_FILES=$(cat /tmp/konflux-setup-special-files.txt 2>/dev/null)
+
+if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ] || [ -z "$PREV_VERSION" ]; then
+  echo "❌ ERROR: State not found. Run Steps 1-4 first."
+  exit 1
+fi
+
+echo "━━━ Step 5: Add Konflux Dockerfile ━━━"
+
+# Determine Dockerfile path
+DOCKERFILE="package/Dockerfile.${COMPONENT}.konflux"
+
+# Copy Dockerfile from previous release
+if ! git checkout "origin/release-${VERSION_MAJOR}.${PREV_VERSION}" -- "$DOCKERFILE" 2>/dev/null; then
+  echo "❌ ERROR: Could not copy Dockerfile from previous release"
+  echo "Expected: $DOCKERFILE on branch release-${VERSION_MAJOR}.${PREV_VERSION}"
+  exit 1
+fi
+
+echo "✓ Copied Dockerfile from release-${VERSION_MAJOR}.${PREV_VERSION}"
+
+# Copy special files if needed
+if [ -n "$SPECIAL_FILES" ]; then
+  IFS=',' read -ra FILES <<< "$SPECIAL_FILES"
+  for file in "${FILES[@]}"; do
+    # nettest has metricsproxy.konflux in scripts/nettest/
+    SPECIAL_PATH="scripts/${COMPONENT}/${file}.konflux"
+    if git checkout "origin/release-${VERSION_MAJOR}.${PREV_VERSION}" -- "$SPECIAL_PATH" 2>/dev/null; then
+      echo "✓ Copied special file: $SPECIAL_PATH"
+    else
+      echo "⚠️  Warning: Could not copy special file: $SPECIAL_PATH"
+    fi
+  done
+fi
+
+# Update version references in Dockerfile
+sed -i "s/release-${VERSION_MAJOR}.${PREV_VERSION}/${TARGET_BRANCH}/g" "$DOCKERFILE"
+echo "✓ Updated branch references: release-${VERSION_MAJOR}.${PREV_VERSION} -> ${TARGET_BRANCH}"
+
+# Update CPE label if component has it
+if [ "$HAS_CPE" = "yes" ]; then
+  if grep -q "cpe=" "$DOCKERFILE"; then
+    sed -i "s/cpe=\"cpe:\/a:redhat:acm:[0-9.]*::el9\"/cpe=\"cpe:\/a:redhat:acm:2.${ACM_VERSION}::el9\"/" "$DOCKERFILE"
+    echo "✓ Updated CPE label: ACM 2.${ACM_VERSION}"
+  else
+    echo "⚠️  Warning: CPE label expected but not found in Dockerfile"
+  fi
+fi
+
+# Remove obsolete go generate line if present (operator only)
+if [ "$COMPONENT" = "submariner-operator" ]; then
+  if grep -q "^RUN go generate pkg/embeddedyamls/generate.go$" "$DOCKERFILE"; then
+    sed -i '/^RUN go generate pkg\/embeddedyamls\/generate.go$/d' "$DOCKERFILE"
+    echo "✓ Removed obsolete go generate line"
+  fi
+fi
+
+# Update Tekton config to use Konflux Dockerfile
+sed -i "s|package/Dockerfile.${COMPONENT}|package/Dockerfile.${COMPONENT}.konflux|g" .tekton/*.yaml
+echo "✓ Updated Tekton to use Konflux Dockerfile"
+
+# Commit changes
+git add package/ scripts/ .tekton/ 2>/dev/null || git add package/ .tekton/
+git commit -s -m "Add Konflux dockerfile for ${COMPONENT} and configure tekton to use it"
+echo "✅ Dockerfile configured and committed"
+```
+
+---
+
+## Step 6: Enable Hermetic Builds
+
+Add prefetch-input and hermetic flag to Tekton config.
+
+```bash
+set -euo pipefail
+
+# Load state
+COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+PREFETCH_TYPE=$(cat /tmp/konflux-setup-prefetch-type.txt 2>/dev/null)
+
+if [ -z "$COMPONENT" ] || [ -z "$PREFETCH_TYPE" ]; then
+  echo "❌ ERROR: State not found. Run Steps 1-5 first."
+  exit 1
+fi
+
+echo "━━━ Step 6: Enable Hermetic Builds ━━━"
+
+# Check if already configured
+if grep -q "^  - name: hermetic$" .tekton/*.yaml; then
+  echo "ℹ️  Hermetic builds already enabled"
+  exit 0
+fi
+
+# Build prefetch-input JSON based on type
+case "$PREFETCH_TYPE" in
+  gomod+rpm)
+    # Determine lockfile component name
+    if [[ "$COMPONENT" == submariner-* ]]; then
+      LOCKFILE_COMPONENT="${COMPONENT#submariner-}"
+    else
+      LOCKFILE_COMPONENT="$COMPONENT"
+    fi
+    PREFETCH_JSON="[{\"type\": \"gomod\", \"path\": \".\"}, {\"type\": \"gomod\", \"path\": \"tools\"}, {\"type\": \"rpm\", \"path\": \"./.rpm-lockfiles/${LOCKFILE_COMPONENT}\"}]"
+    ;;
+  gomod)
+    # Most gomod-only components use . and tools
+    # lighthouse-coredns is an exception but we'll handle it the same way
+    PREFETCH_JSON="[{\"type\": \"gomod\", \"path\": \".\"}, {\"type\": \"gomod\", \"path\": \"tools\"}]"
+    ;;
+  rpm)
+    # nettest is rpm-only
+    PREFETCH_JSON="[{\"type\": \"rpm\", \"path\": \"./.rpm-lockfiles/${COMPONENT}\"}]"
+    ;;
+  *)
+    echo "❌ ERROR: Unknown prefetch type: $PREFETCH_TYPE"
+    exit 1
+    ;;
+esac
+
+echo "ℹ️  Prefetch configuration: $PREFETCH_JSON"
+
+# Add hermetic build parameters
+# Insert before pipelineSpec: line
+sed -i "/^  pipelineSpec:$/i\\  - name: prefetch-input\\n    value: '${PREFETCH_JSON}'\\n  - name: hermetic\\n    value: \"true\"" .tekton/*.yaml
+
+git add .tekton/*.yaml
+git commit -s -m "Enable hermetic builds with prefetching for ${COMPONENT}"
+echo "✅ Hermetic builds enabled and committed"
+```
+
+---
+
+## Step 7: Add Multi-Platform Support
+
+Add ARM64 architecture support.
+
+```bash
+set -euo pipefail
+
+# Load state
+COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+
+if [ -z "$COMPONENT" ]; then
+  echo "❌ ERROR: State not found. Run Steps 1-6 first."
+  exit 1
+fi
+
+echo "━━━ Step 7: Add Multi-Platform Support ━━━"
+
+# Check if already configured
+if grep -q "linux/arm64" .tekton/*.yaml; then
+  echo "ℹ️  Multi-platform already enabled"
+  exit 0
+fi
+
+# Add ARM64 support
+sed -i '/^    - linux\/x86_64$/a\    - linux/arm64' .tekton/*.yaml
+
+git add .tekton/*.yaml
+git commit -s -m "Add multi-platform build support for ${COMPONENT}"
+echo "✅ Multi-platform support enabled and committed"
+```
+
+---
+
+## Step 8: Enable SBOM Generation
+
+Enable source image builds for SBOM.
+
+```bash
+set -euo pipefail
+
+# Load state
+COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+
+if [ -z "$COMPONENT" ]; then
+  echo "❌ ERROR: State not found. Run Steps 1-7 first."
+  exit 1
+fi
+
+echo "━━━ Step 8: Enable SBOM Generation ━━━"
+
+# Check if already configured
+if grep -q "^  - name: build-source-image$" .tekton/*.yaml; then
+  echo "ℹ️  SBOM generation already enabled"
+  exit 0
+fi
+
+# Add build-source-image parameter after hermetic
+sed -i '/  - name: hermetic$/,/    value: "true"$/{/    value: "true"$/a\  - name: build-source-image\n    value: "true"\n}' .tekton/*.yaml
+
+git add .tekton/*.yaml
+git commit -s -m "Enable SBOM generation for ${COMPONENT}"
+echo "✅ SBOM generation enabled and committed"
+```
+
+---
+
+## Step 9: Update Task References
+
+Update Tekton task references to latest versions using pipeline-patcher.
+
+```bash
+set -euo pipefail
+
+# Load state
+COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+
+if [ -z "$COMPONENT" ]; then
+  echo "❌ ERROR: State not found. Run Steps 1-8 first."
+  exit 1
+fi
+
+echo "━━━ Step 9: Update Task References ━━━"
+
+# Pipeline patcher configuration (from konflux-ci-fix)
+PATCHER_SHA="b001763bb1cd0286a894cfb570fe12dd7f4504bd"
+EXPECTED_SHA256="080ad5d7cf7d0cee732a774b7e4dda0e2ccf26b58e08a8516a3b812bc73beb53"
+
+echo "ℹ️  Downloading pipeline-patcher..."
+SCRIPT=$(curl -sL "https://raw.githubusercontent.com/simonbaird/konflux-pipeline-patcher/${PATCHER_SHA}/pipeline-patcher")
+
+# Verify checksum
+if command -v sha256sum &>/dev/null; then
+  ACTUAL_SHA256=$(echo "$SCRIPT" | sha256sum | cut -d' ' -f1)
+else
+  ACTUAL_SHA256=$(echo "$SCRIPT" | shasum -a 256 | cut -d' ' -f1)
+fi
+
+if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+  echo "❌ ERROR: Pipeline patcher checksum mismatch!"
+  echo "Expected: $EXPECTED_SHA256"
+  echo "Actual:   $ACTUAL_SHA256"
+  exit 1
+fi
+
+echo "✓ Checksum verified"
+
+# Run pipeline-patcher
+echo "ℹ️  Updating task references..."
+echo "$SCRIPT" | bash -s bump-task-refs
+
+# Check if anything changed
+if git diff --quiet .tekton/*.yaml; then
+  echo "ℹ️  Task references already up to date"
+  exit 0
+fi
+
+git add .tekton/*.yaml
+git commit -s -m "Update Tekton task references to latest versions"
+echo "✅ Task references updated and committed"
+```
+
+---
+
+## Step 10: Summary and Next Steps
+
+Show what was done and provide next steps.
+
+```bash
+set -euo pipefail
+
+# Load state
+COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+TARGET_BRANCH=$(cat /tmp/konflux-setup-target-branch.txt 2>/dev/null)
+
+if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ]; then
+  echo "❌ ERROR: State not found."
+  exit 1
+fi
+
+CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+
+echo ""
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "✅ Setup Complete for $COMPONENT"
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo ""
+
+# Show commits
+COMMIT_COUNT=$(git log "origin/${TARGET_BRANCH}..HEAD" --oneline 2>/dev/null | wc -l | tr -d ' ')
+echo "📝 Commits created: $COMMIT_COUNT"
+git log "origin/${TARGET_BRANCH}..HEAD" --oneline 2>/dev/null || echo "(Could not fetch commit log)"
+echo ""
+
+# Show working tree status
+if git diff --quiet && git diff --cached --quiet; then
+  echo "✅ Working tree clean"
+else
+  echo "⚠️  Uncommitted changes detected:"
+  git status --short
+fi
+
+echo ""
+echo "━━━ Next Steps ━━━"
+echo ""
+echo "1. Review changes:"
+echo "   git log origin/${TARGET_BRANCH}..HEAD"
+echo "   git diff origin/${TARGET_BRANCH}..HEAD"
+echo ""
+echo "2. Validate YAML syntax:"
+echo "   yq eval '.' .tekton/*.yaml > /dev/null && echo '✅ Valid'"
+echo ""
+
+# Special warning for operator file filters
+if [ "$COMPONENT" = "submariner-operator" ]; then
+  echo "⚠️  MANUAL STEP REQUIRED for submariner-operator:"
+  echo ""
+  echo "   File change filters need to be added to .tekton/*.yaml"
+  echo "   This prevents operator builds when bundle changes."
+  echo ""
+  echo "   See: ~/go/src/submariner-io/submariner-operator/.agents/workflows/konflux-component-setup.md Step 8"
+  echo ""
+  echo "   After adding filters, commit:"
+  echo "   git add .tekton/*.yaml"
+  echo "   git commit -s -m 'Avoid building operator when updating bundle'"
+  echo ""
+fi
+
+echo "3. Push to remote:"
+echo "   git push origin $CURRENT_BRANCH --force-with-lease"
+echo ""
+echo "4. Wait for build (~15-30 min) and verify:"
+echo "   oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep ${COMPONENT}"
+echo ""
+
+# Cleanup temp files
+rm -f /tmp/konflux-setup-*.txt
+
+echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+```
