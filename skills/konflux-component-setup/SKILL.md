@@ -57,7 +57,7 @@ From anywhere:
 
 1. Finds and checks out the bot's PR branch (e.g., `konflux-submariner-operator-0-23`)
 2. Validates the bot has created initial `.tekton/` files
-3. Runs 11 setup steps (0-10) to configure hermetic builds, multi-platform, SBOM, etc.
+3. Runs 12 setup steps (0-11) to configure hermetic builds, multi-platform, SBOM, etc.
 4. Commits each configuration change separately for easy review
 
 **Requirements:**
@@ -465,10 +465,11 @@ echo "This will configure Konflux CI for: $COMPONENT on $TARGET_BRANCH"
 echo ""
 echo "The skill will:"
 echo "  • Configure yamllint, RPM lockfiles (if needed), and Dockerfile"
+echo "  • Add build args file (operator only)"
 echo "  • Enable hermetic builds with prefetch"
-echo "  • Add multi-platform (ARM64) and SBOM support"
+echo "  • Add multi-platform (ARM64, PPC64LE, S390X) and SBOM support"
 echo "  • Update Tekton task references"
-echo "  • Create 6-7 commits (some steps may be skipped if already configured)"
+echo "  • Create 6-8 commits (some steps may be skipped if already configured)"
 echo ""
 
 read -p "Proceed with setup? [y/N] " -n 1 -r
@@ -686,7 +687,64 @@ echo "✅ Dockerfile configured and committed"
 
 ---
 
-## Step 6: Enable Hermetic Builds
+## Step 6: Add Build Args File (Operator Only)
+
+**Only for submariner-operator**. Copy and configure `.tekton/konflux.args` build arguments file. Automatically skipped for other components.
+
+```bash
+set -euo pipefail
+
+# Load state
+COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+VERSION_MAJOR=$(cat /tmp/konflux-setup-version-dotted.txt 2>/dev/null | cut -d. -f1)
+TARGET_BRANCH=$(cat /tmp/konflux-setup-target-branch.txt 2>/dev/null)
+PREV_VERSION=$(cat /tmp/konflux-setup-prev-version.txt 2>/dev/null)
+
+if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ] || [ -z "$PREV_VERSION" ]; then
+  echo "❌ ERROR: State not found. Run Steps 1-5 first."
+  exit 1
+fi
+
+# Skip if not operator
+if [ "$COMPONENT" != "submariner-operator" ]; then
+  echo "━━━ Step 6: Add Build Args File ━━━"
+  echo "ℹ️  Component is not operator - skipping"
+  exit 0
+fi
+
+echo "━━━ Step 6: Add Build Args File ━━━"
+
+# Check if already configured
+if grep -q "build-args-file" .tekton/*.yaml; then
+  echo "ℹ️  Build args file already configured"
+  exit 0
+fi
+
+# Copy konflux.args from previous release
+if ! git checkout "origin/release-${VERSION_MAJOR}.${PREV_VERSION}" -- .tekton/konflux.args 2>/dev/null; then
+  echo "❌ ERROR: Could not copy .tekton/konflux.args from previous release"
+  echo "Expected: .tekton/konflux.args on branch release-${VERSION_MAJOR}.${PREV_VERSION}"
+  exit 1
+fi
+
+echo "✓ Copied .tekton/konflux.args from release-${VERSION_MAJOR}.${PREV_VERSION}"
+
+# Update version references
+sed -i "s/release-${VERSION_MAJOR}.${PREV_VERSION}/${TARGET_BRANCH}/g" .tekton/konflux.args
+echo "✓ Updated branch references in konflux.args"
+
+# Add build-args-file parameter to Tekton config (after dockerfile parameter)
+sed -i '/value: package\/Dockerfile.submariner-operator.konflux$/a\  - name: build-args-file\n    value: .tekton/konflux.args' .tekton/*.yaml
+echo "✓ Added build-args-file parameter to Tekton config"
+
+git add .tekton/
+git commit -s -m "Add build args file to tekton config"
+echo "✅ Build args file configured and committed"
+```
+
+---
+
+## Step 7: Enable Hermetic Builds
 
 Add prefetch-input and hermetic flag to Tekton config.
 
@@ -698,11 +756,11 @@ COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 PREFETCH_TYPE=$(cat /tmp/konflux-setup-prefetch-type.txt 2>/dev/null)
 
 if [ -z "$COMPONENT" ] || [ -z "$PREFETCH_TYPE" ]; then
-  echo "❌ ERROR: State not found. Run Steps 1-5 first."
+  echo "❌ ERROR: State not found. Run Steps 1-6 first."
   exit 1
 fi
 
-echo "━━━ Step 6: Enable Hermetic Builds ━━━"
+echo "━━━ Step 7: Enable Hermetic Builds ━━━"
 
 # Check if already configured
 if grep -q "^  - name: hermetic$" .tekton/*.yaml; then
@@ -761,42 +819,9 @@ echo "✅ Hermetic builds enabled and committed"
 
 ---
 
-## Step 7: Add Multi-Platform Support
+## Step 8: Add Multi-Platform Support
 
-Add ARM64 architecture support.
-
-```bash
-set -euo pipefail
-
-# Load state
-COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
-
-if [ -z "$COMPONENT" ]; then
-  echo "❌ ERROR: State not found. Run Steps 1-6 first."
-  exit 1
-fi
-
-echo "━━━ Step 7: Add Multi-Platform Support ━━━"
-
-# Check if already configured
-if grep -q "linux/arm64" .tekton/*.yaml; then
-  echo "ℹ️  Multi-platform already enabled"
-  exit 0
-fi
-
-# Add ARM64 support
-sed -i '/^    - linux\/x86_64$/a\    - linux/arm64' .tekton/*.yaml
-
-git add .tekton/*.yaml
-git commit -s -m "Add multi-platform build support for ${COMPONENT}"
-echo "✅ Multi-platform support enabled and committed"
-```
-
----
-
-## Step 8: Enable SBOM Generation
-
-Enable source image builds for SBOM.
+Add multi-architecture support (ARM64, PPC64LE, S390X).
 
 ```bash
 set -euo pipefail
@@ -809,7 +834,40 @@ if [ -z "$COMPONENT" ]; then
   exit 1
 fi
 
-echo "━━━ Step 8: Enable SBOM Generation ━━━"
+echo "━━━ Step 8: Add Multi-Platform Support ━━━"
+
+# Check if already configured
+if grep -q "linux/arm64" .tekton/*.yaml; then
+  echo "ℹ️  Multi-platform already enabled"
+  exit 0
+fi
+
+# Add ARM64, PPC64LE, and S390X support
+sed -i '/^    - linux\/x86_64$/a\    - linux/arm64\n    - linux/ppc64le\n    - linux/s390x' .tekton/*.yaml
+
+git add .tekton/*.yaml
+git commit -s -m "Add multi-platform build support for ${COMPONENT}"
+echo "✅ Multi-platform support enabled and committed"
+```
+
+---
+
+## Step 9: Enable SBOM Generation
+
+Enable source image builds for SBOM.
+
+```bash
+set -euo pipefail
+
+# Load state
+COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+
+if [ -z "$COMPONENT" ]; then
+  echo "❌ ERROR: State not found. Run Steps 1-8 first."
+  exit 1
+fi
+
+echo "━━━ Step 9: Enable SBOM Generation ━━━"
 
 # Check if already configured
 if grep -q "^  - name: build-source-image$" .tekton/*.yaml; then
@@ -827,7 +885,7 @@ echo "✅ SBOM generation enabled and committed"
 
 ---
 
-## Step 9: Update Task References
+## Step 10: Update Task References
 
 Update Tekton task references to latest versions using pipeline-patcher.
 
@@ -838,11 +896,11 @@ set -euo pipefail
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 
 if [ -z "$COMPONENT" ]; then
-  echo "❌ ERROR: State not found. Run Steps 1-8 first."
+  echo "❌ ERROR: State not found. Run Steps 1-9 first."
   exit 1
 fi
 
-echo "━━━ Step 9: Update Task References ━━━"
+echo "━━━ Step 10: Update Task References ━━━"
 
 # Pipeline patcher configuration (from konflux-ci-fix)
 PATCHER_SHA="b001763bb1cd0286a894cfb570fe12dd7f4504bd"
@@ -884,7 +942,7 @@ echo "✅ Task references updated and committed"
 
 ---
 
-## Step 10: Summary and Next Steps
+## Step 11: Summary and Next Steps
 
 Show what was done and provide next steps.
 
