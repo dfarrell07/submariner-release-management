@@ -493,46 +493,7 @@ echo ""
 
 ---
 
-## Step 2: User Confirmation
-
-Ask user to confirm before making changes.
-
-```bash
-set -euo pipefail
-
-# Load state
-COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
-TARGET_BRANCH=$(cat /tmp/konflux-setup-target-branch.txt 2>/dev/null)
-
-if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ]; then
-  echo "❌ ERROR: State not found. Run Step 1 first."
-  exit 1
-fi
-
-echo "━━━ Step 2: Confirm Setup ━━━"
-echo ""
-echo "This will configure Konflux CI for: $COMPONENT on $TARGET_BRANCH"
-echo ""
-echo "The skill will:"
-echo "  • Configure yamllint, RPM lockfiles (if needed), and Dockerfile"
-echo "  • Add build args file (operator only)"
-echo "  • Enable hermetic builds with prefetch"
-echo "  • Add multi-platform (ARM64, PPC64LE, S390X) and SBOM support"
-echo "  • Update Tekton task references"
-echo "  • Create 6-8 commits (some steps may be skipped if already configured)"
-echo ""
-
-read -p "Proceed with setup? [y/N] " -n 1 -r
-echo
-if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-  echo "ℹ️  Setup cancelled"
-  exit 0
-fi
-```
-
----
-
-## Step 3: Configure YAMLlint Ignore
+## Step 2: Configure YAMLlint Ignore
 
 Add `.tekton` and `.rpm-lockfiles` (if needed) to yamllint ignore list.
 
@@ -583,7 +544,7 @@ fi
 
 ---
 
-## Step 4: Add RPM Lockfile Support (Conditional)
+## Step 3: Add RPM Lockfile Support (Conditional)
 
 **Only for components with RPM dependencies** (submariner-gateway, submariner-globalnet, submariner-route-agent, nettest). Automatically skipped for gomod-only components.
 
@@ -602,12 +563,12 @@ fi
 
 # Skip if no RPM dependencies
 if [[ "$PREFETCH_TYPE" != *"rpm"* ]]; then
-  echo "━━━ Step 4: Add RPM Lockfile Support ━━━"
+  echo "━━━ Step 3: Add RPM Lockfile Support ━━━"
   echo "ℹ️  Component has no RPM dependencies - skipping"
   exit 0
 fi
 
-echo "━━━ Step 4: Add RPM Lockfile Support ━━━"
+echo "━━━ Step 3: Add RPM Lockfile Support ━━━"
 
 # Determine lockfile directory name from component
 # submariner-gateway -> gateway
@@ -653,7 +614,7 @@ echo "✅ RPM lockfile added and committed"
 
 ---
 
-## Step 5: Copy and Configure Konflux Dockerfile
+## Step 4: Copy and Configure Konflux Dockerfile
 
 Copy Dockerfile from previous release and update version references, CPE labels, and Tekton config.
 
@@ -675,7 +636,7 @@ if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ] || [ -z "$PREV_VERSION" ]; the
   exit 1
 fi
 
-echo "━━━ Step 5: Add Konflux Dockerfile ━━━"
+echo "━━━ Step 4: Add Konflux Dockerfile ━━━"
 
 # Determine Dockerfile path
 DOCKERFILE="package/Dockerfile.${COMPONENT}.konflux"
@@ -737,7 +698,7 @@ echo "✅ Dockerfile configured and committed"
 
 ---
 
-## Step 6: Add Build Args File (Operator Only)
+## Step 5: Add Build Args File (Operator Only)
 
 **Only for submariner-operator**. Copy and configure `.tekton/konflux.args` build arguments file. Automatically skipped for other components.
 
@@ -757,12 +718,12 @@ fi
 
 # Skip if not operator
 if [ "$COMPONENT" != "submariner-operator" ]; then
-  echo "━━━ Step 6: Add Build Args File ━━━"
+  echo "━━━ Step 5: Add Build Args File ━━━"
   echo "ℹ️  Component is not operator - skipping"
   exit 0
 fi
 
-echo "━━━ Step 6: Add Build Args File ━━━"
+echo "━━━ Step 5: Add Build Args File ━━━"
 
 # Check if already configured
 if grep -q "build-args-file" .tekton/*.yaml; then
@@ -794,7 +755,7 @@ echo "✅ Build args file configured and committed"
 
 ---
 
-## Step 7: Enable Hermetic Builds
+## Step 6: Enable Hermetic Builds
 
 Add prefetch-input and hermetic flag to Tekton config.
 
@@ -810,7 +771,7 @@ if [ -z "$COMPONENT" ] || [ -z "$PREFETCH_TYPE" ]; then
   exit 1
 fi
 
-echo "━━━ Step 7: Enable Hermetic Builds ━━━"
+echo "━━━ Step 6: Enable Hermetic Builds ━━━"
 
 # Check if already configured
 if grep -q "^  - name: hermetic$" .tekton/*.yaml; then
@@ -869,7 +830,7 @@ echo "✅ Hermetic builds enabled and committed"
 
 ---
 
-## Step 8: Add Multi-Platform Support
+## Step 7: Add Multi-Platform Support
 
 Add multi-architecture support (ARM64, PPC64LE, S390X).
 
@@ -884,7 +845,7 @@ if [ -z "$COMPONENT" ]; then
   exit 1
 fi
 
-echo "━━━ Step 8: Add Multi-Platform Support ━━━"
+echo "━━━ Step 7: Add Multi-Platform Support ━━━"
 
 # Check if already configured
 if grep -q "linux/arm64" .tekton/*.yaml; then
@@ -902,7 +863,7 @@ echo "✅ Multi-platform support enabled and committed"
 
 ---
 
-## Step 9: Enable SBOM Generation
+## Step 8: Enable SBOM Generation
 
 Enable source image builds for SBOM.
 
@@ -917,7 +878,7 @@ if [ -z "$COMPONENT" ]; then
   exit 1
 fi
 
-echo "━━━ Step 9: Enable SBOM Generation ━━━"
+echo "━━━ Step 8: Enable SBOM Generation ━━━"
 
 # Check if already configured
 if grep -q "^  - name: build-source-image$" .tekton/*.yaml; then
@@ -935,7 +896,7 @@ echo "✅ SBOM generation enabled and committed"
 
 ---
 
-## Step 10: Update Task References
+## Step 9: Update Task References
 
 Update Tekton task references to latest versions using pipeline-patcher.
 
@@ -950,7 +911,7 @@ if [ -z "$COMPONENT" ]; then
   exit 1
 fi
 
-echo "━━━ Step 10: Update Task References ━━━"
+echo "━━━ Step 9: Update Task References ━━━"
 
 # Pipeline patcher configuration (from konflux-ci-fix)
 PATCHER_SHA="b001763bb1cd0286a894cfb570fe12dd7f4504bd"
@@ -992,7 +953,7 @@ echo "✅ Task references updated and committed"
 
 ---
 
-## Step 11: Add File Change Filters (Operator Only)
+## Step 10: Add File Change Filters (Operator Only)
 
 Add CEL expression filters to prevent operator builds when only bundle changes.
 
@@ -1013,7 +974,7 @@ if [ -z "$COMPONENT" ] || [ -z "$VERSION_MAJOR" ] || [ -z "$VERSION_MINOR" ] || 
   exit 1
 fi
 
-echo "━━━ Step 11: Add File Change Filters ━━━"
+echo "━━━ Step 10: Add File Change Filters ━━━"
 
 # Only apply to operator
 if [ "$COMPONENT" != "submariner-operator" ]; then
@@ -1096,7 +1057,7 @@ rm -f /tmp/cel-expr-*.txt
 
 ---
 
-## Step 12: Summary and Next Steps
+## Step 11: Summary and Next Steps
 
 Show what was done and provide next steps.
 
