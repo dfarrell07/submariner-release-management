@@ -726,7 +726,10 @@ fi
 echo "━━━ Step 5: Add Build Args File ━━━"
 
 # Check if already configured
-if grep -q "build-args-file" .tekton/*.yaml; then
+# Verify: (1) parameter VALUE in spec.params, (2) file exists, (3) correct content
+if grep -q "^  - name: build-args-file$" .tekton/*.yaml && \
+   [ -f .tekton/konflux.args ] && \
+   grep -q "BASE_BRANCH=${TARGET_BRANCH}" .tekton/konflux.args 2>/dev/null; then
   echo "ℹ️  Build args file already configured"
   exit 0
 fi
