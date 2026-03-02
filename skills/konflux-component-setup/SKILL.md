@@ -1027,7 +1027,7 @@ if grep -q "pathChanged()" .tekton/${COMPONENT}-${VERSION_DASHED}-*.yaml 2>/dev/
   exit 0
 fi
 
-# Previous version variables
+# Construct previous version in dashed format for filenames (e.g., "0-22")
 PREV_VERSION_DASHED="${VERSION_MAJOR}-${PREV_VERSION}"
 
 echo "📋 Copying CEL expressions from release-${VERSION_MAJOR}.${PREV_VERSION} branch..."
@@ -1042,8 +1042,9 @@ for FILE_TYPE in pull-request push; do
     continue
   fi
 
-  # Extract CEL expression from previous branch (multi-line annotation)
-  # Goes from "pipelinesascode.tekton.dev/on-cel-expression:" to the closing ")"
+  # Extract complete CEL expression from previous branch
+  # In release-0.22+, the annotation includes file change filters and is formatted on one line
+  # Example: pipelinesascode.tekton.dev/on-cel-expression: event == "pull_request" && target_branch == "release-0.22" && (".tekton/...".pathChanged() || ...)
   CEL_EXPR=$(git show "origin/release-${VERSION_MAJOR}.${PREV_VERSION}:${PREV_FILE}" 2>/dev/null | \
     sed -n '/pipelinesascode.tekton.dev\/on-cel-expression:/,/pathChanged())$/p')
 
@@ -1062,26 +1063,28 @@ for FILE_TYPE in pull-request push; do
   # Create temp file with updated CEL expression
   echo "$CEL_EXPR_UPDATED" > /tmp/cel-expr-${FILE_TYPE}.txt
 
-  # Replace the current (2-line) annotation with the updated (5-line) one
-  # Strategy: Delete old annotation lines, insert new ones after max-keep-runs
+  # Replace the current annotation (bot-generated, 2 lines) with the filtered version (1 line)
+  # Bot generates: "event == ... && target_branch\n  == \"release-0.23\""
+  # We replace with: "event == ... && target_branch == \"release-0.23\" && (filters...)"
+  # Strategy: Delete old annotation lines, insert updated line after max-keep-runs
   sed -i '/pipelinesascode.tekton.dev\/on-cel-expression:/,/== "release-.*"$/d' "$CURRENT_FILE"
   sed -i '/pipelinesascode.tekton.dev\/max-keep-runs:/r /tmp/cel-expr-'${FILE_TYPE}'.txt' "$CURRENT_FILE"
 
   echo "✅ Updated $CURRENT_FILE"
 done
 
-# Check if any changes were made
-if git diff --quiet .tekton/*.yaml; then
+# Check if any changes were made to this component's files
+if git diff --quiet .tekton/${COMPONENT}-${VERSION_DASHED}-*.yaml; then
   echo "⚠️  No changes made - previous branch may not have filters configured yet."
   echo "   Skipping commit. Filters will need to be added manually."
   rm -f /tmp/cel-expr-*.txt
   exit 0
 fi
 
-# Validate YAML
+# Validate YAML syntax (check all tekton files to ensure we didn't break anything)
 if ! yq eval '.' .tekton/*.yaml > /dev/null 2>&1; then
   echo "❌ ERROR: YAML validation failed after adding filters"
-  git checkout .tekton/*.yaml  # Rollback
+  git checkout .tekton/*.yaml  # Rollback modified files
   exit 1
 fi
 
