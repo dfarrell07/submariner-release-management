@@ -367,26 +367,31 @@ fi
 if [ -z "$COMPONENT" ]; then
   # Branch format: konflux-{component}-{major}-{minor}
   # Examples: konflux-submariner-operator-0-23, konflux-submariner-gateway-0-23
-  if [[ "$CURRENT_BRANCH" =~ ^konflux-(.+)-([0-9]+)-([0-9]+)$ ]]; then
-    # Capture immediately to avoid context issues
-    COMPONENT="${BASH_REMATCH[1]:-}"
-    BRANCH_VER_MAJ="${BASH_REMATCH[2]:-}"
-    BRANCH_VER_MIN="${BASH_REMATCH[3]:-}"
-    if [ -z "$COMPONENT" ]; then
-      echo "❌ ERROR: Regex matched but failed to capture component from: $CURRENT_BRANCH"
-      echo "This may be a bash version compatibility issue."
-      echo "Please specify component explicitly: /konflux-component-setup <repo> <component> <version>"
-      exit 1
-    fi
-    echo "ℹ️  Detected component from branch: $COMPONENT"
-  else
-    echo "❌ ERROR: Could not extract component from branch: $CURRENT_BRANCH"
-    echo "Expected pattern: konflux-{component}-{major}-{minor}"
+  # Use parameter expansion to avoid BASH_REMATCH issues in eval contexts
+
+  # Validate branch format first
+  if ! [[ "$CURRENT_BRANCH" =~ ^konflux-.+-[0-9]+-[0-9]+$ ]]; then
+    echo "❌ ERROR: Branch does not match expected pattern: $CURRENT_BRANCH"
+    echo "Expected: konflux-{component}-{major}-{minor}"
     echo "Example: konflux-submariner-operator-0-23"
     echo ""
     echo "Please specify component explicitly: /konflux-component-setup <repo> <component> <version>"
     exit 1
   fi
+
+  # Extract component name: remove "konflux-" prefix and "-{major}-{minor}" suffix
+  # Example: konflux-submariner-operator-0-23 → submariner-operator
+  TEMP="${CURRENT_BRANCH#konflux-}"  # "submariner-operator-0-23"
+  TEMP="${TEMP%-*}"                   # "submariner-operator-0" (remove minor)
+  COMPONENT="${TEMP%-*}"              # "submariner-operator" (remove major)
+
+  if [ -z "$COMPONENT" ]; then
+    echo "❌ ERROR: Could not extract component from branch: $CURRENT_BRANCH"
+    echo "Please specify component explicitly: /konflux-component-setup <repo> <component> <version>"
+    exit 1
+  fi
+
+  echo "ℹ️  Detected component from branch: $COMPONENT"
 fi
 
 # Validate component is known
@@ -401,27 +406,38 @@ if [ -z "${COMPONENT_META[$COMPONENT]:-}" ]; then
 fi
 
 # Extract version information from branch
-if [[ "$CURRENT_BRANCH" =~ ^konflux-.+-([0-9]+)-([0-9]+)$ ]]; then
-  # Capture immediately to avoid context issues
-  VERSION_MAJOR="${BASH_REMATCH[1]:-}"
-  VERSION_MINOR="${BASH_REMATCH[2]:-}"
-  if [ -z "$VERSION_MAJOR" ] || [ -z "$VERSION_MINOR" ]; then
-    echo "❌ ERROR: Regex matched but failed to capture version from: $CURRENT_BRANCH"
-    echo "This may be a bash version compatibility issue."
-    echo "Branch pattern matched but VERSION_MAJOR='$VERSION_MAJOR' VERSION_MINOR='$VERSION_MINOR'"
-    exit 1
-  fi
-  VERSION_DASHED="${VERSION_MAJOR}-${VERSION_MINOR}"
-  VERSION_DOTTED="${VERSION_MAJOR}.${VERSION_MINOR}"
-  TARGET_BRANCH="release-${VERSION_DOTTED}"
-  PREV_VERSION=$((VERSION_MINOR - 1))
-  ACM_VERSION=$((VERSION_MINOR - 7))
-else
+# Use parameter expansion instead of regex to avoid BASH_REMATCH issues in eval contexts
+# Branch format: konflux-{component}-{major}-{minor}
+# Example: konflux-submariner-operator-0-23
+
+# Remove "konflux-" prefix
+TEMP="${CURRENT_BRANCH#konflux-}"  # "submariner-operator-0-23"
+
+# Extract last part (minor version) - everything after last dash
+VERSION_MINOR="${TEMP##*-}"  # "23"
+
+# Remove last part to get: "submariner-operator-0"
+TEMP="${TEMP%-*}"  # "submariner-operator-0"
+
+# Extract last part (major version) - everything after last dash
+VERSION_MAJOR="${TEMP##*-}"  # "0"
+
+# Validate we got version numbers
+if [ -z "$VERSION_MAJOR" ] || [ -z "$VERSION_MINOR" ] || \
+   ! [[ "$VERSION_MAJOR" =~ ^[0-9]+$ ]] || ! [[ "$VERSION_MINOR" =~ ^[0-9]+$ ]]; then
   echo "❌ ERROR: Could not extract version from branch: $CURRENT_BRANCH"
   echo "Expected pattern: konflux-{component}-{major}-{minor}"
   echo "Example: konflux-submariner-operator-0-23"
+  echo ""
+  echo "Extracted: VERSION_MAJOR='$VERSION_MAJOR' VERSION_MINOR='$VERSION_MINOR'"
   exit 1
 fi
+
+VERSION_DASHED="${VERSION_MAJOR}-${VERSION_MINOR}"
+VERSION_DOTTED="${VERSION_MAJOR}.${VERSION_MINOR}"
+TARGET_BRANCH="release-${VERSION_DOTTED}"
+PREV_VERSION=$((VERSION_MINOR - 1))
+ACM_VERSION=$((VERSION_MINOR - 7))
 
 # Validate ACM version is non-negative
 if [ "$ACM_VERSION" -lt 0 ]; then
