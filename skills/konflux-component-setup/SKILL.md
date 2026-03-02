@@ -24,8 +24,8 @@ Automate the setup of Konflux CI/CD builds on new release branches for Submarine
 
 **Usage examples:**
 
-- `/konflux-component-setup operator submariner-operator 0.23` - setup operator for v0.23
-- `/konflux-component-setup submariner gateway 0.23` - setup gateway for v0.23
+- `/konflux-component-setup operator 0.23` - setup operator for v0.23 (component auto-detected)
+- `/konflux-component-setup submariner gateway 0.23` - setup gateway (component required for multi-component repos)
 - `/konflux-component-setup` - auto-detect from current branch (if already checked out)
 
 **Shortcuts:** `operator` (submariner-operator), `submariner`, `lighthouse`, `shipyard`, `subctl`
@@ -243,11 +243,38 @@ fi
 
 # If version provided, checkout the bot branch
 if [ -n "$VERSION" ]; then
-  # Need component to construct branch name
+  # Auto-detect component from repo if not specified (only for single-component repos)
   if [ -z "$COMPONENT" ]; then
-    echo "❌ ERROR: Version provided but component not specified"
-    echo "Usage: /konflux-component-setup <repo> <component> <version>"
-    exit 1
+    REPO_NAME=$(basename "$(pwd)")
+    case "$REPO_NAME" in
+      submariner-operator)
+        COMPONENT="submariner-operator"
+        echo "ℹ️  Auto-detected component: $COMPONENT"
+        ;;
+      shipyard)
+        COMPONENT="nettest"
+        echo "ℹ️  Auto-detected component: $COMPONENT"
+        ;;
+      subctl)
+        COMPONENT="subctl"
+        echo "ℹ️  Auto-detected component: $COMPONENT"
+        ;;
+      submariner)
+        echo "❌ ERROR: submariner repo has 3 components: gateway, globalnet, route-agent"
+        echo "Please specify: /konflux-component-setup submariner <component> $VERSION"
+        exit 1
+        ;;
+      lighthouse)
+        echo "❌ ERROR: lighthouse repo has 2 components: agent, coredns"
+        echo "Please specify: /konflux-component-setup lighthouse <component> $VERSION"
+        exit 1
+        ;;
+      *)
+        echo "❌ ERROR: Cannot auto-detect component from repo: $REPO_NAME"
+        echo "Usage: /konflux-component-setup <repo> <component> <version>"
+        exit 1
+        ;;
+    esac
   fi
 
   # Construct bot branch name (0.23 → konflux-component-0-23)
