@@ -14,13 +14,13 @@ Automate the setup of Konflux CI/CD builds on new release branches for Submarine
 
 **Handles 8 components** across 5 repositories:
 
-| Repository           | Component(s)                           |
-|----------------------|----------------------------------------|
-| submariner-operator  | submariner-operator                    |
-| submariner           | gateway, globalnet, route-agent        |
-| lighthouse           | agent, coredns                         |
-| shipyard             | nettest                                |
-| subctl               | subctl                                 |
+| Repository           | Component(s)                                           |
+|----------------------|--------------------------------------------------------|
+| submariner-operator  | submariner-operator                                    |
+| submariner           | submariner-gateway, submariner-globalnet, submariner-route-agent |
+| lighthouse           | lighthouse-agent, lighthouse-coredns                   |
+| shipyard             | nettest                                                |
+| subctl               | subctl                                                 |
 
 **Does NOT handle bundle** (different workflow - use separate skill if needed).
 
@@ -28,7 +28,8 @@ Automate the setup of Konflux CI/CD builds on new release branches for Submarine
 
 From release-management repo:
 - `/konflux-component-setup operator 0.23` - setup operator for v0.23 (component auto-detected)
-- `/konflux-component-setup submariner gateway 0.23` - setup gateway (must specify component)
+- `/konflux-component-setup submariner submariner-gateway 0.23` - setup gateway (full component name required)
+- `/konflux-component-setup lighthouse lighthouse-agent 0.23` - setup lighthouse agent
 
 From component repo:
 - `/konflux-component-setup` - auto-detect from current branch (if already on bot branch)
@@ -276,13 +277,17 @@ if [ -n "$VERSION" ]; then
         echo "ℹ️  Auto-detected component: $COMPONENT"
         ;;
       submariner)
-        echo "❌ ERROR: submariner repo has 3 components: gateway, globalnet, route-agent"
+        echo "❌ ERROR: submariner repo has 3 components:"
+        echo "  submariner-gateway, submariner-globalnet, submariner-route-agent"
         echo "Please specify: /konflux-component-setup submariner <component> $VERSION"
+        echo "Example: /konflux-component-setup submariner submariner-gateway $VERSION"
         exit 1
         ;;
       lighthouse)
-        echo "❌ ERROR: lighthouse repo has 2 components: agent, coredns"
+        echo "❌ ERROR: lighthouse repo has 2 components:"
+        echo "  lighthouse-agent, lighthouse-coredns"
         echo "Please specify: /konflux-component-setup lighthouse <component> $VERSION"
+        echo "Example: /konflux-component-setup lighthouse lighthouse-agent $VERSION"
         exit 1
         ;;
       *)
@@ -529,7 +534,7 @@ fi
 
 ## Step 4: Add RPM Lockfile Support (Conditional)
 
-**Only for components with RPM dependencies** (gateway, globalnet, route-agent, nettest). Automatically skipped for gomod-only components.
+**Only for components with RPM dependencies** (submariner-gateway, submariner-globalnet, submariner-route-agent, nettest). Automatically skipped for gomod-only components.
 
 ```bash
 set -euo pipefail
