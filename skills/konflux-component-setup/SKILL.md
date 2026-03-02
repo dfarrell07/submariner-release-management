@@ -992,7 +992,108 @@ echo "✅ Task references updated and committed"
 
 ---
 
-## Step 11: Summary and Next Steps
+## Step 11: Add File Change Filters (Operator Only)
+
+Add CEL expression filters to prevent operator builds when only bundle changes.
+
+**Operator-specific:** This step only runs for submariner-operator. Other components skip this step.
+
+```bash
+set -euo pipefail
+
+# Load state
+COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+VERSION_MAJOR=$(cat /tmp/konflux-setup-version-major.txt 2>/dev/null)
+VERSION_MINOR=$(cat /tmp/konflux-setup-version-minor.txt 2>/dev/null)
+PREV_VERSION=$(cat /tmp/konflux-setup-prev-version.txt 2>/dev/null)
+VERSION_DASHED=$(cat /tmp/konflux-setup-version-dashed.txt 2>/dev/null)
+
+if [ -z "$COMPONENT" ] || [ -z "$VERSION_MAJOR" ] || [ -z "$VERSION_MINOR" ] || [ -z "$PREV_VERSION" ]; then
+  echo "❌ ERROR: State not found."
+  exit 1
+fi
+
+echo "━━━ Step 11: Add File Change Filters ━━━"
+
+# Only apply to operator
+if [ "$COMPONENT" != "submariner-operator" ]; then
+  echo "ℹ️  Component is not operator - skipping file change filters"
+  exit 0
+fi
+
+# Check if already applied
+if grep -q "pathChanged()" .tekton/*.yaml 2>/dev/null; then
+  echo "ℹ️  File change filters already present"
+  exit 0
+fi
+
+# Previous version variables
+PREV_VERSION_DASHED="${VERSION_MAJOR}-${PREV_VERSION}"
+
+echo "📋 Copying CEL expressions from release-${VERSION_MAJOR}.${PREV_VERSION} branch..."
+
+# Process both pull-request and push files
+for FILE_TYPE in pull-request push; do
+  CURRENT_FILE=".tekton/${COMPONENT}-${VERSION_DASHED}-${FILE_TYPE}.yaml"
+  PREV_FILE=".tekton/${COMPONENT}-${PREV_VERSION_DASHED}-${FILE_TYPE}.yaml"
+
+  if [ ! -f "$CURRENT_FILE" ]; then
+    echo "⚠️  Warning: $CURRENT_FILE not found, skipping"
+    continue
+  fi
+
+  # Extract CEL expression from previous branch (multi-line annotation)
+  # Goes from "pipelinesascode.tekton.dev/on-cel-expression:" to the closing ")"
+  CEL_EXPR=$(git show "origin/release-${VERSION_MAJOR}.${PREV_VERSION}:${PREV_FILE}" 2>/dev/null | \
+    sed -n '/pipelinesascode.tekton.dev\/on-cel-expression:/,/pathChanged())$/p')
+
+  if [ -z "$CEL_EXPR" ]; then
+    echo "⚠️  Warning: Could not extract CEL expression from ${PREV_FILE} on previous branch"
+    echo "   Previous branch may not have filters configured yet."
+    echo "   Skipping filter addition - will need manual setup."
+    continue
+  fi
+
+  # Update version numbers in the expression
+  CEL_EXPR_UPDATED=$(echo "$CEL_EXPR" | \
+    sed -e "s/release-${VERSION_MAJOR}.${PREV_VERSION}/release-${VERSION_MAJOR}.${VERSION_MINOR}/g" \
+        -e "s/${COMPONENT}-${PREV_VERSION_DASHED}/${COMPONENT}-${VERSION_DASHED}/g")
+
+  # Create temp file with updated CEL expression
+  echo "$CEL_EXPR_UPDATED" > /tmp/cel-expr-${FILE_TYPE}.txt
+
+  # Replace the current (2-line) annotation with the updated (5-line) one
+  # Strategy: Delete old annotation lines, insert new ones after max-keep-runs
+  sed -i '/pipelinesascode.tekton.dev\/on-cel-expression:/,/== "release-.*"$/d' "$CURRENT_FILE"
+  sed -i '/pipelinesascode.tekton.dev\/max-keep-runs:/r /tmp/cel-expr-'${FILE_TYPE}'.txt' "$CURRENT_FILE"
+
+  echo "✅ Updated $CURRENT_FILE"
+done
+
+# Validate YAML
+if ! yq eval '.' .tekton/*.yaml > /dev/null 2>&1; then
+  echo "❌ ERROR: YAML validation failed after adding filters"
+  git checkout .tekton/*.yaml  # Rollback
+  exit 1
+fi
+
+# Commit
+git add .tekton/*.yaml
+git commit -s -m "Avoid building operator when updating bundle
+
+Add file change filters to CEL expressions in Tekton pipelines.
+This prevents operator builds when only bundle files change,
+reducing unnecessary builds and pipeline runs."
+
+echo "✅ File change filters added and committed"
+
+# Cleanup
+rm -f /tmp/cel-expr-*.txt
+```
+
+---
+
+## Step 12: Summary and Next Steps
 
 Show what was done and provide next steps.
 
@@ -1040,22 +1141,6 @@ echo ""
 echo "2. Validate YAML syntax:"
 echo "   yq eval '.' .tekton/*.yaml > /dev/null && echo '✅ Valid'"
 echo ""
-
-# Special warning for operator file filters
-if [ "$COMPONENT" = "submariner-operator" ]; then
-  echo "⚠️  MANUAL STEP REQUIRED for submariner-operator:"
-  echo ""
-  echo "   File change filters need to be added to .tekton/*.yaml"
-  echo "   This prevents operator builds when bundle changes."
-  echo ""
-  echo "   See: ~/go/src/submariner-io/submariner-operator/.agents/workflows/konflux-component-setup.md Step 8"
-  echo ""
-  echo "   After adding filters, commit:"
-  echo "   git add .tekton/*.yaml"
-  echo "   git commit -s -m 'Avoid building operator when updating bundle'"
-  echo ""
-fi
-
 echo "3. Push to remote:"
 echo "   git push origin $CURRENT_BRANCH --force-with-lease"
 echo ""
