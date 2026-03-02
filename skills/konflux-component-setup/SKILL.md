@@ -2,7 +2,7 @@
 name: konflux-component-setup
 description: Automate Konflux component setup on new release branches - configures Tekton pipelines, Dockerfiles, RPM lockfiles, and hermetic builds for Submariner components. Supports 9 component types. Arguments are optional and order-independent.
 version: 1.0.0
-argument-hint: "[repo-shortcut] [component-name]"
+argument-hint: "[repo-shortcut] [component-name] [version]"
 user-invocable: true
 allowed-tools: Bash, Read, Grep, Glob
 context: fork
@@ -22,30 +22,32 @@ Automate the setup of Konflux CI/CD builds on new release branches for Submarine
 
 **Does NOT handle bundle** (different workflow - use separate skill if needed).
 
-**Usage from a component repository:**
+**Usage examples:**
 
-- `/konflux-component-setup` - auto-detect repo and component from current branch
-- `/konflux-component-setup operator` - use repo shortcut
-- `/konflux-component-setup submariner gateway` - explicit repo + component
-
-**Usage from submariner-release-management:**
-
-- `/konflux-component-setup operator` - use shortcut for submariner-operator
-- `/konflux-component-setup lighthouse agent` - explicit with shortcut
-- `/konflux-component-setup ~/go/src/submariner-io/shipyard nettest` - full path
+- `/konflux-component-setup operator 0.23` - setup operator for version 0.23
+- `/konflux-component-setup submariner gateway 0.23` - explicit repo + component + version
+- `/konflux-component-setup lighthouse agent 0-23` - version with dashes also accepted
+- `/konflux-component-setup` - auto-detect from current branch (if already checked out)
 
 **Shortcuts:** `operator` (submariner-operator), `submariner`, `lighthouse`, `shipyard`, `subctl`
 
-**Arguments** (both optional, order-independent):
+**Arguments** (all optional, order-independent):
 
 - `repo-shortcut`: Repository shortcut, full path, or relative path
-- `component-name`: Component name (required if can't auto-detect from branch)
+- `component-name`: Component name (if not specified, auto-detect from branch)
+- `version`: Release version like `0.23` or `0-23` (if not specified, auto-detect from current branch)
+
+**What the skill does:**
+
+1. Finds and checks out the bot's PR branch: `konflux-{component}-{version}`
+2. Validates the bot has created initial `.tekton/` files
+3. Runs 10 setup steps to configure hermetic builds, multi-platform, SBOM, etc.
+4. Commits each configuration change separately for easy review
 
 **Requirements:**
 
-- Must be on bot branch: `konflux-{component}-{version}` (e.g., `konflux-submariner-operator-0-22`)
-- Bot must have created initial `.tekton/` files
-- Previous release branch must exist for reference (e.g., `release-0.21`)
+- Step 2 (configure-downstream) must be complete - bot must have created PR branches
+- Previous release branch must exist for reference (e.g., `release-0.21` when setting up 0.22)
 
 ---
 
@@ -136,61 +138,73 @@ declare -A REPO_SHORTCUTS=(
     ["subctl"]="$HOME/go/src/submariner-io/subctl"
 )
 
-# Parse arguments
-read -r ARG1 ARG2 REST <<<"$ARGUMENTS"
+# Parse arguments (repo, component, version - all optional, order-independent)
+read -r ARG1 ARG2 ARG3 REST <<<"$ARGUMENTS"
 
 if [ -n "$REST" ]; then
   echo "❌ ERROR: Too many arguments."
-  echo "Usage: /konflux-component-setup [repo] [component]"
+  echo "Usage: /konflux-component-setup [repo] [component] [version]"
   exit 1
 fi
 
 REPO=""
 COMPONENT=""
+VERSION=""
 
-# Argument parsing logic
-for arg in "$ARG1" "$ARG2"; do
+# Argument parsing logic (detect type by pattern, using case like konflux-ci-fix)
+for arg in "$ARG1" "$ARG2" "$ARG3"; do
   [ -z "$arg" ] && continue
 
   # Expand tilde
   arg="${arg/#\~/$HOME}"
 
-  # Check if it's a repository shortcut
-  if [ -n "${REPO_SHORTCUTS[$arg]:-}" ]; then
-    if [ -n "$REPO" ]; then
-      echo "❌ ERROR: Multiple repositories specified"
-      exit 1
-    fi
-    REPO="${REPO_SHORTCUTS[$arg]}"
-  # Check if it's a path (absolute or relative)
-  elif [[ "$arg" == /* || "$arg" == ./* || "$arg" == ../* ]]; then
-    if [ -n "$REPO" ]; then
-      echo "❌ ERROR: Multiple repositories specified"
-      exit 1
-    fi
-    REPO="$arg"
-  # Check if it's a known component name
-  elif [ -n "${COMPONENT_META[$arg]:-}" ]; then
-    if [ -n "$COMPONENT" ]; then
-      echo "❌ ERROR: Multiple components specified"
-      exit 1
-    fi
-    COMPONENT="$arg"
-  # Try as directory path
-  elif [ -d "$arg" ]; then
-    if [ -n "$REPO" ]; then
-      echo "❌ ERROR: Multiple repositories specified"
-      exit 1
-    fi
-    REPO="$arg"
-  else
-    # Unknown argument - could be component name
-    if [ -n "$COMPONENT" ]; then
-      echo "❌ ERROR: Unknown argument: $arg"
-      exit 1
-    fi
-    COMPONENT="$arg"
-  fi
+  case "$arg" in
+    # Version format: 0.23 (dot only, like konflux-ci-fix branch format)
+    [0-9].[0-9]|[0-9].[0-9][0-9]|[0-9][0-9].[0-9]|[0-9][0-9].[0-9][0-9])
+      if [ -n "$VERSION" ]; then
+        echo "❌ ERROR: Multiple versions specified"
+        exit 1
+      fi
+      VERSION="$arg"
+      ;;
+    # Path patterns
+    /*|./*|../*)
+      if [ -n "$REPO" ]; then
+        echo "❌ ERROR: Multiple repositories specified"
+        exit 1
+      fi
+      REPO="$arg"
+      ;;
+    # Repository shortcuts or component names
+    *)
+      # Check if it's a known shortcut
+      if [ -n "${REPO_SHORTCUTS[$arg]:-}" ]; then
+        if [ -n "$REPO" ]; then
+          echo "❌ ERROR: Multiple repositories specified"
+          exit 1
+        fi
+        REPO="${REPO_SHORTCUTS[$arg]}"
+      # Check if it's a known component
+      elif [ -n "${COMPONENT_META[$arg]:-}" ]; then
+        if [ -n "$COMPONENT" ]; then
+          echo "❌ ERROR: Multiple components specified"
+          exit 1
+        fi
+        COMPONENT="$arg"
+      # Try as directory path
+      elif [ -d "$arg" ]; then
+        if [ -n "$REPO" ]; then
+          echo "❌ ERROR: Multiple repositories specified"
+          exit 1
+        fi
+        REPO="$arg"
+      else
+        echo "❌ ERROR: Unknown argument: $arg"
+        echo "Expected: repo shortcut, component name, or version (e.g., 0.23)"
+        exit 1
+      fi
+      ;;
+  esac
 done
 
 # Default repo to current directory
@@ -228,11 +242,51 @@ if [ ! "$REPO" = "." ]; then
   echo "ℹ️  Working in repository: $REPO"
 fi
 
+# If version provided, checkout the bot branch
+if [ -n "$VERSION" ]; then
+  # Need component to construct branch name
+  if [ -z "$COMPONENT" ]; then
+    echo "❌ ERROR: Version provided but component not specified"
+    echo "Usage: /konflux-component-setup <repo> <component> <version>"
+    exit 1
+  fi
+
+  # Construct bot branch name (0.23 → konflux-component-0-23)
+  VERSION_DASH="${VERSION//./-}"
+  BOT_BRANCH="konflux-${COMPONENT}-${VERSION_DASH}"
+
+  # Fetch latest refs (non-blocking, like konflux-ci-fix)
+  if ! git fetch origin 2>/dev/null; then
+    echo "⚠️  git fetch failed - continuing with cached remote state"
+  fi
+
+  # Try to checkout branch (local first, then remote)
+  if git show-ref --verify --quiet "refs/heads/$BOT_BRANCH"; then
+    git checkout "$BOT_BRANCH" || {
+      echo "❌ ERROR: Failed to checkout branch: $BOT_BRANCH"
+      exit 1
+    }
+  elif git ls-remote --heads origin "$BOT_BRANCH" | grep -q "$BOT_BRANCH"; then
+    git checkout -b "$BOT_BRANCH" "origin/$BOT_BRANCH" || {
+      echo "❌ ERROR: Failed to checkout remote branch: origin/$BOT_BRANCH"
+      exit 1
+    }
+  else
+    echo "❌ ERROR: Bot branch not found: $BOT_BRANCH"
+    echo "Ensure Step 2 (configure-downstream) is complete."
+    echo "Check available branches: git ls-remote --heads origin 'konflux-${COMPONENT}-*'"
+    exit 1
+  fi
+
+  echo "✅ Checked out: $BOT_BRANCH"
+fi
+
 # Get current branch
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
 if [ -z "$CURRENT_BRANCH" ] || [ "$CURRENT_BRANCH" = "HEAD" ]; then
   echo "❌ ERROR: Not on a branch (detached HEAD)"
-  echo "Checkout a bot branch first: git checkout konflux-{component}-{version}"
+  echo "Checkout a bot branch first or provide version argument:"
+  echo "  /konflux-component-setup <repo> <component> <version>"
   exit 1
 fi
 
@@ -241,6 +295,9 @@ if [[ ! "$CURRENT_BRANCH" =~ ^konflux- ]]; then
   echo "❌ ERROR: Not on a bot branch (current: $CURRENT_BRANCH)"
   echo "Expected pattern: konflux-{component}-{version}"
   echo "Example: konflux-submariner-operator-0-22"
+  echo ""
+  echo "Either checkout a bot branch manually or provide version argument:"
+  echo "  /konflux-component-setup <repo> <component> <version>"
   exit 1
 fi
 
