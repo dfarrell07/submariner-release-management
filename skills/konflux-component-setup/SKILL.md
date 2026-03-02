@@ -1042,16 +1042,12 @@ for FILE_TYPE in pull-request push; do
     continue
   fi
 
-  # Extract complete CEL expression from previous branch
-  # In release-0.22+, the annotation includes file change filters and is formatted on one line
-  # Example: pipelinesascode.tekton.dev/on-cel-expression: event == "pull_request" && target_branch == "release-0.22" && (".tekton/...".pathChanged() || ...)
+  # Extract CEL expression from previous branch (one line with file change filters)
   CEL_EXPR=$(git show "origin/release-${VERSION_MAJOR}.${PREV_VERSION}:${PREV_FILE}" 2>/dev/null | \
     sed -n '/pipelinesascode.tekton.dev\/on-cel-expression:/,/pathChanged())$/p')
 
   if [ -z "$CEL_EXPR" ]; then
-    echo "⚠️  Warning: Could not extract CEL expression from ${PREV_FILE} on previous branch"
-    echo "   Previous branch may not have filters configured yet."
-    echo "   Skipping filter addition - will need manual setup."
+    echo "⚠️  Could not extract CEL from ${PREV_FILE} - previous branch may not have filters yet"
     continue
   fi
 
@@ -1063,14 +1059,9 @@ for FILE_TYPE in pull-request push; do
   # Create temp file with updated CEL expression
   echo "$CEL_EXPR_UPDATED" > /tmp/cel-expr-${FILE_TYPE}.txt
 
-  # Replace the current annotation (bot-generated, 2 lines) with the filtered version (1 line)
-  # Bot generates: "event == ... && target_branch\n  == \"release-0.23\""
-  # We replace with: "event == ... && target_branch == \"release-0.23\" && (filters...)"
-  # Strategy: Delete old annotation lines, insert updated line after max-keep-runs
+  # Replace bot's 2-line annotation with filtered 1-line version
   sed -i '/pipelinesascode.tekton.dev\/on-cel-expression:/,/== "release-.*"$/d' "$CURRENT_FILE"
   sed -i '/pipelinesascode.tekton.dev\/max-keep-runs:/r /tmp/cel-expr-'${FILE_TYPE}'.txt' "$CURRENT_FILE"
-
-  echo "✅ Updated $CURRENT_FILE"
 done
 
 # Check if any changes were made to this component's files
