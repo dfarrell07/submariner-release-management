@@ -1084,12 +1084,12 @@ fi
 # Validate YAML syntax (check all tekton files to ensure we didn't break anything)
 if ! yq eval '.' .tekton/*.yaml > /dev/null 2>&1; then
   echo "❌ ERROR: YAML validation failed after adding filters"
-  git checkout .tekton/*.yaml  # Rollback modified files
+  git checkout .tekton/${COMPONENT}-${VERSION_DASHED}-*.yaml  # Rollback only what we modified
   exit 1
 fi
 
-# Commit
-git add .tekton/*.yaml
+# Commit only the files we modified
+git add .tekton/${COMPONENT}-${VERSION_DASHED}-*.yaml
 git commit -s -m "Avoid building operator when updating bundle
 
 Add file change filters to CEL expressions in Tekton pipelines.
