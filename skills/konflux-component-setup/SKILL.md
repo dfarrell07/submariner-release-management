@@ -1021,8 +1021,8 @@ if [ "$COMPONENT" != "submariner-operator" ]; then
   exit 0
 fi
 
-# Check if already applied
-if grep -q "pathChanged()" .tekton/*.yaml 2>/dev/null; then
+# Check if already applied (only check this component's files)
+if grep -q "pathChanged()" .tekton/${COMPONENT}-${VERSION_DASHED}-*.yaml 2>/dev/null; then
   echo "ℹ️  File change filters already present"
   exit 0
 fi
