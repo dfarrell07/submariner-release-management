@@ -307,13 +307,21 @@ if [ -n "$VERSION" ]; then
     echo "⚠️  git fetch failed - continuing with cached remote state"
   fi
 
-  # Try to checkout branch (local first, then remote)
+  # Try to checkout branch (local first, then remote, then cached remote refs)
   if git show-ref --verify --quiet "refs/heads/$BOT_BRANCH"; then
+    # Local branch exists
     git checkout "$BOT_BRANCH" || {
       echo "❌ ERROR: Failed to checkout branch: $BOT_BRANCH"
       exit 1
     }
-  elif git ls-remote --heads origin "$BOT_BRANCH" | grep -q "$BOT_BRANCH"; then
+  elif git show-ref --verify --quiet "refs/remotes/origin/$BOT_BRANCH"; then
+    # Remote-tracking branch exists in cached refs (works without network access)
+    git checkout -b "$BOT_BRANCH" "origin/$BOT_BRANCH" || {
+      echo "❌ ERROR: Failed to checkout cached remote branch: origin/$BOT_BRANCH"
+      exit 1
+    }
+  elif git ls-remote --heads origin "$BOT_BRANCH" 2>/dev/null | grep -q "$BOT_BRANCH"; then
+    # Fetch succeeded earlier - branch exists on remote
     git checkout -b "$BOT_BRANCH" "origin/$BOT_BRANCH" || {
       echo "❌ ERROR: Failed to checkout remote branch: origin/$BOT_BRANCH"
       exit 1
@@ -321,7 +329,14 @@ if [ -n "$VERSION" ]; then
   else
     echo "❌ ERROR: Bot branch not found: $BOT_BRANCH"
     echo "Ensure Step 2 (configure-downstream) is complete."
-    echo "Check available branches: git ls-remote --heads origin 'konflux-${COMPONENT}-*'"
+    echo ""
+    echo "Tried checking:"
+    echo "  - Local branch: refs/heads/$BOT_BRANCH"
+    echo "  - Cached remote: refs/remotes/origin/$BOT_BRANCH"
+    echo "  - Remote (git ls-remote): origin/$BOT_BRANCH"
+    echo ""
+    echo "To see available branches, run:"
+    echo "  git branch -r | grep konflux-${COMPONENT}"
     exit 1
   fi
 
@@ -353,12 +368,23 @@ if [ -z "$COMPONENT" ]; then
   # Branch format: konflux-{component}-{major}-{minor}
   # Examples: konflux-submariner-operator-0-23, konflux-submariner-gateway-0-23
   if [[ "$CURRENT_BRANCH" =~ ^konflux-(.+)-([0-9]+)-([0-9]+)$ ]]; then
-    COMPONENT="${BASH_REMATCH[1]}"
+    # Capture immediately to avoid context issues
+    COMPONENT="${BASH_REMATCH[1]:-}"
+    BRANCH_VER_MAJ="${BASH_REMATCH[2]:-}"
+    BRANCH_VER_MIN="${BASH_REMATCH[3]:-}"
+    if [ -z "$COMPONENT" ]; then
+      echo "❌ ERROR: Regex matched but failed to capture component from: $CURRENT_BRANCH"
+      echo "This may be a bash version compatibility issue."
+      echo "Please specify component explicitly: /konflux-component-setup <repo> <component> <version>"
+      exit 1
+    fi
     echo "ℹ️  Detected component from branch: $COMPONENT"
   else
     echo "❌ ERROR: Could not extract component from branch: $CURRENT_BRANCH"
     echo "Expected pattern: konflux-{component}-{major}-{minor}"
-    echo "Please specify component explicitly: /konflux-component-setup $REPO {component}"
+    echo "Example: konflux-submariner-operator-0-23"
+    echo ""
+    echo "Please specify component explicitly: /konflux-component-setup <repo> <component> <version>"
     exit 1
   fi
 fi
@@ -376,8 +402,15 @@ fi
 
 # Extract version information from branch
 if [[ "$CURRENT_BRANCH" =~ ^konflux-.+-([0-9]+)-([0-9]+)$ ]]; then
-  VERSION_MAJOR="${BASH_REMATCH[1]}"
-  VERSION_MINOR="${BASH_REMATCH[2]}"
+  # Capture immediately to avoid context issues
+  VERSION_MAJOR="${BASH_REMATCH[1]:-}"
+  VERSION_MINOR="${BASH_REMATCH[2]:-}"
+  if [ -z "$VERSION_MAJOR" ] || [ -z "$VERSION_MINOR" ]; then
+    echo "❌ ERROR: Regex matched but failed to capture version from: $CURRENT_BRANCH"
+    echo "This may be a bash version compatibility issue."
+    echo "Branch pattern matched but VERSION_MAJOR='$VERSION_MAJOR' VERSION_MINOR='$VERSION_MINOR'"
+    exit 1
+  fi
   VERSION_DASHED="${VERSION_MAJOR}-${VERSION_MINOR}"
   VERSION_DOTTED="${VERSION_MAJOR}.${VERSION_MINOR}"
   TARGET_BRANCH="release-${VERSION_DOTTED}"
@@ -386,6 +419,7 @@ if [[ "$CURRENT_BRANCH" =~ ^konflux-.+-([0-9]+)-([0-9]+)$ ]]; then
 else
   echo "❌ ERROR: Could not extract version from branch: $CURRENT_BRANCH"
   echo "Expected pattern: konflux-{component}-{major}-{minor}"
+  echo "Example: konflux-submariner-operator-0-23"
   exit 1
 fi
 
