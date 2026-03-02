@@ -1,6 +1,6 @@
 ---
 name: konflux-component-setup
-description: Automate Konflux component setup on new release branches - configures Tekton pipelines, Dockerfiles, RPM lockfiles, and hermetic builds for Submariner components. Supports 9 component types. Arguments are optional and order-independent.
+description: Automate Konflux component setup on new release branches - configures Tekton pipelines, Dockerfiles, RPM lockfiles, and hermetic builds for Submariner components. Supports 8 component types. Arguments are optional and order-independent.
 version: 1.0.0
 argument-hint: "[repo-shortcut] [component-name] [version]"
 user-invocable: true
@@ -12,7 +12,7 @@ context: fork
 
 Automate the setup of Konflux CI/CD builds on new release branches for Submariner components.
 
-**Handles 9 components** across 5 repositories:
+**Handles 8 components** across 5 repositories:
 
 - submariner-operator (1): operator
 - submariner (3): gateway, globalnet, route-agent
@@ -24,8 +24,8 @@ Automate the setup of Konflux CI/CD builds on new release branches for Submarine
 
 **Usage examples:**
 
-- `/konflux-component-setup operator 0.23` - setup operator for version 0.23
-- `/konflux-component-setup submariner gateway 0.23` - explicit repo + component + version
+- `/konflux-component-setup operator submariner-operator 0.23` - setup operator for v0.23
+- `/konflux-component-setup submariner gateway 0.23` - setup gateway for v0.23
 - `/konflux-component-setup` - auto-detect from current branch (if already checked out)
 
 **Shortcuts:** `operator` (submariner-operator), `submariner`, `lighthouse`, `shipyard`, `subctl`
