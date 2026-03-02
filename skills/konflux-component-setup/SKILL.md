@@ -14,33 +14,49 @@ Automate the setup of Konflux CI/CD builds on new release branches for Submarine
 
 **Handles 8 components** across 5 repositories:
 
-- submariner-operator (1): operator
-- submariner (3): gateway, globalnet, route-agent
-- lighthouse (2): agent, coredns
-- shipyard (1): nettest
-- subctl (1): subctl
+| Repository           | Component(s)                           |
+|----------------------|----------------------------------------|
+| submariner-operator  | submariner-operator                    |
+| submariner           | gateway, globalnet, route-agent        |
+| lighthouse           | agent, coredns                         |
+| shipyard             | nettest                                |
+| subctl               | subctl                                 |
 
 **Does NOT handle bundle** (different workflow - use separate skill if needed).
 
 **Usage examples:**
 
+From release-management repo:
 - `/konflux-component-setup operator 0.23` - setup operator for v0.23 (component auto-detected)
-- `/konflux-component-setup submariner gateway 0.23` - setup gateway (component required for multi-component repos)
-- `/konflux-component-setup` - auto-detect from current branch (if already checked out)
+- `/konflux-component-setup submariner gateway 0.23` - setup gateway (must specify component)
 
-**Shortcuts:** `operator` (submariner-operator), `submariner`, `lighthouse`, `shipyard`, `subctl`
+From component repo:
+- `/konflux-component-setup` - auto-detect from current branch (if already on bot branch)
+
+From anywhere:
+- `/konflux-component-setup ~/path/to/subctl subctl 0.23` - use full path
+
+**Repository shortcuts:**
+
+- `operator` → `~/go/src/submariner-io/submariner-operator`
+- `submariner` → `~/go/src/submariner-io/submariner`
+- `lighthouse` → `~/go/src/submariner-io/lighthouse`
+- `shipyard` → `~/go/src/submariner-io/shipyard`
+- `subctl` → `~/go/src/submariner-io/subctl`
 
 **Arguments** (all optional, order-independent):
 
 - `repo-shortcut`: Repository shortcut, full path, or relative path
-- `component-name`: Component name (if not specified, auto-detect from branch)
-- `version`: Release version like `0.23` (if not specified, auto-detect from current branch)
+- `component-name`: Component name (auto-detected from branch, or for single-component repos when version provided)
+- `version`: Release version like `0.23` (auto-detected from current branch if not provided)
+
+**Note:** For single-component repos (operator, shipyard, subctl), component name is auto-detected when version is provided.
 
 **What the skill does:**
 
-1. Finds and checks out the bot's PR branch: `konflux-{component}-{version}`
+1. Finds and checks out the bot's PR branch (e.g., `konflux-submariner-operator-0-23`)
 2. Validates the bot has created initial `.tekton/` files
-3. Runs 10 setup steps to configure hermetic builds, multi-platform, SBOM, etc.
+3. Runs 11 setup steps (0-10) to configure hermetic builds, multi-platform, SBOM, etc.
 4. Commits each configuration change separately for easy review
 
 **Requirements:**
@@ -438,8 +454,16 @@ if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ]; then
   exit 1
 fi
 
-echo "This will configure Konflux build for: $COMPONENT"
-echo "Expected commits: 6-7 (some steps may be skipped if already configured)"
+echo "━━━ Step 2: Confirm Setup ━━━"
+echo ""
+echo "This will configure Konflux CI for: $COMPONENT on $TARGET_BRANCH"
+echo ""
+echo "The skill will:"
+echo "  • Configure yamllint, RPM lockfiles (if needed), and Dockerfile"
+echo "  • Enable hermetic builds with prefetch"
+echo "  • Add multi-platform (ARM64) and SBOM support"
+echo "  • Update Tekton task references"
+echo "  • Create 6-7 commits (some steps may be skipped if already configured)"
 echo ""
 
 read -p "Proceed with setup? [y/N] " -n 1 -r
@@ -503,9 +527,9 @@ fi
 
 ---
 
-## Step 4: Add RPM Lockfile Support
+## Step 4: Add RPM Lockfile Support (Conditional)
 
-**Only for components with RPM dependencies** (gateway, globalnet, route-agent, nettest).
+**Only for components with RPM dependencies** (gateway, globalnet, route-agent, nettest). Automatically skipped for gomod-only components.
 
 ```bash
 set -euo pipefail
@@ -573,9 +597,9 @@ echo "✅ RPM lockfile added and committed"
 
 ---
 
-## Step 5: Add Konflux Dockerfile
+## Step 5: Copy and Configure Konflux Dockerfile
 
-Copy Dockerfile from previous release and update version references.
+Copy Dockerfile from previous release and update version references, CPE labels, and Tekton config.
 
 ```bash
 set -euo pipefail
