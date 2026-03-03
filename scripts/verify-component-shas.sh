@@ -89,7 +89,7 @@ echo "  ✓ Found bundle image: ${BUNDLE_IMAGE:0:60}..." >&2
 
 # Extract CSV from bundle (in Konflux workspace at quay.io/redhat-user-workloads)
 TMPDIR=$(mktemp -d)
-trap "rm -rf $TMPDIR" EXIT
+trap 'rm -rf "$TMPDIR"' EXIT
 
 oc image extract "$BUNDLE_IMAGE" --path /manifests/:$TMPDIR/ --confirm 2>/dev/null >/dev/null
 if [ ! -f "$TMPDIR/submariner.clusterserviceversion.yaml" ]; then
