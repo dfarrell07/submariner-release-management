@@ -942,7 +942,11 @@ if grep -q "^  - name: build-source-image$" .tekton/*.yaml; then
 fi
 
 # Add build-source-image parameter after hermetic
-sed -i '/  - name: hermetic$/,/    value: "true"$/{/    value: "true"$/a\  - name: build-source-image\n    value: "true"\n}' .tekton/*.yaml
+sed -i '/  - name: hermetic$/,/    value: "true"$/{
+  /    value: "true"$/a\
+  - name: build-source-image\
+    value: "true"
+}' .tekton/*.yaml
 
 git add .tekton/*.yaml
 git commit -s -m "Enable SBOM generation for ${COMPONENT}"
