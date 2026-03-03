@@ -610,23 +610,22 @@ else
   LOCKFILE_COMPONENT="$COMPONENT"
 fi
 
-# Copy lockfile infrastructure from previous release
-git checkout "origin/release-0.${PREV_VERSION}" -- \
-  .rpm-lockfiles/update-lockfile.sh \
-  ".rpm-lockfiles/${LOCKFILE_COMPONENT}/" 2>/dev/null || {
+# Copy lockfile infrastructure from previous release using git archive (more reliable)
+# Extract specific paths from previous release into current working tree
+if ! git archive "origin/release-0.${PREV_VERSION}" .rpm-lockfiles/ | tar -x; then
   echo "❌ ERROR: Could not copy RPM lockfile files from previous release"
-  echo "Expected: .rpm-lockfiles/update-lockfile.sh and .rpm-lockfiles/${LOCKFILE_COMPONENT}/"
+  echo "Expected: .rpm-lockfiles/ directory on branch release-0.${PREV_VERSION}"
   exit 1
-}
+fi
 
-# Verify files exist after checkout
+# Verify files exist after extraction
 if [ ! -f .rpm-lockfiles/update-lockfile.sh ]; then
-  echo "❌ ERROR: update-lockfile.sh not found after checkout"
+  echo "❌ ERROR: update-lockfile.sh not found after extraction"
   exit 1
 fi
 
 if [ ! -d ".rpm-lockfiles/${LOCKFILE_COMPONENT}" ]; then
-  echo "❌ ERROR: Lockfile directory not found after checkout: .rpm-lockfiles/${LOCKFILE_COMPONENT}"
+  echo "❌ ERROR: Lockfile directory not found after extraction: .rpm-lockfiles/${LOCKFILE_COMPONENT}"
   exit 1
 fi
 
@@ -697,19 +696,18 @@ echo "━━━ Step 4: Add Konflux Dockerfile ━━━"
 # Determine Dockerfile path
 DOCKERFILE="package/Dockerfile.${COMPONENT}.konflux"
 
-# Copy Dockerfile from previous release
-if ! git checkout "origin/release-${VERSION_MAJOR}.${PREV_VERSION}" -- "$DOCKERFILE" 2>/dev/null; then
+# Copy Dockerfile from previous release using git show (more reliable than checkout)
+if ! git show "origin/release-${VERSION_MAJOR}.${PREV_VERSION}:${DOCKERFILE}" > "${DOCKERFILE}"; then
   echo "❌ ERROR: Could not copy Dockerfile from previous release"
   echo "Expected: $DOCKERFILE on branch release-${VERSION_MAJOR}.${PREV_VERSION}"
   exit 1
 fi
 
-# CRITICAL: Verify file actually exists after checkout
+# Verify file exists after copy
 if [ ! -f "$DOCKERFILE" ]; then
-  echo "❌ ERROR: Dockerfile not found after checkout: $DOCKERFILE"
+  echo "❌ ERROR: Dockerfile not created: $DOCKERFILE"
   echo "Expected file: $DOCKERFILE"
   echo "From branch: origin/release-${VERSION_MAJOR}.${PREV_VERSION}"
-  echo "This may indicate a transient git issue. Try re-running the skill."
   exit 1
 fi
 
@@ -721,11 +719,11 @@ if [ -n "$SPECIAL_FILES" ]; then
   for file in "${FILES[@]}"; do
     # nettest has metricsproxy.konflux in scripts/nettest/
     SPECIAL_PATH="scripts/${COMPONENT}/${file}.konflux"
-    if git checkout "origin/release-${VERSION_MAJOR}.${PREV_VERSION}" -- "$SPECIAL_PATH" 2>/dev/null; then
+    if git show "origin/release-${VERSION_MAJOR}.${PREV_VERSION}:${SPECIAL_PATH}" > "${SPECIAL_PATH}" 2>/dev/null; then
       if [ -f "$SPECIAL_PATH" ]; then
         echo "✓ Copied special file: $SPECIAL_PATH"
       else
-        echo "⚠️  Warning: Special file checkout succeeded but file not found: $SPECIAL_PATH"
+        echo "⚠️  Warning: Special file copy succeeded but file not found: $SPECIAL_PATH"
       fi
     else
       echo "⚠️  Warning: Could not copy special file: $SPECIAL_PATH"
@@ -854,16 +852,16 @@ if grep -q "^  - name: build-args-file$" .tekton/*.yaml && \
   exit 0
 fi
 
-# Copy konflux.args from previous release
-if ! git checkout "origin/release-${VERSION_MAJOR}.${PREV_VERSION}" -- .tekton/konflux.args 2>/dev/null; then
+# Copy konflux.args from previous release using git show (more reliable)
+if ! git show "origin/release-${VERSION_MAJOR}.${PREV_VERSION}:.tekton/konflux.args" > .tekton/konflux.args; then
   echo "❌ ERROR: Could not copy .tekton/konflux.args from previous release"
   echo "Expected: .tekton/konflux.args on branch release-${VERSION_MAJOR}.${PREV_VERSION}"
   exit 1
 fi
 
-# Verify file exists after checkout
+# Verify file exists after copy
 if [ ! -f .tekton/konflux.args ]; then
-  echo "❌ ERROR: konflux.args not found after checkout: .tekton/konflux.args"
+  echo "❌ ERROR: konflux.args not created: .tekton/konflux.args"
   exit 1
 fi
 
