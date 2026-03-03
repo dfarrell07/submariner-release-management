@@ -1152,6 +1152,13 @@ EXPECTED_SHA256="080ad5d7cf7d0cee732a774b7e4dda0e2ccf26b58e08a8516a3b812bc73beb5
 echo "ℹ️  Downloading pipeline-patcher..."
 SCRIPT=$(curl -sL "https://raw.githubusercontent.com/simonbaird/konflux-pipeline-patcher/${PATCHER_SHA}/pipeline-patcher")
 
+# Verify download succeeded
+if [ -z "$SCRIPT" ]; then
+  echo "❌ ERROR: Failed to download pipeline-patcher script"
+  echo "Check network connectivity and GitHub access"
+  exit 1
+fi
+
 # Verify checksum
 if command -v sha256sum &>/dev/null; then
   ACTUAL_SHA256=$(echo "$SCRIPT" | sha256sum | cut -d' ' -f1)
