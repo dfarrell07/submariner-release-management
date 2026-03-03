@@ -101,7 +101,7 @@ echo "✓ Authenticated with Konflux as: $(oc whoami)"
 
 ---
 
-## Step 1: Parse Arguments
+## Step 1: Parse Arguments and Detect Repository
 
 ```bash
 #!/bin/bash
@@ -162,13 +162,29 @@ echo "Version: $VERSION"
 echo "Release type: $RELEASE_TYPE"
 echo ""
 
-# Verify in correct repo (check for expected directories and files)
-if [ ! -d "releases" ] || [ ! -d "scripts" ] || [ ! -f "Makefile" ]; then
-  echo "❌ ERROR: Must run from submariner-release-management repository root"
-  echo "Expected directories: releases/, scripts/"
-  echo "Current directory: $(pwd)"
+# Find git repository root (allows running from anywhere in repo)
+GIT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
+if [ -z "$GIT_ROOT" ]; then
+  echo "❌ ERROR: Not in a git repository"
   exit 1
 fi
+
+# Set up paths relative to git root
+SCRIPTS_DIR="$GIT_ROOT/scripts"
+RELEASES_DIR="$GIT_ROOT/releases"
+
+# Verify this is the correct repository by checking for required scripts
+if [ ! -x "$SCRIPTS_DIR/verify-fbc-snapshots.sh" ] || \
+   [ ! -x "$SCRIPTS_DIR/generate-fbc-release.sh" ] || \
+   [ ! -x "$SCRIPTS_DIR/verify-component-shas.sh" ]; then
+  echo "❌ ERROR: Required helper scripts not found"
+  echo "This skill requires the submariner-release-management repository"
+  echo "Looked in: $SCRIPTS_DIR"
+  exit 1
+fi
+
+echo "Repository root: $GIT_ROOT"
+echo ""
 
 # Check git status (working tree should be clean)
 if ! git diff-index --quiet HEAD -- 2>/dev/null; then
@@ -189,8 +205,8 @@ echo "Step 1/4: Verifying FBC snapshots"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 
-# Call verify-fbc-snapshots.sh
-SNAPSHOTS_JSON=$(./scripts/verify-fbc-snapshots.sh "$VERSION" 2>&1)
+# Call verify-fbc-snapshots.sh using absolute path
+SNAPSHOTS_JSON=$("$SCRIPTS_DIR/verify-fbc-snapshots.sh" "$VERSION" 2>&1)
 VERIFY_EXIT=$?
 
 if [ $VERIFY_EXIT -ne 0 ]; then
@@ -227,8 +243,8 @@ echo "Step 2/4: Verifying component SHAs"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 
-# Call verify-component-shas.sh with snapshots JSON
-COMPONENT_JSON=$(./scripts/verify-component-shas.sh "$VERSION" "$SNAPSHOTS_RESULT" 2>&1)
+# Call verify-component-shas.sh using absolute path
+COMPONENT_JSON=$("$SCRIPTS_DIR/verify-component-shas.sh" "$VERSION" "$SNAPSHOTS_RESULT" 2>&1)
 VERIFY_EXIT=$?
 
 if [ $VERIFY_EXIT -ne 0 ]; then
@@ -271,14 +287,17 @@ RELEASE_DATE=$(date +%Y%m%d)
 # Generate YAML for each OCP version
 declare -a CREATED_FILES
 
+# Change to git root so generate script can use relative paths
+cd "$GIT_ROOT" || exit 1
+
 for OCP_VERSION in 16 17 18 19 20 21; do
   # Get snapshot name from JSON
   SNAPSHOT=$(echo "$SNAPSHOTS_RESULT" | jq -r ".snapshots[\"4-${OCP_VERSION}\"]")
 
   echo "Generating 4-${OCP_VERSION} release..."
 
-  # Call generate-fbc-release.sh
-  YAML_FILE=$(./scripts/generate-fbc-release.sh "4-${OCP_VERSION}" "$SNAPSHOT" "$RELEASE_TYPE" "$RELEASE_DATE")
+  # Call generate-fbc-release.sh using absolute path
+  YAML_FILE=$("$SCRIPTS_DIR/generate-fbc-release.sh" "4-${OCP_VERSION}" "$SNAPSHOT" "$RELEASE_TYPE" "$RELEASE_DATE")
   GENERATE_EXIT=$?
 
   if [ $GENERATE_EXIT -ne 0 ]; then
@@ -310,8 +329,8 @@ VALIDATION_FAILED=0
 for YAML_FILE in "${CREATED_FILES[@]}"; do
   echo "Validating $(basename "$YAML_FILE")..."
 
-  # Run make test-remote (includes all validations)
-  if make test-remote FILE="$YAML_FILE" >/dev/null 2>&1; then
+  # Run make test-remote from git root using -C flag
+  if make -C "$GIT_ROOT" test-remote FILE="$YAML_FILE" >/dev/null 2>&1; then
     echo "  ✓ Validation passed"
   else
     echo "  ✗ Validation failed"
@@ -322,7 +341,7 @@ done
 if [ $VALIDATION_FAILED -gt 0 ]; then
   echo ""
   echo "❌ $VALIDATION_FAILED YAML(s) failed validation"
-  echo "Run 'make test-remote FILE=<yaml>' for details"
+  echo "Run 'make -C $GIT_ROOT test-remote FILE=<yaml>' for details"
   exit 1
 fi
 
@@ -342,8 +361,8 @@ echo "Creating commit"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 
-# Stage all created files
-git add releases/fbc/ || {
+# Stage all created files using absolute path
+git add "$RELEASES_DIR/fbc/" || {
   echo "❌ ERROR: Failed to stage files"
   exit 1
 }
