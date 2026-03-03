@@ -1094,8 +1094,12 @@ for FILE_TYPE in pull-request push; do
   # Create temp file with updated CEL expression
   echo "$CEL_EXPR_UPDATED" > /tmp/cel-expr-${FILE_TYPE}.txt
 
-  # Replace bot's 2-line annotation with filtered 1-line version
-  sed -i '/pipelinesascode.tekton.dev\/on-cel-expression:/,/== "release-.*"$/d' "$CURRENT_FILE"
+  # Delete bot's CEL expression (handles both 1-line and 2-line formats)
+  # Bot may generate: "...on-cel-expression: event == \"pull_request\" && target_branch\n      == \"release-0.23\""
+  # This reads the annotation line + next line and deletes both
+  sed -i '/pipelinesascode.tekton.dev\/on-cel-expression:/{N;d;}' "$CURRENT_FILE"
+
+  # Insert updated CEL expression after max-keep-runs
   sed -i '/pipelinesascode.tekton.dev\/max-keep-runs:/r /tmp/cel-expr-'${FILE_TYPE}'.txt' "$CURRENT_FILE"
 done
 
