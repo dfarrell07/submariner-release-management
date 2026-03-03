@@ -524,29 +524,29 @@ echo "━━━ Step 2: Configure YAMLlint Ignore ━━━"
 CHANGED=false
 
 # Add .tekton
-if ! grep -q "\.tekton" .yamllint.yml 2>/dev/null; then
+grep -q "\.tekton" .yamllint.yml 2>/dev/null && {
+  echo "ℹ️  .tekton already in yamllint ignore"
+} || {
   sed -i '/^ignore: |$/a\  .tekton' .yamllint.yml || {
     echo "❌ ERROR: Failed to add .tekton to yamllint ignore"
     exit 1
   }
   echo "✓ Added .tekton to yamllint ignore"
   CHANGED=true
-else
-  echo "ℹ️  .tekton already in yamllint ignore"
-fi
+}
 
 # Add .rpm-lockfiles if component has RPM dependencies
 if [[ "$PREFETCH_TYPE" == *"rpm"* ]]; then
-  if ! grep -q "\.rpm-lockfiles" .yamllint.yml 2>/dev/null; then
+  grep -q "\.rpm-lockfiles" .yamllint.yml 2>/dev/null && {
+    echo "ℹ️  .rpm-lockfiles already in yamllint ignore"
+  } || {
     sed -i '/^ignore: |$/a\  .rpm-lockfiles' .yamllint.yml || {
       echo "❌ ERROR: Failed to add .rpm-lockfiles to yamllint ignore"
       exit 1
     }
     echo "✓ Added .rpm-lockfiles to yamllint ignore"
     CHANGED=true
-  else
-    echo "ℹ️  .rpm-lockfiles already in yamllint ignore"
-  fi
+  }
 fi
 
 if [ "$CHANGED" = true ]; then
