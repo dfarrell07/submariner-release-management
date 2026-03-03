@@ -550,7 +550,10 @@ if [[ "$PREFETCH_TYPE" == *"rpm"* ]]; then
 fi
 
 if [ "$CHANGED" = true ]; then
-  git add .yamllint.yml
+  if ! git add .yamllint.yml; then
+    echo "❌ ERROR: Failed to stage .yamllint.yml"
+    exit 1
+  fi
   if ! git commit -s -m "Configure yamllint to ignore .tekton and .rpm-lockfiles"; then
     echo "❌ ERROR: Failed to commit yamllint configuration"
     exit 1
@@ -647,7 +650,10 @@ if [ ! -f ".rpm-lockfiles/${LOCKFILE_COMPONENT}/rpms.lock.yaml" ]; then
   exit 1
 fi
 
-git add .rpm-lockfiles/
+if ! git add .rpm-lockfiles/; then
+  echo "❌ ERROR: Failed to stage .rpm-lockfiles/"
+  exit 1
+fi
 if ! git commit -s -m "Add RPM lockfile support for ${LOCKFILE_COMPONENT}"; then
   echo "❌ ERROR: Failed to commit RPM lockfile changes"
   exit 1
@@ -786,7 +792,16 @@ else
 fi
 
 # Commit changes
-git add package/ scripts/ .tekton/ 2>/dev/null || git add package/ .tekton/
+if ! git add package/ .tekton/; then
+  echo "❌ ERROR: Failed to stage package/ and .tekton/"
+  exit 1
+fi
+
+# Also add scripts/ if it exists (optional - only nettest has special files)
+if [ -d scripts/ ]; then
+  git add scripts/ || true  # Non-fatal if scripts/ staging fails
+fi
+
 if ! git commit -s -m "Add Konflux dockerfile for ${COMPONENT} and configure tekton to use it"; then
   echo "❌ ERROR: Failed to commit changes"
   exit 1
@@ -882,7 +897,10 @@ fi
 
 echo "✓ Added build-args-file parameter to Tekton config"
 
-git add .tekton/
+if ! git add .tekton/; then
+  echo "❌ ERROR: Failed to stage .tekton/"
+  exit 1
+fi
 if ! git commit -s -m "Add build args file to tekton config"; then
   echo "❌ ERROR: Failed to commit changes"
   exit 1
@@ -976,7 +994,10 @@ if ! grep -q "name: hermetic" .tekton/*.yaml || ! grep -q "name: prefetch-input"
   exit 1
 fi
 
-git add .tekton/*.yaml
+if ! git add .tekton/*.yaml; then
+  echo "❌ ERROR: Failed to stage .tekton/*.yaml"
+  exit 1
+fi
 if ! git commit -s -m "Enable hermetic builds with prefetching for ${COMPONENT}"; then
   echo "❌ ERROR: Failed to commit hermetic builds configuration"
   exit 1
@@ -1028,7 +1049,10 @@ if ! grep -q "linux/arm64" .tekton/*.yaml; then
   exit 1
 fi
 
-git add .tekton/*.yaml
+if ! git add .tekton/*.yaml; then
+  echo "❌ ERROR: Failed to stage .tekton/*.yaml"
+  exit 1
+fi
 if ! git commit -s -m "Add multi-platform build support for ${COMPONENT}"; then
   echo "❌ ERROR: Failed to commit multi-platform configuration"
   exit 1
@@ -1084,7 +1108,10 @@ if ! grep -q "name: build-source-image" .tekton/*.yaml; then
   exit 1
 fi
 
-git add .tekton/*.yaml
+if ! git add .tekton/*.yaml; then
+  echo "❌ ERROR: Failed to stage .tekton/*.yaml"
+  exit 1
+fi
 if ! git commit -s -m "Enable SBOM generation for ${COMPONENT}"; then
   echo "❌ ERROR: Failed to commit SBOM configuration"
   exit 1
@@ -1154,7 +1181,10 @@ if git diff --quiet .tekton/*.yaml; then
   exit 0
 fi
 
-git add .tekton/*.yaml
+if ! git add .tekton/*.yaml; then
+  echo "❌ ERROR: Failed to stage .tekton/*.yaml"
+  exit 1
+fi
 if ! git commit -s -m "Update Tekton task references to latest versions"; then
   echo "❌ ERROR: Failed to commit task reference updates"
   exit 1
@@ -1272,12 +1302,21 @@ if ! yq eval '.' .tekton/*.yaml > /dev/null 2>&1; then
 fi
 
 # Commit only the files we modified
-git add .tekton/${COMPONENT}-${VERSION_DASHED}-*.yaml
-git commit -s -m "Avoid building operator when updating bundle
+if ! git add .tekton/${COMPONENT}-${VERSION_DASHED}-*.yaml; then
+  echo "❌ ERROR: Failed to stage modified Tekton files"
+  rm -f /tmp/cel-expr-*.txt
+  exit 1
+fi
+
+if ! git commit -s -m "Avoid building operator when updating bundle
 
 Add file change filters to CEL expressions in Tekton pipelines.
 This prevents operator builds when only bundle files change,
-reducing unnecessary builds and pipeline runs."
+reducing unnecessary builds and pipeline runs."; then
+  echo "❌ ERROR: Failed to commit file change filters"
+  rm -f /tmp/cel-expr-*.txt
+  exit 1
+fi
 
 echo "✅ File change filters added and committed"
 
