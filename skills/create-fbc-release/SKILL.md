@@ -125,7 +125,7 @@ for arg in "$ARG1" "$ARG2"; do
     --stage|--prod)
       RELEASE_TYPE="${arg#--}"
       ;;
-    [0-9].[0-9]*([0-9]).[0-9]*([0-9])|[0-9].[0-9]*([0-9]))
+    [0-9].[0-9]|[0-9].[0-9].[0-9]|[0-9].[0-9][0-9]|[0-9].[0-9][0-9].[0-9]|[0-9].[0-9][0-9].[0-9][0-9])
       VERSION="$arg"
       ;;
     *)
@@ -306,7 +306,7 @@ echo ""
 VALIDATION_FAILED=0
 
 for YAML_FILE in "${CREATED_FILES[@]}"; do
-  echo "Validating $(basename $YAML_FILE)..."
+  echo "Validating $(basename "$YAML_FILE")..."
 
   # Run make test-remote (includes all validations)
   if make test-remote FILE="$YAML_FILE" >/dev/null 2>&1; then
