@@ -269,18 +269,18 @@ RELEASE_DATE=$(date +%Y%m%d)
 # Generate YAML for each OCP version
 declare -a CREATED_FILES
 
-for VERSION in 16 17 18 19 20 21; do
+for OCP_VERSION in 16 17 18 19 20 21; do
   # Get snapshot name from JSON
-  SNAPSHOT=$(echo "$SNAPSHOTS_RESULT" | jq -r ".snapshots[\"4-${VERSION}\"]")
+  SNAPSHOT=$(echo "$SNAPSHOTS_RESULT" | jq -r ".snapshots[\"4-${OCP_VERSION}\"]")
 
-  echo "Generating 4-${VERSION} release..."
+  echo "Generating 4-${OCP_VERSION} release..."
 
   # Call generate-fbc-release.sh
-  YAML_FILE=$(./scripts/generate-fbc-release.sh "4-${VERSION}" "$SNAPSHOT" "$RELEASE_TYPE" "$RELEASE_DATE")
+  YAML_FILE=$(./scripts/generate-fbc-release.sh "4-${OCP_VERSION}" "$SNAPSHOT" "$RELEASE_TYPE" "$RELEASE_DATE")
   GENERATE_EXIT=$?
 
   if [ $GENERATE_EXIT -ne 0 ]; then
-    echo "❌ Failed to generate YAML for 4-${VERSION}"
+    echo "❌ Failed to generate YAML for 4-${OCP_VERSION}"
     exit 1
   fi
 
