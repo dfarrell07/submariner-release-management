@@ -72,7 +72,6 @@ From anywhere:
 **REQUIRED**: Verify tools and repository state. If this step fails, do not proceed to subsequent steps.
 
 ```bash
-set -euo pipefail
 
 MISSING_TOOLS=()
 
@@ -127,7 +126,6 @@ echo "✓ Prerequisites verified: bash 4.0+, git, sed, awk, curl, jq, sha256sum/
 Parse arguments to determine repository path, component name, and version information.
 
 ```bash
-set -euo pipefail
 
 # Component metadata: component:prefetch_type:has_cpe:special_files
 # prefetch_type: gomod, gomod+rpm, rpm
@@ -501,7 +499,6 @@ echo ""
 Add `.tekton` and `.rpm-lockfiles` (if needed) to yamllint ignore list.
 
 ```bash
-set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
@@ -571,7 +568,6 @@ fi
 **Only for components with RPM dependencies** (submariner-gateway, submariner-globalnet, submariner-route-agent, nettest). Automatically skipped for gomod-only components.
 
 ```bash
-set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
@@ -667,7 +663,6 @@ echo "✅ RPM lockfile added and committed"
 Copy Dockerfile from previous release and update version references, CPE labels, and Tekton config.
 
 ```bash
-set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
@@ -814,7 +809,6 @@ echo "✅ Dockerfile configured and committed"
 **Only for submariner-operator**. Copy and configure `.tekton/konflux.args` build arguments file. Automatically skipped for other components.
 
 ```bash
-set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
@@ -913,7 +907,6 @@ echo "✅ Build args file configured and committed"
 Add prefetch-input and hermetic flag to Tekton config.
 
 ```bash
-set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
@@ -1010,7 +1003,6 @@ echo "✅ Hermetic builds enabled and committed"
 Add multi-architecture support (ARM64, PPC64LE, S390X).
 
 ```bash
-set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
@@ -1065,7 +1057,6 @@ echo "✅ Multi-platform support enabled and committed"
 Enable source image builds for SBOM.
 
 ```bash
-set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
@@ -1124,7 +1115,6 @@ echo "✅ SBOM generation enabled and committed"
 Update Tekton task references to latest versions using pipeline-patcher.
 
 ```bash
-set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
@@ -1206,7 +1196,6 @@ Add CEL expression filters to prevent operator builds when only bundle changes.
 **Operator-specific:** This step only runs for submariner-operator. Other components skip this step.
 
 ```bash
-set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
@@ -1336,7 +1325,6 @@ rm -f /tmp/cel-expr-*.txt
 Show what was done and provide next steps.
 
 ```bash
-set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
