@@ -162,9 +162,11 @@ echo "Version: $VERSION"
 echo "Release type: $RELEASE_TYPE"
 echo ""
 
-# Verify in correct repo
-if [ ! -f "Makefile" ] || ! grep -q "submariner-release-management" Makefile 2>/dev/null; then
+# Verify in correct repo (check for expected directories and files)
+if [ ! -d "releases" ] || [ ! -d "scripts" ] || [ ! -f "Makefile" ]; then
   echo "❌ ERROR: Must run from submariner-release-management repository root"
+  echo "Expected directories: releases/, scripts/"
+  echo "Current directory: $(pwd)"
   exit 1
 fi
 
