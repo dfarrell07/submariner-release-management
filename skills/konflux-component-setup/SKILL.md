@@ -606,28 +606,46 @@ else
   LOCKFILE_COMPONENT="$COMPONENT"
 fi
 
-# Copy lockfile infrastructure from previous release using git archive (more reliable)
-# Extract specific paths from previous release into current working tree
-if ! git archive "origin/release-0.${PREV_VERSION}" .rpm-lockfiles/ | tar -x; then
-  echo "❌ ERROR: Could not copy RPM lockfile files from previous release"
-  echo "Expected: .rpm-lockfiles/ directory on branch release-0.${PREV_VERSION}"
+# Copy lockfile infrastructure:
+# - Scripts (update-lockfile.sh, etc.) from devel (always use latest)
+# - Component directory from previous release (starting point for new release)
+
+# Copy scripts from devel using git show (more reliable)
+mkdir -p .rpm-lockfiles
+if ! git show "origin/devel:.rpm-lockfiles/update-lockfile.sh" > .rpm-lockfiles/update-lockfile.sh; then
+  echo "❌ ERROR: Could not copy update-lockfile.sh from devel"
   exit 1
 fi
 
-# Verify files exist after extraction
+# Copy additional scripts if they exist
+for script in check-repo-access.sh verify-packages.sh; do
+  if git show "origin/devel:.rpm-lockfiles/${script}" > ".rpm-lockfiles/${script}" 2>/dev/null; then
+    chmod +x ".rpm-lockfiles/${script}"
+  fi
+done
+
+# Verify update-lockfile.sh exists
 if [ ! -f .rpm-lockfiles/update-lockfile.sh ]; then
-  echo "❌ ERROR: update-lockfile.sh not found after extraction"
+  echo "❌ ERROR: update-lockfile.sh not created"
   exit 1
 fi
 
-if [ ! -d ".rpm-lockfiles/${LOCKFILE_COMPONENT}" ]; then
-  echo "❌ ERROR: Lockfile directory not found after extraction: .rpm-lockfiles/${LOCKFILE_COMPONENT}"
-  exit 1
-fi
-
-# Make script executable
+# Make update-lockfile.sh executable
 if ! chmod +x .rpm-lockfiles/update-lockfile.sh; then
   echo "❌ ERROR: Failed to make update-lockfile.sh executable"
+  exit 1
+fi
+
+# Copy component-specific lockfile directory from previous release
+if ! git archive "origin/release-0.${PREV_VERSION}" ".rpm-lockfiles/${LOCKFILE_COMPONENT}/" | tar -x; then
+  echo "❌ ERROR: Could not copy lockfile directory from previous release"
+  echo "Expected: .rpm-lockfiles/${LOCKFILE_COMPONENT}/ on branch release-0.${PREV_VERSION}"
+  exit 1
+fi
+
+# Verify component directory exists
+if [ ! -d ".rpm-lockfiles/${LOCKFILE_COMPONENT}" ]; then
+  echo "❌ ERROR: Lockfile directory not found: .rpm-lockfiles/${LOCKFILE_COMPONENT}"
   exit 1
 fi
 
