@@ -14,27 +14,30 @@ Automate the setup of Konflux CI/CD builds on new release branches for Submarine
 
 **Handles 8 components** across 5 repositories:
 
-| Repository           | Component(s)                                           |
-|----------------------|--------------------------------------------------------|
-| submariner-operator  | submariner-operator                                    |
-| submariner           | submariner-gateway, submariner-globalnet, submariner-route-agent |
-| lighthouse           | lighthouse-agent, lighthouse-coredns                   |
-| shipyard             | nettest                                                |
-| subctl               | subctl                                                 |
+| Repository          | Component(s)                                                              |
+|---------------------|---------------------------------------------------------------------------|
+| submariner-operator | submariner-operator                                                       |
+| submariner          | submariner-gateway, submariner-globalnet, submariner-route-agent          |
+| lighthouse          | lighthouse-agent, lighthouse-coredns                                      |
+| shipyard            | nettest                                                                   |
+| subctl              | subctl                                                                    |
 
 **Does NOT handle bundle** (different workflow - use separate skill if needed).
 
 **Usage examples:**
 
 From release-management repo:
+
 - `/konflux-component-setup operator 0.23` - setup operator for v0.23 (component auto-detected)
 - `/konflux-component-setup submariner submariner-gateway 0.23` - setup gateway (full component name required)
 - `/konflux-component-setup lighthouse lighthouse-agent 0.23` - setup lighthouse agent
 
 From component repo:
+
 - `/konflux-component-setup` - auto-detect from current branch (if already on bot branch)
 
 From anywhere:
+
 - `/konflux-component-setup ~/path/to/subctl subctl 0.23` - use full path
 
 **Repository shortcuts:**
@@ -72,7 +75,6 @@ From anywhere:
 **REQUIRED**: Verify tools and repository state. If this step fails, do not proceed to subsequent steps.
 
 ```bash
-
 MISSING_TOOLS=()
 
 command -v git &>/dev/null || MISSING_TOOLS+=("git")
@@ -126,7 +128,6 @@ echo "✓ Prerequisites verified: bash 4.0+, git, sed, awk, curl, jq, sha256sum/
 Parse arguments to determine repository path, component name, and version information.
 
 ```bash
-
 # Component metadata: component:prefetch_type:has_cpe:special_files
 # prefetch_type: gomod, gomod+rpm, rpm
 # has_cpe: yes/no (whether component needs CPE label update)
@@ -499,7 +500,6 @@ echo ""
 Add `.tekton` and `.rpm-lockfiles` (if needed) to yamllint ignore list.
 
 ```bash
-
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 PREFETCH_TYPE=$(cat /tmp/konflux-setup-prefetch-type.txt 2>/dev/null)
@@ -565,10 +565,10 @@ fi
 
 ## Step 3: Add RPM Lockfile Support (Conditional)
 
-**Only for components with RPM dependencies** (submariner-gateway, submariner-globalnet, submariner-route-agent, nettest). Automatically skipped for gomod-only components.
+**Only for components with RPM dependencies** (submariner-gateway, submariner-globalnet,
+submariner-route-agent, nettest). Automatically skipped for gomod-only components.
 
 ```bash
-
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 PREFETCH_TYPE=$(cat /tmp/konflux-setup-prefetch-type.txt 2>/dev/null)
@@ -681,7 +681,6 @@ echo "✅ RPM lockfile added and committed"
 Copy Dockerfile from previous release and update version references, CPE labels, and Tekton config.
 
 ```bash
-
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 VERSION_MAJOR=$(cat /tmp/konflux-setup-version-dotted.txt 2>/dev/null | cut -d. -f1)
@@ -827,7 +826,6 @@ echo "✅ Dockerfile configured and committed"
 **Only for submariner-operator**. Copy and configure `.tekton/konflux.args` build arguments file. Automatically skipped for other components.
 
 ```bash
-
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 VERSION_MAJOR=$(cat /tmp/konflux-setup-version-dotted.txt 2>/dev/null | cut -d. -f1)
@@ -925,7 +923,6 @@ echo "✅ Build args file configured and committed"
 Add prefetch-input and hermetic flag to Tekton config.
 
 ```bash
-
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 PREFETCH_TYPE=$(cat /tmp/konflux-setup-prefetch-type.txt 2>/dev/null)
@@ -1021,7 +1018,6 @@ echo "✅ Hermetic builds enabled and committed"
 Add multi-architecture support (ARM64, PPC64LE, S390X).
 
 ```bash
-
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
@@ -1075,7 +1071,6 @@ echo "✅ Multi-platform support enabled and committed"
 Enable source image builds for SBOM.
 
 ```bash
-
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
@@ -1133,7 +1128,6 @@ echo "✅ SBOM generation enabled and committed"
 Update Tekton task references to latest versions using pipeline-patcher.
 
 ```bash
-
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
@@ -1214,7 +1208,6 @@ Add CEL expression filters to prevent operator builds when only bundle changes.
 **Operator-specific:** This step only runs for submariner-operator. Other components skip this step.
 
 ```bash
-
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 VERSION_MAJOR=$(cat /tmp/konflux-setup-version-major.txt 2>/dev/null)
@@ -1343,7 +1336,6 @@ rm -f /tmp/cel-expr-*.txt
 Show what was done and provide next steps.
 
 ```bash
-
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 TARGET_BRANCH=$(cat /tmp/konflux-setup-target-branch.txt 2>/dev/null)
