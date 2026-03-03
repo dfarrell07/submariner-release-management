@@ -989,7 +989,7 @@ else
   ACTUAL_SHA256=$(echo "$SCRIPT" | shasum -a 256 | cut -d' ' -f1)
 fi
 
-if [[ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]]; then
+if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
   echo "❌ ERROR: Pipeline patcher checksum mismatch!"
   echo "Expected: $EXPECTED_SHA256"
   echo "Actual:   $ACTUAL_SHA256"
