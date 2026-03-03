@@ -1282,11 +1282,35 @@ for FILE_TYPE in pull-request push; do
     sed -e "s/release-${VERSION_MAJOR}.${PREV_VERSION}/release-${VERSION_MAJOR}.${VERSION_MINOR}/g" \
         -e "s/${COMPONENT}-${PREV_VERSION_DASHED}/${COMPONENT}-${VERSION_DASHED}/g")
 
+  # Verify max-keep-runs exists before modifying (we need it as insertion point)
+  grep -q 'pipelinesascode.tekton.dev/max-keep-runs:' "$CURRENT_FILE" || {
+    echo "⚠️  Warning: max-keep-runs annotation not found in $CURRENT_FILE"
+    echo "   Cannot add file change filters without insertion point. Skipping."
+    continue
+  }
+
   # Delete bot's CEL expression (handles both 1-line and 2-line formats)
-  # Bot may generate: "...on-cel-expression: event == \"pull_request\" && target_branch\n      == \"release-0.23\""
-  # This reads the annotation line + next line and deletes both
-  sed -i '/pipelinesascode.tekton.dev\/on-cel-expression:/{N;d;}' "$CURRENT_FILE" || {
+  # Bot may generate 2-line: "...on-cel-expression: event == \"pull_request\" && target_branch\n      == \"release-0.23\""
+  # Or 1-line: "...on-cel-expression: event == \"pull_request\" && target_branch == \"release-0.23\""
+  awk '/pipelinesascode.tekton.dev\/on-cel-expression:/ {
+    skip=1
+    next
+  }
+  skip && /^[[:space:]]+==/ {
+    skip=0
+    next
+  }
+  {
+    skip=0
+    print
+  }' "$CURRENT_FILE" > "${CURRENT_FILE}.tmp" || {
     echo "❌ ERROR: Failed to delete bot's CEL expression from $CURRENT_FILE"
+    rm -f "${CURRENT_FILE}.tmp"
+    exit 1
+  }
+
+  mv "${CURRENT_FILE}.tmp" "$CURRENT_FILE" || {
+    echo "❌ ERROR: Failed to replace $CURRENT_FILE after CEL deletion"
     exit 1
   }
 
