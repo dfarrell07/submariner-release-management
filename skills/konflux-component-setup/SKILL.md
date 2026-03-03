@@ -468,12 +468,15 @@ IFS=':' read -r PREFETCH_TYPE HAS_CPE SPECIAL_FILES <<< "${COMPONENT_META[$COMPO
 echo "$COMPONENT" > /tmp/konflux-setup-component.txt
 echo "$VERSION_DASHED" > /tmp/konflux-setup-version-dashed.txt
 echo "$VERSION_DOTTED" > /tmp/konflux-setup-version-dotted.txt
+echo "$VERSION_MAJOR" > /tmp/konflux-setup-version-major.txt
+echo "$VERSION_MINOR" > /tmp/konflux-setup-version-minor.txt
 echo "$TARGET_BRANCH" > /tmp/konflux-setup-target-branch.txt
 echo "$PREV_VERSION" > /tmp/konflux-setup-prev-version.txt
 echo "$ACM_VERSION" > /tmp/konflux-setup-acm-version.txt
 echo "$PREFETCH_TYPE" > /tmp/konflux-setup-prefetch-type.txt
 echo "$HAS_CPE" > /tmp/konflux-setup-has-cpe.txt
 echo "$SPECIAL_FILES" > /tmp/konflux-setup-special-files.txt
+echo "$(pwd)" > /tmp/konflux-setup-repo-path.txt
 
 # Summary
 echo ""
