@@ -525,7 +525,10 @@ CHANGED=false
 
 # Add .tekton
 if ! grep -q "\.tekton" .yamllint.yml 2>/dev/null; then
-  sed -i '/^ignore: |$/a\  .tekton' .yamllint.yml
+  if ! sed -i '/^ignore: |$/a\  .tekton' .yamllint.yml; then
+    echo "❌ ERROR: Failed to add .tekton to yamllint ignore"
+    exit 1
+  fi
   echo "✓ Added .tekton to yamllint ignore"
   CHANGED=true
 else
@@ -535,7 +538,10 @@ fi
 # Add .rpm-lockfiles if component has RPM dependencies
 if [[ "$PREFETCH_TYPE" == *"rpm"* ]]; then
   if ! grep -q "\.rpm-lockfiles" .yamllint.yml 2>/dev/null; then
-    sed -i '/^ignore: |$/a\  .rpm-lockfiles' .yamllint.yml
+    if ! sed -i '/^ignore: |$/a\  .rpm-lockfiles' .yamllint.yml; then
+      echo "❌ ERROR: Failed to add .rpm-lockfiles to yamllint ignore"
+      exit 1
+    fi
     echo "✓ Added .rpm-lockfiles to yamllint ignore"
     CHANGED=true
   else
@@ -545,7 +551,10 @@ fi
 
 if [ "$CHANGED" = true ]; then
   git add .yamllint.yml
-  git commit -s -m "Configure yamllint to ignore .tekton and .rpm-lockfiles"
+  if ! git commit -s -m "Configure yamllint to ignore .tekton and .rpm-lockfiles"; then
+    echo "❌ ERROR: Failed to commit yamllint configuration"
+    exit 1
+  fi
   echo "✅ Committed yamllint configuration"
 else
   echo "✅ YAMLlint already configured (no commit needed)"
@@ -607,8 +616,22 @@ git checkout "origin/release-0.${PREV_VERSION}" -- \
   exit 1
 }
 
+# Verify files exist after checkout
+if [ ! -f .rpm-lockfiles/update-lockfile.sh ]; then
+  echo "❌ ERROR: update-lockfile.sh not found after checkout"
+  exit 1
+fi
+
+if [ ! -d ".rpm-lockfiles/${LOCKFILE_COMPONENT}" ]; then
+  echo "❌ ERROR: Lockfile directory not found after checkout: .rpm-lockfiles/${LOCKFILE_COMPONENT}"
+  exit 1
+fi
+
 # Make script executable
-chmod +x .rpm-lockfiles/update-lockfile.sh
+if ! chmod +x .rpm-lockfiles/update-lockfile.sh; then
+  echo "❌ ERROR: Failed to make update-lockfile.sh executable"
+  exit 1
+fi
 
 # Generate lockfile
 echo "ℹ️  Generating RPM lockfile for $LOCKFILE_COMPONENT..."
@@ -625,7 +648,10 @@ if [ ! -f ".rpm-lockfiles/${LOCKFILE_COMPONENT}/rpms.lock.yaml" ]; then
 fi
 
 git add .rpm-lockfiles/
-git commit -s -m "Add RPM lockfile support for ${LOCKFILE_COMPONENT}"
+if ! git commit -s -m "Add RPM lockfile support for ${LOCKFILE_COMPONENT}"; then
+  echo "❌ ERROR: Failed to commit RPM lockfile changes"
+  exit 1
+fi
 echo "✅ RPM lockfile added and committed"
 ```
 
@@ -672,6 +698,15 @@ if ! git checkout "origin/release-${VERSION_MAJOR}.${PREV_VERSION}" -- "$DOCKERF
   exit 1
 fi
 
+# CRITICAL: Verify file actually exists after checkout
+if [ ! -f "$DOCKERFILE" ]; then
+  echo "❌ ERROR: Dockerfile not found after checkout: $DOCKERFILE"
+  echo "Expected file: $DOCKERFILE"
+  echo "From branch: origin/release-${VERSION_MAJOR}.${PREV_VERSION}"
+  echo "This may indicate a transient git issue. Try re-running the skill."
+  exit 1
+fi
+
 echo "✓ Copied Dockerfile from release-${VERSION_MAJOR}.${PREV_VERSION}"
 
 # Copy special files if needed
@@ -681,7 +716,11 @@ if [ -n "$SPECIAL_FILES" ]; then
     # nettest has metricsproxy.konflux in scripts/nettest/
     SPECIAL_PATH="scripts/${COMPONENT}/${file}.konflux"
     if git checkout "origin/release-${VERSION_MAJOR}.${PREV_VERSION}" -- "$SPECIAL_PATH" 2>/dev/null; then
-      echo "✓ Copied special file: $SPECIAL_PATH"
+      if [ -f "$SPECIAL_PATH" ]; then
+        echo "✓ Copied special file: $SPECIAL_PATH"
+      else
+        echo "⚠️  Warning: Special file checkout succeeded but file not found: $SPECIAL_PATH"
+      fi
     else
       echo "⚠️  Warning: Could not copy special file: $SPECIAL_PATH"
     fi
@@ -689,34 +728,69 @@ if [ -n "$SPECIAL_FILES" ]; then
 fi
 
 # Update version references in Dockerfile
-sed -i "s/release-${VERSION_MAJOR}.${PREV_VERSION}/${TARGET_BRANCH}/g" "$DOCKERFILE"
+if ! sed -i "s/release-${VERSION_MAJOR}.${PREV_VERSION}/${TARGET_BRANCH}/g" "$DOCKERFILE"; then
+  echo "❌ ERROR: Failed to update branch references in Dockerfile"
+  exit 1
+fi
+
+# Verify the sed actually changed something
+if ! grep -q "${TARGET_BRANCH}" "$DOCKERFILE"; then
+  echo "❌ ERROR: Branch reference update failed - ${TARGET_BRANCH} not found in Dockerfile"
+  exit 1
+fi
+
 echo "✓ Updated branch references: release-${VERSION_MAJOR}.${PREV_VERSION} -> ${TARGET_BRANCH}"
 
 # Update CPE label if component has it
 if [ "$HAS_CPE" = "yes" ]; then
   if grep -q "cpe=" "$DOCKERFILE"; then
-    sed -i "s/cpe=\"cpe:\/a:redhat:acm:[0-9.]*::el9\"/cpe=\"cpe:\/a:redhat:acm:2.${ACM_VERSION}::el9\"/" "$DOCKERFILE"
-    echo "✓ Updated CPE label: ACM 2.${ACM_VERSION}"
+    if ! sed -i "s/cpe=\"cpe:\/a:redhat:acm:[0-9.]*::el9\"/cpe=\"cpe:\/a:redhat:acm:2.${ACM_VERSION}::el9\"/" "$DOCKERFILE"; then
+      echo "❌ ERROR: Failed to update CPE label in Dockerfile"
+      exit 1
+    fi
+    # Verify the update worked
+    if grep -q "cpe=\"cpe:/a:redhat:acm:2.${ACM_VERSION}::el9\"" "$DOCKERFILE"; then
+      echo "✓ Updated CPE label: ACM 2.${ACM_VERSION}"
+    else
+      echo "❌ ERROR: CPE label update verification failed"
+      exit 1
+    fi
   else
-    echo "⚠️  Warning: CPE label expected but not found in Dockerfile"
+    echo "⚠️  Warning: CPE label not found in Dockerfile (component may not need it)"
   fi
 fi
 
 # Remove obsolete go generate line if present (operator only)
 if [ "$COMPONENT" = "submariner-operator" ]; then
   if grep -q "^RUN go generate pkg/embeddedyamls/generate.go$" "$DOCKERFILE"; then
-    sed -i '/^RUN go generate pkg\/embeddedyamls\/generate.go$/d' "$DOCKERFILE"
+    if ! sed -i '/^RUN go generate pkg\/embeddedyamls\/generate.go$/d' "$DOCKERFILE"; then
+      echo "❌ ERROR: Failed to remove obsolete go generate line"
+      exit 1
+    fi
     echo "✓ Removed obsolete go generate line"
   fi
 fi
 
 # Update Tekton config to use Konflux Dockerfile
-sed -i "s|package/Dockerfile.${COMPONENT}|package/Dockerfile.${COMPONENT}.konflux|g" .tekton/*.yaml
-echo "✓ Updated Tekton to use Konflux Dockerfile"
+if ! sed -i "s|package/Dockerfile.${COMPONENT}|package/Dockerfile.${COMPONENT}.konflux|g" .tekton/*.yaml; then
+  echo "❌ ERROR: Failed to update Tekton config to use Konflux Dockerfile"
+  exit 1
+fi
+
+# Verify Tekton update worked
+if grep -q "package/Dockerfile.${COMPONENT}.konflux" .tekton/*.yaml; then
+  echo "✓ Updated Tekton to use Konflux Dockerfile"
+else
+  echo "❌ ERROR: Tekton config update verification failed"
+  exit 1
+fi
 
 # Commit changes
 git add package/ scripts/ .tekton/ 2>/dev/null || git add package/ .tekton/
-git commit -s -m "Add Konflux dockerfile for ${COMPONENT} and configure tekton to use it"
+if ! git commit -s -m "Add Konflux dockerfile for ${COMPONENT} and configure tekton to use it"; then
+  echo "❌ ERROR: Failed to commit changes"
+  exit 1
+fi
 echo "✅ Dockerfile configured and committed"
 ```
 
@@ -772,18 +846,47 @@ if ! git checkout "origin/release-${VERSION_MAJOR}.${PREV_VERSION}" -- .tekton/k
   exit 1
 fi
 
+# Verify file exists after checkout
+if [ ! -f .tekton/konflux.args ]; then
+  echo "❌ ERROR: konflux.args not found after checkout: .tekton/konflux.args"
+  exit 1
+fi
+
 echo "✓ Copied .tekton/konflux.args from release-${VERSION_MAJOR}.${PREV_VERSION}"
 
 # Update version references
-sed -i "s/release-${VERSION_MAJOR}.${PREV_VERSION}/${TARGET_BRANCH}/g" .tekton/konflux.args
+if ! sed -i "s/release-${VERSION_MAJOR}.${PREV_VERSION}/${TARGET_BRANCH}/g" .tekton/konflux.args; then
+  echo "❌ ERROR: Failed to update version references in konflux.args"
+  exit 1
+fi
+
+# Verify the sed worked
+if ! grep -q "${TARGET_BRANCH}" .tekton/konflux.args; then
+  echo "❌ ERROR: Version update verification failed in konflux.args"
+  exit 1
+fi
+
 echo "✓ Updated branch references in konflux.args"
 
 # Add build-args-file parameter to Tekton config (after dockerfile parameter)
-sed -i '/value: package\/Dockerfile.submariner-operator.konflux$/a\  - name: build-args-file\n    value: .tekton/konflux.args' .tekton/*.yaml
+if ! sed -i '/value: package\/Dockerfile.submariner-operator.konflux$/a\  - name: build-args-file\n    value: .tekton/konflux.args' .tekton/*.yaml; then
+  echo "❌ ERROR: Failed to add build-args-file parameter to Tekton config"
+  exit 1
+fi
+
+# Verify parameter was added
+if ! grep -q "name: build-args-file" .tekton/*.yaml; then
+  echo "❌ ERROR: build-args-file parameter not found in Tekton config after adding"
+  exit 1
+fi
+
 echo "✓ Added build-args-file parameter to Tekton config"
 
 git add .tekton/
-git commit -s -m "Add build args file to tekton config"
+if ! git commit -s -m "Add build args file to tekton config"; then
+  echo "❌ ERROR: Failed to commit changes"
+  exit 1
+fi
 echo "✅ Build args file configured and committed"
 ```
 
@@ -862,10 +965,22 @@ echo "ℹ️  Prefetch configuration: $PREFETCH_JSON"
 
 # Add hermetic build parameters
 # Insert before pipelineSpec: line
-sed -i "/^  pipelineSpec:$/i\\  - name: prefetch-input\\n    value: '${PREFETCH_JSON}'\\n  - name: hermetic\\n    value: \"true\"" .tekton/*.yaml
+if ! sed -i "/^  pipelineSpec:$/i\\  - name: prefetch-input\\n    value: '${PREFETCH_JSON}'\\n  - name: hermetic\\n    value: \"true\"" .tekton/*.yaml; then
+  echo "❌ ERROR: Failed to add hermetic build parameters to Tekton config"
+  exit 1
+fi
+
+# Verify parameters were added
+if ! grep -q "name: hermetic" .tekton/*.yaml || ! grep -q "name: prefetch-input" .tekton/*.yaml; then
+  echo "❌ ERROR: Hermetic build parameters not found after adding"
+  exit 1
+fi
 
 git add .tekton/*.yaml
-git commit -s -m "Enable hermetic builds with prefetching for ${COMPONENT}"
+if ! git commit -s -m "Enable hermetic builds with prefetching for ${COMPONENT}"; then
+  echo "❌ ERROR: Failed to commit hermetic builds configuration"
+  exit 1
+fi
 echo "✅ Hermetic builds enabled and committed"
 ```
 
@@ -902,10 +1017,22 @@ if grep -q "linux/arm64" .tekton/*.yaml; then
 fi
 
 # Add ARM64, PPC64LE, and S390X support
-sed -i '/^    - linux\/x86_64$/a\    - linux/arm64\n    - linux/ppc64le\n    - linux/s390x' .tekton/*.yaml
+if ! sed -i '/^    - linux\/x86_64$/a\    - linux/arm64\n    - linux/ppc64le\n    - linux/s390x' .tekton/*.yaml; then
+  echo "❌ ERROR: Failed to add multi-platform support to Tekton config"
+  exit 1
+fi
+
+# Verify platforms were added
+if ! grep -q "linux/arm64" .tekton/*.yaml; then
+  echo "❌ ERROR: Multi-platform architectures not found after adding"
+  exit 1
+fi
 
 git add .tekton/*.yaml
-git commit -s -m "Add multi-platform build support for ${COMPONENT}"
+if ! git commit -s -m "Add multi-platform build support for ${COMPONENT}"; then
+  echo "❌ ERROR: Failed to commit multi-platform configuration"
+  exit 1
+fi
 echo "✅ Multi-platform support enabled and committed"
 ```
 
@@ -942,14 +1069,26 @@ if grep -q "^  - name: build-source-image$" .tekton/*.yaml; then
 fi
 
 # Add build-source-image parameter after hermetic
-sed -i '/  - name: hermetic$/,/    value: "true"$/{
+if ! sed -i '/  - name: hermetic$/,/    value: "true"$/{
   /    value: "true"$/a\
   - name: build-source-image\
     value: "true"
-}' .tekton/*.yaml
+}' .tekton/*.yaml; then
+  echo "❌ ERROR: Failed to add build-source-image parameter to Tekton config"
+  exit 1
+fi
+
+# Verify parameter was added
+if ! grep -q "name: build-source-image" .tekton/*.yaml; then
+  echo "❌ ERROR: build-source-image parameter not found after adding"
+  exit 1
+fi
 
 git add .tekton/*.yaml
-git commit -s -m "Enable SBOM generation for ${COMPONENT}"
+if ! git commit -s -m "Enable SBOM generation for ${COMPONENT}"; then
+  echo "❌ ERROR: Failed to commit SBOM configuration"
+  exit 1
+fi
 echo "✅ SBOM generation enabled and committed"
 ```
 
@@ -1004,7 +1143,10 @@ echo "✓ Checksum verified"
 
 # Run pipeline-patcher
 echo "ℹ️  Updating task references..."
-echo "$SCRIPT" | bash -s bump-task-refs
+if ! echo "$SCRIPT" | bash -s bump-task-refs; then
+  echo "❌ ERROR: Pipeline patcher execution failed"
+  exit 1
+fi
 
 # Check if anything changed
 if git diff --quiet .tekton/*.yaml; then
@@ -1013,7 +1155,10 @@ if git diff --quiet .tekton/*.yaml; then
 fi
 
 git add .tekton/*.yaml
-git commit -s -m "Update Tekton task references to latest versions"
+if ! git commit -s -m "Update Tekton task references to latest versions"; then
+  echo "❌ ERROR: Failed to commit task reference updates"
+  exit 1
+fi
 echo "✅ Task references updated and committed"
 ```
 
@@ -1097,10 +1242,18 @@ for FILE_TYPE in pull-request push; do
   # Delete bot's CEL expression (handles both 1-line and 2-line formats)
   # Bot may generate: "...on-cel-expression: event == \"pull_request\" && target_branch\n      == \"release-0.23\""
   # This reads the annotation line + next line and deletes both
-  sed -i '/pipelinesascode.tekton.dev\/on-cel-expression:/{N;d;}' "$CURRENT_FILE"
+  if ! sed -i '/pipelinesascode.tekton.dev\/on-cel-expression:/{N;d;}' "$CURRENT_FILE"; then
+    echo "❌ ERROR: Failed to delete bot's CEL expression from $CURRENT_FILE"
+    rm -f /tmp/cel-expr-*.txt
+    exit 1
+  fi
 
   # Insert updated CEL expression after max-keep-runs
-  sed -i '/pipelinesascode.tekton.dev\/max-keep-runs:/r /tmp/cel-expr-'${FILE_TYPE}'.txt' "$CURRENT_FILE"
+  if ! sed -i '/pipelinesascode.tekton.dev\/max-keep-runs:/r /tmp/cel-expr-'${FILE_TYPE}'.txt' "$CURRENT_FILE"; then
+    echo "❌ ERROR: Failed to insert updated CEL expression into $CURRENT_FILE"
+    rm -f /tmp/cel-expr-*.txt
+    exit 1
+  fi
 done
 
 # Check if any changes were made to this component's files
