@@ -1268,59 +1268,62 @@ for FILE_TYPE in pull-request push; do
     continue
   fi
 
-  # Extract CEL expression from previous branch (one line with file change filters)
-  CEL_EXPR=$(git show "origin/release-${VERSION_MAJOR}.${PREV_VERSION}:${PREV_FILE}" 2>/dev/null | \
-    sed -n '/pipelinesascode.tekton.dev\/on-cel-expression:/,/pathChanged())$/p')
+  # Extract CEL expression from previous branch (single-line format)
+  CEL_LINE=$(git show "origin/release-${VERSION_MAJOR}.${PREV_VERSION}:${PREV_FILE}" 2>/dev/null | \
+    grep 'pipelinesascode.tekton.dev/on-cel-expression:')
 
-  if [ -z "$CEL_EXPR" ]; then
+  [ -z "$CEL_LINE" ] && {
     echo "⚠️  Could not extract CEL from ${PREV_FILE} - previous branch may not have filters yet"
     continue
-  fi
+  }
 
   # Update version numbers in the expression
-  CEL_EXPR_UPDATED=$(echo "$CEL_EXPR" | \
+  CEL_LINE_UPDATED=$(echo "$CEL_LINE" | \
     sed -e "s/release-${VERSION_MAJOR}.${PREV_VERSION}/release-${VERSION_MAJOR}.${VERSION_MINOR}/g" \
         -e "s/${COMPONENT}-${PREV_VERSION_DASHED}/${COMPONENT}-${VERSION_DASHED}/g")
-
-  # Create temp file with updated CEL expression
-  echo "$CEL_EXPR_UPDATED" > /tmp/cel-expr-${FILE_TYPE}.txt
 
   # Delete bot's CEL expression (handles both 1-line and 2-line formats)
   # Bot may generate: "...on-cel-expression: event == \"pull_request\" && target_branch\n      == \"release-0.23\""
   # This reads the annotation line + next line and deletes both
   sed -i '/pipelinesascode.tekton.dev\/on-cel-expression:/{N;d;}' "$CURRENT_FILE" || {
     echo "❌ ERROR: Failed to delete bot's CEL expression from $CURRENT_FILE"
-    rm -f /tmp/cel-expr-*.txt
     exit 1
   }
 
-  # Insert updated CEL expression after max-keep-runs
-  sed -i '/pipelinesascode.tekton.dev\/max-keep-runs:/r /tmp/cel-expr-'${FILE_TYPE}'.txt' "$CURRENT_FILE" || {
+  # Insert updated CEL expression after max-keep-runs using awk for better YAML preservation
+  awk -v cel="$CEL_LINE_UPDATED" \
+    '/pipelinesascode.tekton.dev\/max-keep-runs:/ {print; print cel; next} {print}' \
+    "$CURRENT_FILE" > "${CURRENT_FILE}.tmp" || {
     echo "❌ ERROR: Failed to insert updated CEL expression into $CURRENT_FILE"
-    rm -f /tmp/cel-expr-*.txt
+    rm -f "${CURRENT_FILE}.tmp"
     exit 1
   }
+
+  mv "${CURRENT_FILE}.tmp" "$CURRENT_FILE" || {
+    echo "❌ ERROR: Failed to replace $CURRENT_FILE with updated version"
+    exit 1
+  }
+
+  # Validate this file's YAML syntax immediately
+  yq eval '.' "$CURRENT_FILE" > /dev/null 2>&1 || {
+    echo "❌ ERROR: YAML validation failed for $CURRENT_FILE after adding CEL expression"
+    git checkout "$CURRENT_FILE"  # Rollback this file
+    exit 1
+  }
+
+  echo "✓ Added file change filters to $CURRENT_FILE"
 done
 
 # Check if any changes were made to this component's files
-if git diff --quiet .tekton/${COMPONENT}-${VERSION_DASHED}-*.yaml; then
+git diff --quiet .tekton/${COMPONENT}-${VERSION_DASHED}-*.yaml && {
   echo "⚠️  No changes made - previous branch may not have filters configured yet."
   echo "   Skipping commit. Filters will need to be added manually."
-  rm -f /tmp/cel-expr-*.txt
   exit 0
-fi
-
-# Validate YAML syntax (check all tekton files to ensure we didn't break anything)
-yq eval '.' .tekton/*.yaml > /dev/null 2>&1 || {
-  echo "❌ ERROR: YAML validation failed after adding filters"
-  git checkout .tekton/${COMPONENT}-${VERSION_DASHED}-*.yaml  # Rollback only what we modified
-  exit 1
 }
 
-# Commit only the files we modified
+# Commit only the files we modified (per-file validation already done above)
 git add .tekton/${COMPONENT}-${VERSION_DASHED}-*.yaml || {
   echo "❌ ERROR: Failed to stage modified Tekton files"
-  rm -f /tmp/cel-expr-*.txt
   exit 1
 }
 
@@ -1330,14 +1333,10 @@ Add file change filters to CEL expressions in Tekton pipelines.
 This prevents operator builds when only bundle files change,
 reducing unnecessary builds and pipeline runs." || {
   echo "❌ ERROR: Failed to commit file change filters"
-  rm -f /tmp/cel-expr-*.txt
   exit 1
 }
 
 echo "✅ File change filters added and committed"
-
-# Cleanup
-rm -f /tmp/cel-expr-*.txt
 ```
 
 ---
