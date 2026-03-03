@@ -506,13 +506,20 @@ set -euo pipefail
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 PREFETCH_TYPE=$(cat /tmp/konflux-setup-prefetch-type.txt 2>/dev/null)
+REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
 
-if [ -z "$COMPONENT" ] || [ -z "$PREFETCH_TYPE" ]; then
+if [ -z "$COMPONENT" ] || [ -z "$PREFETCH_TYPE" ] || [ -z "$REPO_PATH" ]; then
   echo "❌ ERROR: State not found. Run Steps 1-2 first."
   exit 1
 fi
 
-echo "━━━ Step 3: Configure YAMLlint Ignore ━━━"
+# Change to repository directory
+cd "$REPO_PATH" || {
+  echo "❌ ERROR: Cannot change to directory: $REPO_PATH"
+  exit 1
+}
+
+echo "━━━ Step 2: Configure YAMLlint Ignore ━━━"
 
 CHANGED=false
 
@@ -558,11 +565,18 @@ set -euo pipefail
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 PREFETCH_TYPE=$(cat /tmp/konflux-setup-prefetch-type.txt 2>/dev/null)
 PREV_VERSION=$(cat /tmp/konflux-setup-prev-version.txt 2>/dev/null)
+REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
 
-if [ -z "$COMPONENT" ] || [ -z "$PREFETCH_TYPE" ] || [ -z "$PREV_VERSION" ]; then
+if [ -z "$COMPONENT" ] || [ -z "$PREFETCH_TYPE" ] || [ -z "$PREV_VERSION" ] || [ -z "$REPO_PATH" ]; then
   echo "❌ ERROR: State not found. Run Steps 1-3 first."
   exit 1
 fi
+
+# Change to repository directory
+cd "$REPO_PATH" || {
+  echo "❌ ERROR: Cannot change to directory: $REPO_PATH"
+  exit 1
+}
 
 # Skip if no RPM dependencies
 if [[ "$PREFETCH_TYPE" != *"rpm"* ]]; then
@@ -633,11 +647,18 @@ PREV_VERSION=$(cat /tmp/konflux-setup-prev-version.txt 2>/dev/null)
 ACM_VERSION=$(cat /tmp/konflux-setup-acm-version.txt 2>/dev/null)
 HAS_CPE=$(cat /tmp/konflux-setup-has-cpe.txt 2>/dev/null)
 SPECIAL_FILES=$(cat /tmp/konflux-setup-special-files.txt 2>/dev/null)
+REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
 
-if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ] || [ -z "$PREV_VERSION" ]; then
+if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ] || [ -z "$PREV_VERSION" ] || [ -z "$REPO_PATH" ]; then
   echo "❌ ERROR: State not found. Run Steps 1-4 first."
   exit 1
 fi
+
+# Change to repository directory
+cd "$REPO_PATH" || {
+  echo "❌ ERROR: Cannot change to directory: $REPO_PATH"
+  exit 1
+}
 
 echo "━━━ Step 4: Add Konflux Dockerfile ━━━"
 
@@ -713,11 +734,18 @@ COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 VERSION_MAJOR=$(cat /tmp/konflux-setup-version-dotted.txt 2>/dev/null | cut -d. -f1)
 TARGET_BRANCH=$(cat /tmp/konflux-setup-target-branch.txt 2>/dev/null)
 PREV_VERSION=$(cat /tmp/konflux-setup-prev-version.txt 2>/dev/null)
+REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
 
-if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ] || [ -z "$PREV_VERSION" ]; then
+if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ] || [ -z "$PREV_VERSION" ] || [ -z "$REPO_PATH" ]; then
   echo "❌ ERROR: State not found. Run Steps 1-5 first."
   exit 1
 fi
+
+# Change to repository directory
+cd "$REPO_PATH" || {
+  echo "❌ ERROR: Cannot change to directory: $REPO_PATH"
+  exit 1
+}
 
 # Skip if not operator
 if [ "$COMPONENT" != "submariner-operator" ]; then
@@ -771,11 +799,18 @@ set -euo pipefail
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 PREFETCH_TYPE=$(cat /tmp/konflux-setup-prefetch-type.txt 2>/dev/null)
+REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
 
-if [ -z "$COMPONENT" ] || [ -z "$PREFETCH_TYPE" ]; then
+if [ -z "$COMPONENT" ] || [ -z "$PREFETCH_TYPE" ] || [ -z "$REPO_PATH" ]; then
   echo "❌ ERROR: State not found. Run Steps 1-6 first."
   exit 1
 fi
+
+# Change to repository directory
+cd "$REPO_PATH" || {
+  echo "❌ ERROR: Cannot change to directory: $REPO_PATH"
+  exit 1
+}
 
 echo "━━━ Step 6: Enable Hermetic Builds ━━━"
 
@@ -845,11 +880,18 @@ set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
 
-if [ -z "$COMPONENT" ]; then
+if [ -z "$COMPONENT" ] || [ -z "$REPO_PATH" ]; then
   echo "❌ ERROR: State not found. Run Steps 1-7 first."
   exit 1
 fi
+
+# Change to repository directory
+cd "$REPO_PATH" || {
+  echo "❌ ERROR: Cannot change to directory: $REPO_PATH"
+  exit 1
+}
 
 echo "━━━ Step 7: Add Multi-Platform Support ━━━"
 
@@ -878,11 +920,18 @@ set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
 
-if [ -z "$COMPONENT" ]; then
+if [ -z "$COMPONENT" ] || [ -z "$REPO_PATH" ]; then
   echo "❌ ERROR: State not found. Run Steps 1-8 first."
   exit 1
 fi
+
+# Change to repository directory
+cd "$REPO_PATH" || {
+  echo "❌ ERROR: Cannot change to directory: $REPO_PATH"
+  exit 1
+}
 
 echo "━━━ Step 8: Enable SBOM Generation ━━━"
 
@@ -911,11 +960,18 @@ set -euo pipefail
 
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
+REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
 
-if [ -z "$COMPONENT" ]; then
+if [ -z "$COMPONENT" ] || [ -z "$REPO_PATH" ]; then
   echo "❌ ERROR: State not found. Run Steps 1-9 first."
   exit 1
 fi
+
+# Change to repository directory
+cd "$REPO_PATH" || {
+  echo "❌ ERROR: Cannot change to directory: $REPO_PATH"
+  exit 1
+}
 
 echo "━━━ Step 9: Update Task References ━━━"
 
@@ -974,11 +1030,18 @@ VERSION_MAJOR=$(cat /tmp/konflux-setup-version-major.txt 2>/dev/null)
 VERSION_MINOR=$(cat /tmp/konflux-setup-version-minor.txt 2>/dev/null)
 PREV_VERSION=$(cat /tmp/konflux-setup-prev-version.txt 2>/dev/null)
 VERSION_DASHED=$(cat /tmp/konflux-setup-version-dashed.txt 2>/dev/null)
+REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
 
-if [ -z "$COMPONENT" ] || [ -z "$VERSION_MAJOR" ] || [ -z "$VERSION_MINOR" ] || [ -z "$PREV_VERSION" ]; then
+if [ -z "$COMPONENT" ] || [ -z "$VERSION_MAJOR" ] || [ -z "$VERSION_MINOR" ] || [ -z "$PREV_VERSION" ] || [ -z "$REPO_PATH" ]; then
   echo "❌ ERROR: State not found."
   exit 1
 fi
+
+# Change to repository directory
+cd "$REPO_PATH" || {
+  echo "❌ ERROR: Cannot change to directory: $REPO_PATH"
+  exit 1
+}
 
 echo "━━━ Step 10: Add File Change Filters ━━━"
 
@@ -1073,11 +1136,18 @@ set -euo pipefail
 # Load state
 COMPONENT=$(cat /tmp/konflux-setup-component.txt 2>/dev/null)
 TARGET_BRANCH=$(cat /tmp/konflux-setup-target-branch.txt 2>/dev/null)
+REPO_PATH=$(cat /tmp/konflux-setup-repo-path.txt 2>/dev/null)
 
-if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ]; then
+if [ -z "$COMPONENT" ] || [ -z "$TARGET_BRANCH" ] || [ -z "$REPO_PATH" ]; then
   echo "❌ ERROR: State not found."
   exit 1
 fi
+
+# Change to repository directory
+cd "$REPO_PATH" || {
+  echo "❌ ERROR: Cannot change to directory: $REPO_PATH"
+  exit 1
+}
 
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
 
