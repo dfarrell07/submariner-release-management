@@ -630,6 +630,52 @@ commit_changes() {
   }
   echo "✅ ${2:-Changes committed}"
 }
+
+copy_from_prev_branch() {
+  # Copy file from previous release branch using git show
+  # $1 = source file path (relative to repo root)
+  # $2 = destination file path (defaults to $1 if not provided)
+  # $3 = "optional" flag for non-fatal errors (default: fatal)
+
+  local src_file="$1"
+  local dest_file="${2:-$1}"
+  local optional="${3:-fatal}"
+  local branch="release-${VERSION_MAJOR}.${PREV_VERSION}"
+
+  if git show "origin/${branch}:${src_file}" > "${dest_file}" 2>/dev/null; then
+    echo "✓ Copied $src_file from $branch"
+    return 0
+  else
+    if [ "$optional" = "optional" ]; then
+      echo "ℹ️  Could not copy $src_file (optional file)"
+      return 0
+    else
+      echo "❌ ERROR: Could not copy $src_file from previous release"
+      echo "Expected: $src_file on branch $branch"
+      exit 1
+    fi
+  fi
+}
+
+stage_and_commit() {
+  # Stage files and commit in one operation
+  # $1 = commit message
+  # $2 = success message
+  # shift 2, remaining args = files to stage
+
+  local commit_msg="$1"
+  local success_msg="$2"
+  shift 2
+
+  # Stage all files (fail if any required file fails)
+  git add "$@" || {
+    echo "❌ ERROR: Failed to stage files"
+    exit 1
+  }
+
+  # Commit using existing commit_changes function
+  commit_changes "$commit_msg" "$success_msg"
+}
 FUNCTIONS_EOF
 
 echo "✅ Functions file created: /tmp/konflux-setup-functions.sh"
@@ -679,11 +725,7 @@ case "$PREFETCH_TYPE" in
 esac
 
 if [ "$CHANGED" = true ]; then
-  git add .yamllint.yml || {
-    echo "❌ ERROR: Failed to stage .yamllint.yml"
-    exit 1
-  }
-  commit_changes "Configure yamllint ignore for Konflux directories" "Committed yamllint configuration"
+  stage_and_commit "Configure yamllint ignore for Konflux directories" "Committed yamllint configuration" .yamllint.yml
 else
   echo "✅ YAMLlint already configured (no commit needed)"
 fi
@@ -760,11 +802,7 @@ if [ ! -f ".rpm-lockfiles/${LOCKFILE_COMPONENT}/rpms.lock.yaml" ]; then
   exit 1
 fi
 
-git add .rpm-lockfiles/ || {
-  echo "❌ ERROR: Failed to stage .rpm-lockfiles/"
-  exit 1
-}
-commit_changes "Add RPM lockfile support for ${LOCKFILE_COMPONENT}" "RPM lockfile added and committed"
+stage_and_commit "Add RPM lockfile support for ${LOCKFILE_COMPONENT}" "RPM lockfile added and committed" .rpm-lockfiles/
 ```
 
 ---
@@ -787,13 +825,7 @@ echo "━━━ Step 4: Add Konflux Dockerfile ━━━"
 DOCKERFILE="package/Dockerfile.${COMPONENT}.konflux"
 
 # Copy Dockerfile from previous release using git show (more reliable than checkout)
-git show "origin/release-${VERSION_MAJOR}.${PREV_VERSION}:${DOCKERFILE}" > "${DOCKERFILE}" || {
-  echo "❌ ERROR: Could not copy Dockerfile from previous release"
-  echo "Expected: $DOCKERFILE on branch release-${VERSION_MAJOR}.${PREV_VERSION}"
-  exit 1
-}
-
-echo "✓ Copied Dockerfile from release-${VERSION_MAJOR}.${PREV_VERSION}"
+copy_from_prev_branch "$DOCKERFILE"
 
 # Copy special files if needed
 if [ -n "$SPECIAL_FILES" ]; then
@@ -801,15 +833,7 @@ if [ -n "$SPECIAL_FILES" ]; then
   for file in "${FILES[@]}"; do
     # nettest has metricsproxy.konflux in scripts/nettest/
     SPECIAL_PATH="scripts/${COMPONENT}/${file}.konflux"
-    if git show "origin/release-${VERSION_MAJOR}.${PREV_VERSION}:${SPECIAL_PATH}" > "${SPECIAL_PATH}" 2>/dev/null; then
-      if [ -f "$SPECIAL_PATH" ]; then
-        echo "✓ Copied special file: $SPECIAL_PATH"
-      else
-        echo "⚠️  Warning: Special file copy succeeded but file not found: $SPECIAL_PATH"
-      fi
-    else
-      echo "⚠️  Warning: Could not copy special file: $SPECIAL_PATH"
-    fi
+    copy_from_prev_branch "$SPECIAL_PATH" "$SPECIAL_PATH" "optional"
   done
 fi
 
@@ -895,15 +919,14 @@ else
   exit 1
 fi
 
-# Commit changes
-git add package/ "${TEKTON_FILES[@]}" || exit 1
-
-# Also add scripts/ if it exists (optional - only nettest has special files)
+# Stage optional scripts/ if it exists (nettest has special files)
 if [ -d scripts/ ]; then
   git add scripts/ || true  # Non-fatal if scripts/ staging fails
 fi
 
-commit_changes "Add Konflux Dockerfile for ${COMPONENT}" "Dockerfile configured and committed"
+# Stage and commit Dockerfile changes
+stage_and_commit "Add Konflux Dockerfile for ${COMPONENT}" "Dockerfile configured and committed" \
+  package/ "${TEKTON_FILES[@]}"
 ```
 
 ---
@@ -939,13 +962,7 @@ if grep -q "^  - name: build-args-file$" "${TEKTON_FILES[@]}" 2>/dev/null && \
 fi
 
 # Copy konflux.args from previous release using git show (more reliable)
-git show "origin/release-${VERSION_MAJOR}.${PREV_VERSION}:.tekton/konflux.args" > .tekton/konflux.args || {
-  echo "❌ ERROR: Could not copy .tekton/konflux.args from previous release"
-  echo "Expected: .tekton/konflux.args on branch release-${VERSION_MAJOR}.${PREV_VERSION}"
-  exit 1
-}
-
-echo "✓ Copied .tekton/konflux.args from release-${VERSION_MAJOR}.${PREV_VERSION}"
+copy_from_prev_branch ".tekton/konflux.args"
 
 # Update version references
 sed -i "s/release-${VERSION_MAJOR}.${PREV_VERSION}/${TARGET_BRANCH}/g" .tekton/konflux.args || {
@@ -982,8 +999,8 @@ grep -q "name: build-args-file" "${TEKTON_FILES[@]}" || {
 
 echo "✓ Added build-args-file parameter to Tekton config"
 
-git add "${TEKTON_FILES[@]}" .tekton/konflux.args || exit 1
-commit_changes "Add hermetic build args file for ${COMPONENT}" "Build args file configured and committed"
+stage_and_commit "Add hermetic build args file for ${COMPONENT}" "Build args file configured and committed" \
+  "${TEKTON_FILES[@]}" .tekton/konflux.args
 ```
 
 ---
@@ -1077,8 +1094,8 @@ grep -q "name: hermetic" "${TEKTON_FILES[@]}" || \
   exit 1
 }
 
-git add "${TEKTON_FILES[@]}" || exit 1
-commit_changes "Enable hermetic builds with prefetching for ${COMPONENT}" "Hermetic builds enabled and committed"
+stage_and_commit "Enable hermetic builds with prefetching for ${COMPONENT}" "Hermetic builds enabled and committed" \
+  "${TEKTON_FILES[@]}"
 ```
 
 ---
@@ -1121,8 +1138,8 @@ grep -q "linux/arm64" "${TEKTON_FILES[@]}" || {
   exit 1
 }
 
-git add "${TEKTON_FILES[@]}" || exit 1
-commit_changes "Add multi-platform build support for ${COMPONENT}" "Multi-platform support enabled and committed"
+stage_and_commit "Add multi-platform build support for ${COMPONENT}" "Multi-platform support enabled and committed" \
+  "${TEKTON_FILES[@]}"
 ```
 
 ---
@@ -1169,8 +1186,8 @@ grep -q "name: build-source-image" "${TEKTON_FILES[@]}" || {
   exit 1
 }
 
-git add "${TEKTON_FILES[@]}" || exit 1
-commit_changes "Enable SBOM generation for ${COMPONENT}" "SBOM generation enabled and committed"
+stage_and_commit "Enable SBOM generation for ${COMPONENT}" "SBOM generation enabled and committed" \
+  "${TEKTON_FILES[@]}"
 ```
 
 ---
@@ -1257,8 +1274,8 @@ if git diff --quiet "${TEKTON_FILES[@]}"; then
   exit 0
 fi
 
-git add "${TEKTON_FILES[@]}" || exit 1
-commit_changes "Update Tekton task references to latest versions" "Task references updated and committed"
+stage_and_commit "Update Tekton task references to latest versions" "Task references updated and committed" \
+  "${TEKTON_FILES[@]}"
 ```
 
 ---
@@ -1388,13 +1405,12 @@ git diff --quiet "${TEKTON_FILES[@]}" && {
 }
 
 # Commit only the files we modified (per-file validation already done above)
-git add "${TEKTON_FILES[@]}" || exit 1
-
-commit_changes "Add file change filters for operator builds
+stage_and_commit "Add file change filters for operator builds
 
 Add file change filters to CEL expressions in Tekton pipelines.
 This prevents operator builds when only bundle files change,
-reducing unnecessary pipeline runs." "File change filters added and committed"
+reducing unnecessary pipeline runs." "File change filters added and committed" \
+  "${TEKTON_FILES[@]}"
 ```
 
 ---
