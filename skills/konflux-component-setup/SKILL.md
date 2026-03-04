@@ -599,7 +599,7 @@ load_state() {
       PREV_VERSION) [ -z "$PREV_VERSION" ] && { echo "❌ ERROR: State not found. Run Steps 1-$(($2 - 1)) first."; exit 1; } ;;
       ACM_VERSION) [ -z "$ACM_VERSION" ] && { echo "❌ ERROR: State not found. Run Steps 1-$(($2 - 1)) first."; exit 1; } ;;
       HAS_CPE) [ -z "$HAS_CPE" ] && { echo "❌ ERROR: State not found. Run Steps 1-$(($2 - 1)) first."; exit 1; } ;;
-      SPECIAL_FILES) [ -z "$SPECIAL_FILES" ] && { echo "❌ ERROR: State not found. Run Steps 1-$(($2 - 1)) first."; exit 1; } ;;
+      SPECIAL_FILES) ;;  # Optional - can be empty (e.g., for most components except nettest)
       PREFETCH_TYPE) [ -z "$PREFETCH_TYPE" ] && { echo "❌ ERROR: State not found. Run Steps 1-$(($2 - 1)) first."; exit 1; } ;;
       LOCKFILE_COMPONENT) [ -z "$LOCKFILE_COMPONENT" ] && { echo "❌ ERROR: State not found. Run Steps 1-$(($2 - 1)) first."; exit 1; } ;;
       REPO_PATH) [ -z "$REPO_PATH" ] && { echo "❌ ERROR: State not found. Run Steps 1-$(($2 - 1)) first."; exit 1; } ;;
@@ -790,7 +790,7 @@ git archive "origin/release-0.${PREV_VERSION}" ".rpm-lockfiles/${LOCKFILE_COMPON
 
 # Generate lockfile
 echo "ℹ️  Generating RPM lockfile for $LOCKFILE_COMPONENT..."
-.rpm-lockfiles/update-lockfile.sh "$LOCKFILE_COMPONENT" || {
+.rpm-lockfiles/update-lockfile.sh "$TARGET_BRANCH" "$LOCKFILE_COMPONENT" || {
   echo "❌ ERROR: Lockfile generation failed"
   echo "Check RPM repository access and package availability"
   exit 1
