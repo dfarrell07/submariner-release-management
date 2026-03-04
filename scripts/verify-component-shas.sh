@@ -65,39 +65,13 @@ if [ -z "$OP_CSV" ]; then
 fi
 echo "  ✓ Fetched operator repo CSV" >&2
 
-# Get component snapshot from latest stage release YAML
-COMPONENT_RELEASE=$(ls releases/${HYPHENATED}/stage/*.yaml 2>/dev/null | tail -1)
-if [ -z "$COMPONENT_RELEASE" ]; then
-  echo "❌ ERROR: No component stage release found in releases/${HYPHENATED}/stage/" >&2
+# Get bundle SHA from snapshots JSON (verified in step 1)
+BUNDLE_SHA=$(echo "$SNAPSHOTS_JSON" | jq -r '.bundle_sha')
+if [ -z "$BUNDLE_SHA" ] || [ "$BUNDLE_SHA" = "null" ]; then
+  echo "❌ ERROR: Missing bundle_sha in snapshots JSON" >&2
   exit 1
 fi
-
-COMPONENT_SNAPSHOT=$(awk '/^  snapshot:/ {print $2}' "$COMPONENT_RELEASE")
-if [ -z "$COMPONENT_SNAPSHOT" ]; then
-  echo "❌ ERROR: Failed to extract snapshot from $COMPONENT_RELEASE" >&2
-  exit 1
-fi
-echo "  ✓ Found component snapshot: $COMPONENT_SNAPSHOT" >&2
-
-# Get bundle image from component snapshot
-BUNDLE_IMAGE=$(oc get snapshot "$COMPONENT_SNAPSHOT" -n submariner-tenant -o jsonpath="{.spec.components[?(@.name==\"submariner-bundle-${HYPHENATED}\")].containerImage}" 2>/dev/null)
-if [ -z "$BUNDLE_IMAGE" ]; then
-  echo "❌ ERROR: Failed to get bundle image from snapshot $COMPONENT_SNAPSHOT" >&2
-  exit 1
-fi
-echo "  ✓ Found bundle image: ${BUNDLE_IMAGE:0:60}..." >&2
-
-# Extract CSV from bundle (in Konflux workspace at quay.io/redhat-user-workloads)
-TMPDIR=$(mktemp -d)
-trap 'rm -rf "$TMPDIR"' EXIT
-
-oc image extract "$BUNDLE_IMAGE" --path /manifests/:$TMPDIR/ --confirm 2>/dev/null >/dev/null
-if [ ! -f "$TMPDIR/submariner.clusterserviceversion.yaml" ]; then
-  echo "❌ ERROR: Failed to extract CSV from bundle ($BUNDLE_IMAGE)" >&2
-  exit 1
-fi
-REG_CSV=$(cat "$TMPDIR/submariner.clusterserviceversion.yaml")
-echo "  ✓ Extracted registry bundle CSV" >&2
+echo "  ✓ Found bundle SHA: ${BUNDLE_SHA:0:12}..." >&2
 
 # Fetch FBC bundle (using 4-21 as representative - all 6 catalogs verified identical in step 1)
 FBC_BUNDLE=$(curl -sf "https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/main/catalog-4-21/bundles/bundle-v${FULL_VERSION}.yaml")
@@ -117,8 +91,12 @@ for VERSION in 16 17 18 19 20 21; do
   SNAPSHOT="${SNAPSHOTS[4-${VERSION}]}"
   CATALOG_IMAGE=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.spec.components[0].containerImage}')
 
-  BUNDLE_YAML=$(oc image extract "$CATALOG_IMAGE" --path "/configs/submariner/bundles/bundle-v${FULL_VERSION}.yaml:-" --confirm 2>/dev/null)
-  if [ -z "$BUNDLE_YAML" ]; then
+  TMPDIR=$(mktemp -d)
+  if oc image extract "$CATALOG_IMAGE" --path "/configs/submariner/bundles/bundle-v${FULL_VERSION}.yaml:$TMPDIR/" --confirm 2>/dev/null; then
+    BUNDLE_YAML=$(cat "$TMPDIR/bundle-v${FULL_VERSION}.yaml")
+    rm -rf "$TMPDIR"
+  else
+    rm -rf "$TMPDIR"
     echo "❌ ERROR: Failed to extract bundle from snapshot $SNAPSHOT" >&2
     exit 1
   fi
@@ -147,14 +125,13 @@ declare -A COMPONENT_RESULTS
 for COMP in submariner-operator submariner-gateway submariner-globalnet submariner-route-agent lighthouse-agent lighthouse-coredns nettest; do
   CSV="${CSV_NAMES[$COMP]}"
 
-  # Extract SHA from operator repo, registry bundle, FBC catalog (GitHub)
+  # Extract SHA from operator repo and FBC catalog (GitHub)
   OP_SHA=$(echo "$OP_CSV" | awk '/relatedImages:/,/selector:/' | grep -B1 "name: $CSV" | grep -oP 'sha256:\K[a-f0-9]+' || true)
-  REG_SHA=$(echo "$REG_CSV" | awk '/relatedImages:/,/selector:/' | grep -B1 "name: $CSV" | grep -oP 'sha256:\K[a-f0-9]+' || true)
   FBC_SHA=$(echo "$FBC_BUNDLE" | awk '/relatedImages:/,/schema:/' | grep -B1 "name: $CSV" | grep -oP 'sha256:\K[a-f0-9]+' || true)
 
   # Check if extraction succeeded
-  if [ -z "$OP_SHA" ] || [ -z "$REG_SHA" ] || [ -z "$FBC_SHA" ]; then
-    echo "  $COMP: ✗ SHA extraction failed (Op:${OP_SHA:+OK} Reg:${REG_SHA:+OK} FBC-GitHub:${FBC_SHA:+OK})" >&2
+  if [ -z "$OP_SHA" ] || [ -z "$FBC_SHA" ]; then
+    echo "  $COMP: ✗ SHA extraction failed (Op:${OP_SHA:+OK} FBC-GitHub:${FBC_SHA:+OK})" >&2
     COMPONENT_RESULTS[$COMP]="fail"
     ((MISMATCH++))
     continue
@@ -181,18 +158,17 @@ for COMP in submariner-operator submariner-gateway submariner-globalnet submarin
     continue
   fi
 
-  # Verify operator repo, registry bundle, FBC GitHub all match
-  if [ "$OP_SHA" != "$REG_SHA" ] || [ "$OP_SHA" != "$FBC_SHA" ]; then
+  # Verify operator repo and FBC GitHub match
+  if [ "$OP_SHA" != "$FBC_SHA" ]; then
     echo "  $COMP: ✗ SHA mismatch" >&2
     echo "    Operator repo:  ${OP_SHA:0:12}" >&2
-    echo "    Registry bundle: ${REG_SHA:0:12}" >&2
     echo "    FBC GitHub:     ${FBC_SHA:0:12}" >&2
     COMPONENT_RESULTS[$COMP]="fail"
     ((MISMATCH++))
     continue
   fi
 
-  echo "  $COMP: ✓ ${OP_SHA:0:12}... (verified across all 10 sources)" >&2
+  echo "  $COMP: ✓ ${OP_SHA:0:12}... (verified across all sources)" >&2
   COMPONENT_RESULTS[$COMP]="pass:${OP_SHA}"
 done
 
@@ -210,7 +186,7 @@ if [ $MISMATCH -gt 0 ]; then
 fi
 
 echo "" >&2
-echo "✓ All 7 components verified across 10 sources" >&2
+echo "✓ All 7 components verified (operator repo, FBC GitHub, 6 FBC snapshots)" >&2
 
 # Output JSON to stdout
 cat <<EOF

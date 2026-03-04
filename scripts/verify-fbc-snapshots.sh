@@ -160,7 +160,14 @@ for VERSION in 16 17 18 19 20 21; do
   fi
 
   # Extract bundle SHA from snapshot's catalog
-  SNAPSHOT_BUNDLE_SHA=$(oc image extract "$CATALOG_IMAGE" --path "/configs/submariner/bundles/bundle-v${FULL_VERSION}.yaml:-" --confirm 2>/dev/null | grep "^image:" | head -1 | grep -oP 'sha256:\K[a-f0-9]+' || true)
+  TMPDIR=$(mktemp -d)
+  if oc image extract "$CATALOG_IMAGE" --path "/configs/submariner/bundles/bundle-v${FULL_VERSION}.yaml:$TMPDIR/" --confirm 2>/dev/null; then
+    SNAPSHOT_BUNDLE_SHA=$(grep "^image:" "$TMPDIR/bundle-v${FULL_VERSION}.yaml" 2>/dev/null | head -1 | grep -oP 'sha256:\K[a-f0-9]+' || true)
+    rm -rf "$TMPDIR"
+  else
+    SNAPSHOT_BUNDLE_SHA=""
+    rm -rf "$TMPDIR"
+  fi
 
   if [ -z "$SNAPSHOT_BUNDLE_SHA" ]; then
     echo "  4-${VERSION}: ✗ Failed to extract bundle SHA from snapshot" >&2
