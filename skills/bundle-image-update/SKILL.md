@@ -205,24 +205,32 @@ if [ -n "$SNAPSHOT_ARG" ]; then
   CREATION_TIME=$(echo "$SNAPSHOT_JSON" | jq -r '.metadata.creationTimestamp')
   echo "ℹ️  Using specified snapshot: $SNAPSHOT (created $CREATION_TIME)"
 else
-  # Try passing snapshot first (direct pipe to avoid variable corruption)
-  SNAPSHOT=$(oc get snapshots -n submariner-tenant \
+  # Get snapshot names only (avoids JSON corruption with large result sets)
+  SNAPSHOT_NAMES=$(oc get snapshots -n submariner-tenant \
     -l 'pac.test.appstudio.openshift.io/event-type in (push,retest-comment)' \
-    --sort-by=.metadata.creationTimestamp -o json | \
-    jq -r ".items[] | select(.metadata.name | startswith(\"submariner-${VERSION_DASH}\")) | select(.status.conditions[]? | select(.type == \"AppStudioTestSucceeded\" and .status == \"True\")) | .metadata.name" | tail -n 1)
+    --sort-by=.metadata.creationTimestamp -o name | \
+    grep "^snapshot.appstudio.redhat.com/submariner-${VERSION_DASH}")
+
+  if [ -z "$SNAPSHOT_NAMES" ]; then
+    echo "❌ ERROR: No snapshots found for version ${VERSION_DOT}"
+    exit 1
+  fi
+
+  # Try finding passing snapshot (check recent 20)
+  SNAPSHOT=""
+  for SNAP_NAME in $(echo "$SNAPSHOT_NAMES" | tail -20); do
+    SNAP="${SNAP_NAME#snapshot.appstudio.redhat.com/}"
+    STATUS=$(oc get snapshot "$SNAP" -n submariner-tenant \
+      -o jsonpath='{.status.conditions[?(@.type=="AppStudioTestSucceeded")].status}' 2>/dev/null)
+    if [ "$STATUS" = "True" ]; then
+      SNAPSHOT="$SNAP"
+    fi
+  done
 
   if [ -z "$SNAPSHOT" ]; then
-    echo "⚠️  No passing snapshot found - trying latest push snapshot..."
-    SNAPSHOT=$(oc get snapshots -n submariner-tenant \
-      -l 'pac.test.appstudio.openshift.io/event-type in (push,retest-comment)' \
-      --sort-by=.metadata.creationTimestamp -o json | \
-      jq -r ".items[] | select(.metadata.name | startswith(\"submariner-${VERSION_DASH}\")) | .metadata.name" | tail -n 1)
-
-    if [ -z "$SNAPSHOT" ]; then
-      echo "❌ ERROR: No snapshots found for version ${VERSION_DOT}"
-      exit 1
-    fi
-
+    echo "⚠️  No passing snapshot found - using latest push snapshot..."
+    SNAPSHOT_NAME=$(echo "$SNAPSHOT_NAMES" | tail -1)
+    SNAPSHOT="${SNAPSHOT_NAME#snapshot.appstudio.redhat.com/}"
     FALLBACK=true
   else
     FALLBACK=false
