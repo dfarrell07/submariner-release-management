@@ -54,10 +54,6 @@ set -euo pipefail
 echo "=== Bundle Image Update ==="
 echo ""
 
-# Create state file and ensure cleanup on exit
-STATE_FILE="/tmp/bundle-image-update-$$.txt"
-trap 'rm -f "$STATE_FILE"' EXIT
-
 # Check bash version (works in both interactive and non-interactive shells)
 BASH_MAJOR=$(bash -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null)
 if [ -z "$BASH_MAJOR" ]; then
@@ -177,7 +173,8 @@ else
   UPDATE_TYPE="version-bump"
 fi
 
-# Save state to file
+# Create state file
+STATE_FILE="/tmp/bundle-image-update-${VERSION_DASH}.txt"
 cat > "$STATE_FILE" <<EOF
 VERSION_DOT="$VERSION_DOT"
 VERSION_DASH="$VERSION_DASH"
@@ -656,7 +653,7 @@ echo "✓ Commit created"
 
 ## Step 7: Summary and Next Steps
 
-Display summary with next steps.
+Display summary, clean up state file, and show next steps.
 
 ```bash
 #!/bin/bash
@@ -669,6 +666,9 @@ if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
   exit 1
 fi
 source "$STATE_FILE"
+
+# Ensure cleanup on exit
+trap 'rm -f "$STATE_FILE"' EXIT
 
 # Navigate to repository
 cd ~/go/src/submariner-io/submariner-operator || {
