@@ -197,12 +197,12 @@ echo "Querying Konflux snapshots..."
 # Query latest passing snapshot (or use --snapshot arg)
 if [ -n "$SNAPSHOT_ARG" ]; then
   SNAPSHOT="$SNAPSHOT_ARG"
-  SNAPSHOT_JSON=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json 2>/dev/null)
-  if [ -z "$SNAPSHOT_JSON" ]; then
+  # Verify snapshot exists (pipe directly, don't store JSON in variable)
+  CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null)
+  if [ -z "$CREATION_TIME" ]; then
     echo "❌ ERROR: Snapshot not found: $SNAPSHOT"
     exit 1
   fi
-  CREATION_TIME=$(echo "$SNAPSHOT_JSON" | jq -r '.metadata.creationTimestamp')
   echo "ℹ️  Using specified snapshot: $SNAPSHOT (created $CREATION_TIME)"
 else
   # Get snapshot names only (avoids JSON corruption with large result sets)
@@ -236,9 +236,8 @@ else
     FALLBACK=false
   fi
 
-  # Fetch selected snapshot details
-  SNAPSHOT_JSON=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json)
-  CREATION_TIME=$(echo "$SNAPSHOT_JSON" | jq -r '.metadata.creationTimestamp')
+  # Display snapshot info (pipe directly, don't store in variable)
+  CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
   echo "ℹ️  Using snapshot: $SNAPSHOT (created $CREATION_TIME)"
   [ "$FALLBACK" = true ] && echo "   Note: Snapshot may have test failures (expected for new version setup)"
 fi
@@ -260,7 +259,9 @@ declare -A COMPONENT_TO_VAR=(
 
 for COMPONENT in "${!COMPONENT_TO_VAR[@]}"; do
   VAR_NAME="${COMPONENT_TO_VAR[$COMPONENT]}"
-  SHA=$(echo "$SNAPSHOT_JSON" | jq -r ".spec.components[] | select(.name==\"$COMPONENT\") | .containerImage" | \
+  # Pipe directly from oc to jq (don't store JSON in variable)
+  SHA=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json | \
+    jq -r ".spec.components[] | select(.name==\"$COMPONENT\") | .containerImage" | \
     grep -oP 'sha256:\K[a-f0-9]+')
 
   if [ -z "$SHA" ]; then
@@ -436,9 +437,6 @@ source "$STATE_FILE"
 
 echo "=== Verifying SHAs match snapshot $SNAPSHOT ==="
 
-# Fetch snapshot JSON once
-SNAPSHOT_JSON=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json)
-
 # Component mapping (re-declared for this step's bash invocation)
 declare -A COMPONENT_MAP=(
   ["submariner-operator-${VERSION_DASH}"]="RELATED_IMAGE_submariner-operator"
@@ -456,8 +454,9 @@ ERRORS=0
 for COMPONENT in "${!COMPONENT_MAP[@]}"; do
   VAR_NAME="${COMPONENT_MAP[$COMPONENT]}"
 
-  # Get SHA from snapshot (source of truth)
-  SNAPSHOT_SHA=$(echo "$SNAPSHOT_JSON" | jq -r ".spec.components[] | select(.name==\"$COMPONENT\") | .containerImage" | \
+  # Get SHA from snapshot (source of truth, pipe directly)
+  SNAPSHOT_SHA=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json | \
+    jq -r ".spec.components[] | select(.name==\"$COMPONENT\") | .containerImage" | \
     grep -o 'sha256:[a-f0-9]*')
 
   # Get SHA from bundle CSV (what we generated)
@@ -480,8 +479,9 @@ for COMPONENT in "${!COMPONENT_MAP[@]}"; do
   fi
 done
 
-# Verify metrics-proxy uses nettest SHA (special case: same image)
-NETTEST_SHA=$(echo "$SNAPSHOT_JSON" | jq -r ".spec.components[] | select(.name==\"nettest-${VERSION_DASH}\") | .containerImage" | \
+# Verify metrics-proxy uses nettest SHA (special case: same image, pipe directly)
+NETTEST_SHA=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json | \
+  jq -r ".spec.components[] | select(.name==\"nettest-${VERSION_DASH}\") | .containerImage" | \
   grep -o 'sha256:[a-f0-9]*')
 METRICS_SHA=$(grep -A1 "name: RELATED_IMAGE_submariner-metrics-proxy" bundle/manifests/submariner.clusterserviceversion.yaml \
   | grep "value:" | grep -o 'sha256:[a-f0-9]*')
