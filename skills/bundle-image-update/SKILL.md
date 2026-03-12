@@ -666,7 +666,10 @@ source "$STATE_FILE"
 echo "Creating commit..."
 
 # Stage all bundle-related changes
-git add config/manager/patches/related-images.deployment.config.yaml bundle/
+git add config/manager/patches/related-images.deployment.config.yaml \
+        bundle/ \
+        config/bundle/kustomization.yaml \
+        config/manifests/kustomization.yaml
 
 # Stage Dockerfile and version-bumped files
 if [ "$UPDATE_TYPE" = "version-bump" ]; then
