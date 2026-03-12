@@ -680,11 +680,15 @@ fi
 if [ "$UPDATE_TYPE" = "version-bump" ]; then
   COMMIT_MSG="Update bundle to $TARGET_VERSION
 
-Updates container image SHAs to match Konflux snapshot."
+Updates container image SHAs to match Konflux snapshot.
+
+Snapshot: $SNAPSHOT"
 else
   COMMIT_MSG="Update bundle SHAs to latest
 
-Updates container image SHAs to match Konflux snapshot."
+Updates container image SHAs to match Konflux snapshot.
+
+Snapshot: $SNAPSHOT"
 fi
 
 # Create commit
