@@ -265,8 +265,18 @@ RELATED_IMAGE_submariner_metrics_proxy="$RELATED_IMAGE_submariner_nettest"
 SHA_DISPLAY="${RELATED_IMAGE_submariner_nettest#sha256:}"
 echo "  ✓ submariner-metrics-proxy: ${SHA_DISPLAY:0:12}... (same as nettest)"
 
-# Save snapshot to state file
-echo "SNAPSHOT=\"$SNAPSHOT\"" >> "$STATE_FILE"
+# Save to state file
+cat >> "$STATE_FILE" <<EOF
+SNAPSHOT="$SNAPSHOT"
+RELATED_IMAGE_submariner_operator="$RELATED_IMAGE_submariner_operator"
+RELATED_IMAGE_submariner_gateway="$RELATED_IMAGE_submariner_gateway"
+RELATED_IMAGE_submariner_routeagent="$RELATED_IMAGE_submariner_routeagent"
+RELATED_IMAGE_submariner_globalnet="$RELATED_IMAGE_submariner_globalnet"
+RELATED_IMAGE_submariner_lighthouse_agent="$RELATED_IMAGE_submariner_lighthouse_agent"
+RELATED_IMAGE_submariner_lighthouse_coredns="$RELATED_IMAGE_submariner_lighthouse_coredns"
+RELATED_IMAGE_submariner_nettest="$RELATED_IMAGE_submariner_nettest"
+RELATED_IMAGE_submariner_metrics_proxy="$RELATED_IMAGE_submariner_metrics_proxy"
+EOF
 
 echo "✓ Extracted 7 component SHAs from snapshot"
 ```
