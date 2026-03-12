@@ -209,14 +209,15 @@ else
     select(.metadata.name | startswith(\"submariner-${VERSION_DASH}\")) |
     select(.metadata.labels[\"pac.test.appstudio.openshift.io/event-type\"] | IN(\"push\", \"retest-comment\"))"
 
+  # Fetch snapshots once
+  SNAPSHOTS_JSON=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp -o json)
+
   # Try passing snapshot first
-  SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp -o json | \
-    jq -r "$JQ_QUERY | select(.status.conditions[]? | select(.type == \"AppStudioTestSucceeded\" and .status == \"True\")) | .metadata.name" | tail -n 1)
+  SNAPSHOT=$(echo "$SNAPSHOTS_JSON" | jq -r "$JQ_QUERY | select(.status.conditions[]? | select(.type == \"AppStudioTestSucceeded\" and .status == \"True\")) | .metadata.name" | tail -n 1)
 
   if [ -z "$SNAPSHOT" ]; then
     echo "⚠️  No passing snapshot found - trying latest push snapshot..."
-    SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp -o json | \
-      jq -r "$JQ_QUERY | .metadata.name" | tail -n 1)
+    SNAPSHOT=$(echo "$SNAPSHOTS_JSON" | jq -r "$JQ_QUERY | .metadata.name" | tail -n 1)
 
     if [ -z "$SNAPSHOT" ]; then
       echo "❌ ERROR: No snapshots found for version ${VERSION_DOT}"
