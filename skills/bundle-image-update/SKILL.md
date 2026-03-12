@@ -197,11 +197,12 @@ echo "Querying Konflux snapshots..."
 # Query latest passing snapshot (or use --snapshot arg)
 if [ -n "$SNAPSHOT_ARG" ]; then
   SNAPSHOT="$SNAPSHOT_ARG"
-  CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null)
-  if [ -z "$CREATION_TIME" ]; then
+  SNAPSHOT_JSON=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json 2>/dev/null)
+  if [ -z "$SNAPSHOT_JSON" ]; then
     echo "❌ ERROR: Snapshot not found: $SNAPSHOT"
     exit 1
   fi
+  CREATION_TIME=$(echo "$SNAPSHOT_JSON" | jq -r '.metadata.creationTimestamp')
   echo "ℹ️  Using specified snapshot: $SNAPSHOT (created $CREATION_TIME)"
 else
   # Build jq query - try passing snapshot first, fall back to any push snapshot
@@ -229,7 +230,9 @@ else
     FALLBACK=false
   fi
 
-  CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
+  # Extract from cached snapshot list
+  SNAPSHOT_JSON=$(echo "$SNAPSHOTS_JSON" | jq ".items[] | select(.metadata.name==\"$SNAPSHOT\")")
+  CREATION_TIME=$(echo "$SNAPSHOT_JSON" | jq -r '.metadata.creationTimestamp')
   echo "ℹ️  Using snapshot: $SNAPSHOT (created $CREATION_TIME)"
   [ "$FALLBACK" = true ] && echo "   Note: Snapshot may have test failures (expected for new version setup)"
 fi
@@ -238,9 +241,6 @@ echo ""
 
 # Extract component SHAs (7 unique components)
 echo "Extracting component SHAs from snapshot..."
-
-# Fetch snapshot JSON once
-SNAPSHOT_JSON=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json)
 
 declare -A COMPONENT_TO_VAR=(
   ["submariner-operator-${VERSION_DASH}"]="submariner-operator"
