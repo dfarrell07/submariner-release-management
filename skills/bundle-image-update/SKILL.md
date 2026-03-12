@@ -2,7 +2,7 @@
 name: bundle-image-update
 description: Update bundle component image SHAs from Konflux snapshots - automates SHA extraction, config file updates, bundle regeneration, and verification
 version: 1.0.0
-argument-hint: "[version] [--snapshot name]"
+argument-hint: "[X.Y.Z] [--snapshot name]"
 user-invocable: true
 allowed-tools: Bash
 ---
@@ -28,9 +28,9 @@ Automate updating bundle component image SHAs from Konflux snapshots.
 
 ```bash
 /bundle-image-update                              # Auto: latest snapshot, SHA-only
-/bundle-image-update 0.21.2                       # Version bump to 0.21.2
-/bundle-image-update --snapshot submariner-0-21-xxxxx  # Specific snapshot
-/bundle-image-update 0.21.2 --snapshot submariner-0-21-xxxxx  # Both
+/bundle-image-update 0.21.2                       # Version bump to 0.21.2 (requires X.Y.Z format)
+/bundle-image-update --snapshot submariner-0-21-xxxxx  # Specific snapshot, SHA-only
+/bundle-image-update 0.21.2 --snapshot submariner-0-21-xxxxx  # Version bump with specific snapshot
 ```
 
 **Requirements:**
@@ -103,7 +103,8 @@ while [[ $# -gt 0 ]]; do
     --snapshot)
       if [ -z "${2:-}" ]; then
         echo "❌ ERROR: --snapshot requires a value"
-        echo "Usage: /bundle-image-update [version] [--snapshot name]"
+        echo "Usage: /bundle-image-update [X.Y.Z] [--snapshot name]"
+        echo "Example: /bundle-image-update 0.21.2 --snapshot submariner-0-21-xxxxx"
         exit 1
       fi
       SNAPSHOT_ARG="$2"
@@ -114,7 +115,8 @@ while [[ $# -gt 0 ]]; do
         VERSION_ARG="$1"
       else
         echo "❌ ERROR: Unexpected argument: $1"
-        echo "Usage: /bundle-image-update [version] [--snapshot name]"
+        echo "Usage: /bundle-image-update [X.Y.Z] [--snapshot name]"
+        echo "Example: /bundle-image-update 0.21.2 --snapshot submariner-0-21-xxxxx"
         exit 1
       fi
       shift
@@ -133,10 +135,10 @@ if [ -z "$VERSION_ARG" ]; then
     exit 1
   fi
 else
-  # Validate format and extract major.minor
-  if ! echo "$VERSION_ARG" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+  # Validate format (require all three parts: X.Y.Z)
+  if ! echo "$VERSION_ARG" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
     echo "❌ ERROR: Invalid version format: $VERSION_ARG"
-    echo "   Expected: 0.Y or 0.Y.Z (e.g., 0.21 or 0.21.2)"
+    echo "   Expected: X.Y.Z with all three parts (e.g., 0.21.2, 0.23.0)"
     exit 1
   fi
   VERSION_DOT=$(echo "$VERSION_ARG" | grep -oE '^[0-9]+\.[0-9]+')
@@ -324,6 +326,18 @@ fi
 source "$STATE_FILE"
 
 CONFIG_FILE="config/manager/patches/related-images.deployment.config.yaml"
+
+# Check if config file exists (created by bundle setup)
+if [ ! -f "$CONFIG_FILE" ]; then
+  echo "❌ ERROR: $CONFIG_FILE not found"
+  echo ""
+  echo "This file is created by the bundle Konflux setup process."
+  echo "The repository needs bundle infrastructure before updating SHAs."
+  echo ""
+  echo "Run bundle setup first: /konflux-bundle-setup ${VERSION_DOT}"
+  exit 1
+fi
+
 echo "Updating $CONFIG_FILE..."
 
 # Update each RELATED_IMAGE variable (preserve registry.redhat.io URL)
@@ -371,6 +385,15 @@ source "$STATE_FILE"
 
 echo "Regenerating bundle..."
 
+# Check if bundle directory exists
+if [ ! -d "bundle" ]; then
+  echo "❌ ERROR: bundle/ directory not found"
+  echo ""
+  echo "The bundle directory is required for make bundle to work."
+  echo "Run bundle setup first: /konflux-bundle-setup ${VERSION_DOT}"
+  exit 1
+fi
+
 # Ensure VERSION has v prefix for make bundle
 TARGET_VERSION_V="v${TARGET_VERSION#v}"
 
@@ -403,6 +426,17 @@ source "$STATE_FILE"
 
 if [ "$UPDATE_TYPE" = "version-bump" ]; then
   echo "Updating Dockerfile labels for version bump..."
+
+  # Check if bundle.Dockerfile.konflux exists
+  if [ ! -f "bundle.Dockerfile.konflux" ]; then
+    echo "❌ ERROR: bundle.Dockerfile.konflux not found"
+    echo ""
+    echo "This file is created by the bundle Konflux setup process."
+    echo "Run bundle setup first: /konflux-bundle-setup ${VERSION_DOT}"
+    echo ""
+    echo "Or skip version bump and update SHAs only (omit version argument)"
+    exit 1
+  fi
 
   VERSION_NO_V="${TARGET_VERSION#v}"  # Remove v prefix if present
 
