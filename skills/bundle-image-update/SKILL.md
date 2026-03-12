@@ -438,11 +438,11 @@ if [ ! -d "bundle" ]; then
   exit 1
 fi
 
-# Ensure VERSION has v prefix for make bundle
-TARGET_VERSION_V="v${TARGET_VERSION#v}"
+# Remove v prefix if present (Makefile regex requires X.Y.Z format without v)
+VERSION_NO_V="${TARGET_VERSION#v}"
 
-# Run make bundle
-if make bundle LOCAL_BUILD=1 VERSION="$TARGET_VERSION_V"; then
+# Run make bundle with semantic version (triggers IS_SEMANTIC_VERSION=true in Makefile)
+if make bundle LOCAL_BUILD=1 VERSION="$VERSION_NO_V"; then
   echo "✓ Bundle regenerated successfully"
 else
   echo "❌ ERROR: make bundle failed"
