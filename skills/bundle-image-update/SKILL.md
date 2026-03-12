@@ -53,10 +53,20 @@ set -euo pipefail
 echo "=== Bundle Image Update ==="
 echo ""
 
-# Check bash version (associative arrays require 4.0+)
-if ((BASH_VERSINFO[0] < 4)); then
-  echo "❌ ERROR: Bash 4.0+ required (current: $BASH_VERSION)"
+# Check bash version (works in both interactive and non-interactive shells)
+BASH_MAJOR=$(bash -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null)
+if [ -z "$BASH_MAJOR" ]; then
+  # Fallback: parse from bash --version
+  BASH_MAJOR=$(bash --version 2>/dev/null | head -1 | sed -nE 's/.*version ([0-9]+).*/\1/p')
+fi
+
+if [ -z "$BASH_MAJOR" ] || [ "$BASH_MAJOR" -lt 4 ]; then
+  BASH_VER=$(bash --version 2>/dev/null | head -1 || echo "unknown")
+  echo "❌ ERROR: Bash 4.0+ required (current: $BASH_VER)"
   echo "Associative arrays needed for component mapping"
+  echo ""
+  echo "macOS users: brew install bash"
+  echo "Then ensure the new bash is in your PATH before /bin/bash"
   exit 1
 fi
 
@@ -247,18 +257,19 @@ echo ""
 # Extract component SHAs (7 unique components)
 echo "Extracting component SHAs from snapshot..."
 
-declare -A COMPONENT_TO_VAR=(
-  ["submariner-operator-${VERSION_DASH}"]="submariner-operator"
-  ["submariner-gateway-${VERSION_DASH}"]="submariner-gateway"
-  ["submariner-route-agent-${VERSION_DASH}"]="submariner-routeagent"
-  ["submariner-globalnet-${VERSION_DASH}"]="submariner-globalnet"
-  ["lighthouse-agent-${VERSION_DASH}"]="submariner-lighthouse-agent"
-  ["lighthouse-coredns-${VERSION_DASH}"]="submariner-lighthouse-coredns"
-  ["nettest-${VERSION_DASH}"]="submariner-nettest"
-)
+# Component list (component-name:variable-name format for zsh compatibility)
+for COMPONENT_PAIR in \
+  "submariner-operator-${VERSION_DASH}:submariner-operator" \
+  "submariner-gateway-${VERSION_DASH}:submariner-gateway" \
+  "submariner-route-agent-${VERSION_DASH}:submariner-routeagent" \
+  "submariner-globalnet-${VERSION_DASH}:submariner-globalnet" \
+  "lighthouse-agent-${VERSION_DASH}:submariner-lighthouse-agent" \
+  "lighthouse-coredns-${VERSION_DASH}:submariner-lighthouse-coredns" \
+  "nettest-${VERSION_DASH}:submariner-nettest"
+do
+  COMPONENT="${COMPONENT_PAIR%%:*}"
+  VAR_NAME="${COMPONENT_PAIR##*:}"
 
-for COMPONENT in "${!COMPONENT_TO_VAR[@]}"; do
-  VAR_NAME="${COMPONENT_TO_VAR[$COMPONENT]}"
   # Pipe directly from oc to jq (don't store JSON in variable)
   SHA=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json | \
     jq -r ".spec.components[] | select(.name==\"$COMPONENT\") | .containerImage" | \
@@ -321,7 +332,8 @@ for VAR in submariner-operator submariner-gateway submariner-routeagent submarin
            submariner-metrics-proxy; do
 
   VAR_NAME="RELATED_IMAGE_${VAR//-/_}"
-  NEW_SHA="${!VAR_NAME}"
+  # Use eval for zsh compatibility (instead of bash-specific ${!VAR_NAME})
+  NEW_SHA=$(eval echo "\$${VAR_NAME}")
 
   # Replace SHA256 digest while preserving registry.redhat.io URL
   # Range: from "name: RELATED_IMAGE_..." to next line with "value:"
@@ -437,22 +449,21 @@ source "$STATE_FILE"
 
 echo "=== Verifying SHAs match snapshot $SNAPSHOT ==="
 
-# Component mapping (re-declared for this step's bash invocation)
-declare -A COMPONENT_MAP=(
-  ["submariner-operator-${VERSION_DASH}"]="RELATED_IMAGE_submariner-operator"
-  ["submariner-gateway-${VERSION_DASH}"]="RELATED_IMAGE_submariner-gateway"
-  ["submariner-route-agent-${VERSION_DASH}"]="RELATED_IMAGE_submariner-routeagent"
-  ["submariner-globalnet-${VERSION_DASH}"]="RELATED_IMAGE_submariner-globalnet"
-  ["lighthouse-agent-${VERSION_DASH}"]="RELATED_IMAGE_submariner-lighthouse-agent"
-  ["lighthouse-coredns-${VERSION_DASH}"]="RELATED_IMAGE_submariner-lighthouse-coredns"
-  ["nettest-${VERSION_DASH}"]="RELATED_IMAGE_submariner-nettest"
-)
-
 ERRORS=0
 
 # Verify each component SHA matches between snapshot and bundle CSV
-for COMPONENT in "${!COMPONENT_MAP[@]}"; do
-  VAR_NAME="${COMPONENT_MAP[$COMPONENT]}"
+# Component list (component-name:variable-name format for zsh compatibility)
+for COMPONENT_PAIR in \
+  "submariner-operator-${VERSION_DASH}:RELATED_IMAGE_submariner-operator" \
+  "submariner-gateway-${VERSION_DASH}:RELATED_IMAGE_submariner-gateway" \
+  "submariner-route-agent-${VERSION_DASH}:RELATED_IMAGE_submariner-routeagent" \
+  "submariner-globalnet-${VERSION_DASH}:RELATED_IMAGE_submariner-globalnet" \
+  "lighthouse-agent-${VERSION_DASH}:RELATED_IMAGE_submariner-lighthouse-agent" \
+  "lighthouse-coredns-${VERSION_DASH}:RELATED_IMAGE_submariner-lighthouse-coredns" \
+  "nettest-${VERSION_DASH}:RELATED_IMAGE_submariner-nettest"
+do
+  COMPONENT="${COMPONENT_PAIR%%:*}"
+  VAR_NAME="${COMPONENT_PAIR##*:}"
 
   # Get SHA from snapshot (source of truth, pipe directly)
   SNAPSHOT_SHA=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json | \
