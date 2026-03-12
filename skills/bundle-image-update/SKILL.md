@@ -203,7 +203,8 @@ if [ -n "$SNAPSHOT_ARG" ]; then
     echo "❌ ERROR: Snapshot not found: $SNAPSHOT"
     exit 1
   fi
-  echo "ℹ️  Using specified snapshot: $SNAPSHOT"
+  CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
+  echo "ℹ️  Using specified snapshot: $SNAPSHOT (created $CREATION_TIME)"
 else
   # Build jq query - try passing snapshot first, fall back to any push snapshot
   JQ_QUERY=".items[] |
