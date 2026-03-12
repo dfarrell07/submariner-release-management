@@ -198,12 +198,11 @@ echo "Querying Konflux snapshots..."
 # Query latest passing snapshot (or use --snapshot arg)
 if [ -n "$SNAPSHOT_ARG" ]; then
   SNAPSHOT="$SNAPSHOT_ARG"
-  # Verify snapshot exists
-  if ! oc get snapshot "$SNAPSHOT" -n submariner-tenant &>/dev/null; then
+  CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null)
+  if [ -z "$CREATION_TIME" ]; then
     echo "❌ ERROR: Snapshot not found: $SNAPSHOT"
     exit 1
   fi
-  CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
   echo "ℹ️  Using specified snapshot: $SNAPSHOT (created $CREATION_TIME)"
 else
   # Build jq query - try passing snapshot first, fall back to any push snapshot
@@ -224,11 +223,14 @@ else
       echo "❌ ERROR: No snapshots found for version ${VERSION_DOT}"
       exit 1
     fi
-    echo "   Note: Snapshot may have test failures (expected for new version setup)"
-  fi
 
-  CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
-  echo "ℹ️  Using snapshot: $SNAPSHOT (created $CREATION_TIME)"
+    CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
+    echo "ℹ️  Using snapshot: $SNAPSHOT (created $CREATION_TIME)"
+    echo "   Note: Snapshot may have test failures (expected for new version setup)"
+  else
+    CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
+    echo "ℹ️  Using snapshot: $SNAPSHOT (created $CREATION_TIME)"
+  fi
 fi
 
 echo ""
