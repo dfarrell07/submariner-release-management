@@ -42,9 +42,9 @@ Automate updating bundle component image SHAs from Konflux snapshots.
 
 ---
 
-## Step 0: Prerequisites and Setup
+## Step 0: Prerequisites, Arguments, and Version Detection
 
-Validate environment and parse arguments.
+Validate environment, parse arguments, and determine version/update type.
 
 ```bash
 #!/bin/bash
@@ -265,20 +265,9 @@ RELATED_IMAGE_submariner_metrics_proxy="$RELATED_IMAGE_submariner_nettest"
 SHA_DISPLAY="${RELATED_IMAGE_submariner_nettest#sha256:}"
 echo "  ✓ submariner-metrics-proxy: ${SHA_DISPLAY:0:12}... (same as nettest)"
 
-# Save SHAs to state file
-cat >> "$STATE_FILE" <<EOF
-SNAPSHOT="$SNAPSHOT"
-RELATED_IMAGE_submariner_operator="$RELATED_IMAGE_submariner_operator"
-RELATED_IMAGE_submariner_gateway="$RELATED_IMAGE_submariner_gateway"
-RELATED_IMAGE_submariner_routeagent="$RELATED_IMAGE_submariner_routeagent"
-RELATED_IMAGE_submariner_globalnet="$RELATED_IMAGE_submariner_globalnet"
-RELATED_IMAGE_submariner_lighthouse_agent="$RELATED_IMAGE_submariner_lighthouse_agent"
-RELATED_IMAGE_submariner_lighthouse_coredns="$RELATED_IMAGE_submariner_lighthouse_coredns"
-RELATED_IMAGE_submariner_nettest="$RELATED_IMAGE_submariner_nettest"
-RELATED_IMAGE_submariner_metrics_proxy="$RELATED_IMAGE_submariner_metrics_proxy"
-EOF
+# Save snapshot to state file
+echo "SNAPSHOT=\"$SNAPSHOT\"" >> "$STATE_FILE"
 
-echo ""
 echo "✓ Extracted 7 component SHAs from snapshot"
 ```
 
@@ -294,10 +283,13 @@ set -euo pipefail
 
 # Load state
 STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
+if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found. Did Step 1 complete successfully?"
+  exit 1
+fi
 source "$STATE_FILE"
 
 CONFIG_FILE="config/manager/patches/related-images.deployment.config.yaml"
-
 echo "Updating $CONFIG_FILE..."
 
 # Update each RELATED_IMAGE variable (preserve registry.redhat.io URL)
@@ -336,6 +328,10 @@ set -euo pipefail
 
 # Load state
 STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
+if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found. Did Step 1 complete successfully?"
+  exit 1
+fi
 source "$STATE_FILE"
 
 echo "Regenerating bundle..."
@@ -344,13 +340,10 @@ echo "Regenerating bundle..."
 TARGET_VERSION_V="v${TARGET_VERSION#v}"
 
 # Run make bundle
-if make bundle LOCAL_BUILD=1 VERSION="$TARGET_VERSION_V" 2>&1; then
-  echo ""
+if make bundle LOCAL_BUILD=1 VERSION="$TARGET_VERSION_V"; then
   echo "✓ Bundle regenerated successfully"
 else
-  echo ""
   echo "❌ ERROR: make bundle failed"
-  echo "See output above for details"
   exit 1
 fi
 ```
@@ -367,6 +360,10 @@ set -euo pipefail
 
 # Load state
 STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
+if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found. Did Step 1 complete successfully?"
+  exit 1
+fi
 source "$STATE_FILE"
 
 if [ "$UPDATE_TYPE" = "version-bump" ]; then
@@ -387,7 +384,6 @@ if [ "$UPDATE_TYPE" = "version-bump" ]; then
     echo "  ✓ csv-version=\"$VERSION_NO_V\""
     echo "  ✓ release=\"v$VERSION_NO_V\""
     echo "  ✓ version=\"v$VERSION_NO_V\""
-    echo ""
     echo "✓ Dockerfile labels updated"
   else
     echo "❌ ERROR: Failed to update Dockerfile labels"
@@ -396,8 +392,6 @@ if [ "$UPDATE_TYPE" = "version-bump" ]; then
 else
   echo "ℹ️  SHA-only update - skipping Dockerfile label update"
 fi
-
-echo ""
 ```
 
 ---
@@ -412,10 +406,13 @@ set -euo pipefail
 
 # Load state
 STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
+if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found. Did Step 1 complete successfully?"
+  exit 1
+fi
 source "$STATE_FILE"
 
 echo "=== Verifying SHAs match snapshot $SNAPSHOT ==="
-echo ""
 
 # Component mapping (re-declared for this step's bash invocation)
 declare -A COMPONENT_MAP=(
@@ -501,8 +498,6 @@ else
   echo "❌ YAML validation failed"
   exit 1
 fi
-
-echo ""
 ```
 
 ---
@@ -517,18 +512,20 @@ set -euo pipefail
 
 # Load state
 STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
+if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found. Did Step 1 complete successfully?"
+  exit 1
+fi
 source "$STATE_FILE"
 
 echo "Creating commit..."
 
 # Stage all bundle-related changes
-git add config/manager/patches/related-images.deployment.config.yaml
-git add bundle/
+git add config/manager/patches/related-images.deployment.config.yaml bundle/
 
-# Stage Dockerfile if version bump
+# Stage Dockerfile and version-bumped files
 if [ "$UPDATE_TYPE" = "version-bump" ]; then
   git add bundle.Dockerfile.konflux
-  git add config/manifests/kustomization.yaml config/bundle/kustomization.yaml 2>/dev/null || true
 fi
 
 # Generate commit message based on update type
@@ -545,7 +542,6 @@ fi
 # Create commit
 git commit -s -m "$COMMIT_MSG"
 
-echo ""
 echo "✓ Commit created"
 ```
 
@@ -561,6 +557,10 @@ set -euo pipefail
 
 # Load state
 STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
+if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found. Did Step 1 complete successfully?"
+  exit 1
+fi
 source "$STATE_FILE"
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
