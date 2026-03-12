@@ -173,8 +173,9 @@ else
   UPDATE_TYPE="version-bump"
 fi
 
-# Create state file
+# Create state file (clean up old ones first to prevent confusion)
 STATE_FILE="/tmp/bundle-image-update-${VERSION_DASH}.txt"
+rm -f /tmp/bundle-image-update-*.txt
 cat > "$STATE_FILE" <<EOF
 VERSION_DOT="$VERSION_DOT"
 VERSION_DASH="$VERSION_DASH"
@@ -202,10 +203,25 @@ latest push snapshot if none passing (handles new version setup where bundle EC 
 #!/bin/bash
 set -euo pipefail
 
-# Load state
-STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
-if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
-  echo "❌ ERROR: State file not found. Did Step 0 complete successfully?"
+# Navigate to repository first
+cd ~/go/src/submariner-io/submariner-operator 2>/dev/null || {
+  echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
+  exit 1
+}
+
+# Detect version from branch to find correct state file
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+if [[ ! "$BRANCH" =~ ^release- ]]; then
+  echo "❌ ERROR: Not on a release branch: $BRANCH"
+  exit 1
+fi
+VERSION_DOT="${BRANCH#release-}"
+VERSION_DASH="${VERSION_DOT//./-}"
+STATE_FILE="/tmp/bundle-image-update-${VERSION_DASH}.txt"
+
+if [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found: $STATE_FILE"
+  echo "Did Step 0 complete successfully?"
   exit 1
 fi
 source "$STATE_FILE"
@@ -323,19 +339,24 @@ Update config file with new SHAs while preserving registry.redhat.io URLs.
 #!/bin/bash
 set -euo pipefail
 
-# Load state
-STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
-if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
-  echo "❌ ERROR: State file not found. Did Step 1 complete successfully?"
-  exit 1
-fi
-source "$STATE_FILE"
-
 # Navigate to repository
 cd ~/go/src/submariner-io/submariner-operator || {
   echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
   exit 1
 }
+
+# Detect version from branch to find correct state file
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+VERSION_DOT="${BRANCH#release-}"
+VERSION_DASH="${VERSION_DOT//./-}"
+STATE_FILE="/tmp/bundle-image-update-${VERSION_DASH}.txt"
+
+if [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found: $STATE_FILE"
+  echo "Did Step 1 complete successfully?"
+  exit 1
+fi
+source "$STATE_FILE"
 
 CONFIG_FILE="config/manager/patches/related-images.deployment.config.yaml"
 
@@ -387,19 +408,24 @@ Regenerate bundle manifests with make bundle.
 #!/bin/bash
 set -euo pipefail
 
-# Load state
-STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
-if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
-  echo "❌ ERROR: State file not found. Did Step 1 complete successfully?"
-  exit 1
-fi
-source "$STATE_FILE"
-
 # Navigate to repository
 cd ~/go/src/submariner-io/submariner-operator || {
   echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
   exit 1
 }
+
+# Detect version from branch to find correct state file
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+VERSION_DOT="${BRANCH#release-}"
+VERSION_DASH="${VERSION_DOT//./-}"
+STATE_FILE="/tmp/bundle-image-update-${VERSION_DASH}.txt"
+
+if [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found: $STATE_FILE"
+  echo "Did Step 1 complete successfully?"
+  exit 1
+fi
+source "$STATE_FILE"
 
 echo "Regenerating bundle..."
 
@@ -434,19 +460,24 @@ Update version labels in bundle.Dockerfile.konflux (version bumps only).
 #!/bin/bash
 set -euo pipefail
 
-# Load state
-STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
-if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
-  echo "❌ ERROR: State file not found. Did Step 1 complete successfully?"
-  exit 1
-fi
-source "$STATE_FILE"
-
 # Navigate to repository
 cd ~/go/src/submariner-io/submariner-operator || {
   echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
   exit 1
 }
+
+# Detect version from branch to find correct state file
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+VERSION_DOT="${BRANCH#release-}"
+VERSION_DASH="${VERSION_DOT//./-}"
+STATE_FILE="/tmp/bundle-image-update-${VERSION_DASH}.txt"
+
+if [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found: $STATE_FILE"
+  echo "Did Step 1 complete successfully?"
+  exit 1
+fi
+source "$STATE_FILE"
 
 if [ "$UPDATE_TYPE" = "version-bump" ]; then
   echo "Updating Dockerfile labels for version bump..."
@@ -497,19 +528,24 @@ Verify all SHAs match snapshot and validate YAML.
 #!/bin/bash
 set -euo pipefail
 
-# Load state
-STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
-if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
-  echo "❌ ERROR: State file not found. Did Step 1 complete successfully?"
-  exit 1
-fi
-source "$STATE_FILE"
-
 # Navigate to repository
 cd ~/go/src/submariner-io/submariner-operator || {
   echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
   exit 1
 }
+
+# Detect version from branch to find correct state file
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+VERSION_DOT="${BRANCH#release-}"
+VERSION_DASH="${VERSION_DOT//./-}"
+STATE_FILE="/tmp/bundle-image-update-${VERSION_DASH}.txt"
+
+if [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found: $STATE_FILE"
+  echo "Did Step 1 complete successfully?"
+  exit 1
+fi
+source "$STATE_FILE"
 
 echo "=== Verifying SHAs match snapshot $SNAPSHOT ==="
 
@@ -608,19 +644,24 @@ Create signed commit with all changes.
 #!/bin/bash
 set -euo pipefail
 
-# Load state
-STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
-if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
-  echo "❌ ERROR: State file not found. Did Step 1 complete successfully?"
-  exit 1
-fi
-source "$STATE_FILE"
-
 # Navigate to repository
 cd ~/go/src/submariner-io/submariner-operator || {
   echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
   exit 1
 }
+
+# Detect version from branch to find correct state file
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+VERSION_DOT="${BRANCH#release-}"
+VERSION_DASH="${VERSION_DOT//./-}"
+STATE_FILE="/tmp/bundle-image-update-${VERSION_DASH}.txt"
+
+if [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found: $STATE_FILE"
+  echo "Did Step 1 complete successfully?"
+  exit 1
+fi
+source "$STATE_FILE"
 
 echo "Creating commit..."
 
@@ -659,24 +700,27 @@ Display summary, clean up state file, and show next steps.
 #!/bin/bash
 set -euo pipefail
 
-# Load state
-STATE_FILE=$(ls -t /tmp/bundle-image-update-*.txt 2>/dev/null | head -1)
-if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
-  echo "❌ ERROR: State file not found. Did Step 1 complete successfully?"
-  exit 1
-fi
-source "$STATE_FILE"
-
-# Ensure cleanup on exit
-trap 'rm -f "$STATE_FILE"' EXIT
-
 # Navigate to repository
 cd ~/go/src/submariner-io/submariner-operator || {
   echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
   exit 1
 }
 
+# Detect version from branch to find correct state file
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
+VERSION_DOT="${BRANCH#release-}"
+VERSION_DASH="${VERSION_DOT//./-}"
+STATE_FILE="/tmp/bundle-image-update-${VERSION_DASH}.txt"
+
+if [ ! -f "$STATE_FILE" ]; then
+  echo "❌ ERROR: State file not found: $STATE_FILE"
+  echo "Did Step 1 complete successfully?"
+  exit 1
+fi
+source "$STATE_FILE"
+
+# Ensure cleanup on exit
+trap 'rm -f "$STATE_FILE"' EXIT
 
 echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
