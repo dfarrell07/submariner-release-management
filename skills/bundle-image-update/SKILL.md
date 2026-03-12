@@ -2,7 +2,7 @@
 name: bundle-image-update
 description: Update bundle component image SHAs from Konflux snapshots - automates SHA extraction, config file updates, bundle regeneration, and verification
 version: 1.0.0
-argument-hint: "[X.Y.Z] [--snapshot name]"
+argument-hint: "[X.Y|X.Y.Z] [--snapshot name]"
 user-invocable: true
 allowed-tools: Bash
 ---
@@ -28,7 +28,8 @@ Automate updating bundle component image SHAs from Konflux snapshots.
 
 ```bash
 /bundle-image-update                              # Auto: latest snapshot, SHA-only
-/bundle-image-update 0.21.2                       # Version bump to 0.21.2 (requires X.Y.Z format)
+/bundle-image-update 0.23                         # Version bump to 0.23.0 (defaults to .0)
+/bundle-image-update 0.21.2                       # Version bump to 0.21.2 (explicit patch)
 /bundle-image-update --snapshot submariner-0-21-xxxxx  # Specific snapshot, SHA-only
 /bundle-image-update 0.21.2 --snapshot submariner-0-21-xxxxx  # Version bump with specific snapshot
 ```
@@ -103,8 +104,8 @@ while [[ $# -gt 0 ]]; do
     --snapshot)
       if [ -z "${2:-}" ]; then
         echo "❌ ERROR: --snapshot requires a value"
-        echo "Usage: /bundle-image-update [X.Y.Z] [--snapshot name]"
-        echo "Example: /bundle-image-update 0.21.2 --snapshot submariner-0-21-xxxxx"
+        echo "Usage: /bundle-image-update [X.Y|X.Y.Z] [--snapshot name]"
+        echo "Example: /bundle-image-update 0.23 --snapshot submariner-0-23-xxxxx"
         exit 1
       fi
       SNAPSHOT_ARG="$2"
@@ -115,8 +116,8 @@ while [[ $# -gt 0 ]]; do
         VERSION_ARG="$1"
       else
         echo "❌ ERROR: Unexpected argument: $1"
-        echo "Usage: /bundle-image-update [X.Y.Z] [--snapshot name]"
-        echo "Example: /bundle-image-update 0.21.2 --snapshot submariner-0-21-xxxxx"
+        echo "Usage: /bundle-image-update [X.Y|X.Y.Z] [--snapshot name]"
+        echo "Example: /bundle-image-update 0.23 --snapshot submariner-0-23-xxxxx"
         exit 1
       fi
       shift
@@ -135,10 +136,15 @@ if [ -z "$VERSION_ARG" ]; then
     exit 1
   fi
 else
-  # Validate format (require all three parts: X.Y.Z)
-  if ! echo "$VERSION_ARG" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+  # Validate format and default to .0 if patch version omitted
+  if echo "$VERSION_ARG" | grep -qE '^[0-9]+\.[0-9]+$'; then
+    # X.Y format → default to X.Y.0
+    VERSION_ARG="${VERSION_ARG}.0"
+    echo "ℹ️  Defaulting to $VERSION_ARG (patch version 0)"
+  elif ! echo "$VERSION_ARG" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    # Invalid format
     echo "❌ ERROR: Invalid version format: $VERSION_ARG"
-    echo "   Expected: X.Y.Z with all three parts (e.g., 0.21.2, 0.23.0)"
+    echo "   Expected: X.Y or X.Y.Z (e.g., 0.23, 0.21.2)"
     exit 1
   fi
   VERSION_DOT=$(echo "$VERSION_ARG" | grep -oE '^[0-9]+\.[0-9]+')
