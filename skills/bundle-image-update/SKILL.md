@@ -238,6 +238,9 @@ echo ""
 # Extract component SHAs (7 unique components)
 echo "Extracting component SHAs from snapshot..."
 
+# Fetch snapshot JSON once
+SNAPSHOT_JSON=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json)
+
 declare -A COMPONENT_TO_VAR=(
   ["submariner-operator-${VERSION_DASH}"]="submariner-operator"
   ["submariner-gateway-${VERSION_DASH}"]="submariner-gateway"
@@ -250,8 +253,7 @@ declare -A COMPONENT_TO_VAR=(
 
 for COMPONENT in "${!COMPONENT_TO_VAR[@]}"; do
   VAR_NAME="${COMPONENT_TO_VAR[$COMPONENT]}"
-  SHA=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
-    -o jsonpath="{.spec.components[?(@.name=='$COMPONENT')].containerImage}" | \
+  SHA=$(echo "$SNAPSHOT_JSON" | jq -r ".spec.components[] | select(.name==\"$COMPONENT\") | .containerImage" | \
     grep -oP 'sha256:\K[a-f0-9]+')
 
   if [ -z "$SHA" ]; then
@@ -427,6 +429,9 @@ source "$STATE_FILE"
 
 echo "=== Verifying SHAs match snapshot $SNAPSHOT ==="
 
+# Fetch snapshot JSON once
+SNAPSHOT_JSON=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json)
+
 # Component mapping (re-declared for this step's bash invocation)
 declare -A COMPONENT_MAP=(
   ["submariner-operator-${VERSION_DASH}"]="RELATED_IMAGE_submariner-operator"
@@ -445,9 +450,8 @@ for COMPONENT in "${!COMPONENT_MAP[@]}"; do
   VAR_NAME="${COMPONENT_MAP[$COMPONENT]}"
 
   # Get SHA from snapshot (source of truth)
-  SNAPSHOT_SHA=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
-    -o jsonpath="{.spec.components[?(@.name=='$COMPONENT')].containerImage}" \
-    | grep -o 'sha256:[a-f0-9]*')
+  SNAPSHOT_SHA=$(echo "$SNAPSHOT_JSON" | jq -r ".spec.components[] | select(.name==\"$COMPONENT\") | .containerImage" | \
+    grep -o 'sha256:[a-f0-9]*')
 
   # Get SHA from bundle CSV (what we generated)
   BUNDLE_SHA=$(grep -A1 "name: $VAR_NAME" bundle/manifests/submariner.clusterserviceversion.yaml \
@@ -470,9 +474,8 @@ for COMPONENT in "${!COMPONENT_MAP[@]}"; do
 done
 
 # Verify metrics-proxy uses nettest SHA (special case: same image)
-NETTEST_SHA=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant \
-  -o jsonpath="{.spec.components[?(@.name=='nettest-${VERSION_DASH}')].containerImage}" \
-  | grep -o 'sha256:[a-f0-9]*')
+NETTEST_SHA=$(echo "$SNAPSHOT_JSON" | jq -r ".spec.components[] | select(.name==\"nettest-${VERSION_DASH}\") | .containerImage" | \
+  grep -o 'sha256:[a-f0-9]*')
 METRICS_SHA=$(grep -A1 "name: RELATED_IMAGE_submariner-metrics-proxy" bundle/manifests/submariner.clusterserviceversion.yaml \
   | grep "value:" | grep -o 'sha256:[a-f0-9]*')
 
