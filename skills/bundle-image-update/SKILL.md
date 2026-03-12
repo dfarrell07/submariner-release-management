@@ -35,8 +35,8 @@ Automate updating bundle component image SHAs from Konflux snapshots.
 
 **Requirements:**
 
-- Must be in `~/go/src/submariner-io/submariner-operator` repository
-- Must be on a release branch (e.g., `release-0.21`)
+- `~/go/src/submariner-io/submariner-operator` repository must exist (auto-navigates if needed)
+- Repository must be on a release branch (e.g., `release-0.21`)
 - Must be logged into Konflux cluster: `oc login --web https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443/`
 - Bash 4.0+ (for associative arrays)
 
@@ -67,12 +67,11 @@ if ! oc auth can-i get snapshots -n submariner-tenant 2>/dev/null; then
   exit 1
 fi
 
-# Check repository
-if [ ! -f bundle.Dockerfile.konflux ]; then
-  echo "❌ ERROR: Not in submariner-operator repository"
-  echo "Expected file: bundle.Dockerfile.konflux"
+# Navigate to submariner-operator repository
+cd ~/go/src/submariner-io/submariner-operator 2>/dev/null || {
+  echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
   exit 1
-fi
+}
 
 # Check on release branch
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
