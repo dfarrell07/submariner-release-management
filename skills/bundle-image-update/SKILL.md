@@ -223,13 +223,14 @@ else
       exit 1
     fi
 
-    CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
-    echo "ℹ️  Using snapshot: $SNAPSHOT (created $CREATION_TIME)"
-    echo "   Note: Snapshot may have test failures (expected for new version setup)"
+    FALLBACK=true
   else
-    CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
-    echo "ℹ️  Using snapshot: $SNAPSHOT (created $CREATION_TIME)"
+    FALLBACK=false
   fi
+
+  CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
+  echo "ℹ️  Using snapshot: $SNAPSHOT (created $CREATION_TIME)"
+  [ "$FALLBACK" = true ] && echo "   Note: Snapshot may have test failures (expected for new version setup)"
 fi
 
 echo ""
