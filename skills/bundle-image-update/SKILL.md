@@ -54,6 +54,10 @@ set -euo pipefail
 echo "=== Bundle Image Update ==="
 echo ""
 
+# Create state file and ensure cleanup on exit
+STATE_FILE="/tmp/bundle-image-update-$$.txt"
+trap 'rm -f "$STATE_FILE"' EXIT
+
 # Check bash version (works in both interactive and non-interactive shells)
 BASH_MAJOR=$(bash -c 'echo ${BASH_VERSINFO[0]}' 2>/dev/null)
 if [ -z "$BASH_MAJOR" ]; then
@@ -173,8 +177,7 @@ else
   UPDATE_TYPE="version-bump"
 fi
 
-# Create state file
-STATE_FILE="/tmp/bundle-image-update-${VERSION_DASH}.txt"
+# Save state to file
 cat > "$STATE_FILE" <<EOF
 VERSION_DOT="$VERSION_DOT"
 VERSION_DASH="$VERSION_DASH"
@@ -331,6 +334,12 @@ if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
 fi
 source "$STATE_FILE"
 
+# Navigate to repository
+cd ~/go/src/submariner-io/submariner-operator || {
+  echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
+  exit 1
+}
+
 CONFIG_FILE="config/manager/patches/related-images.deployment.config.yaml"
 
 # Check if config file exists (created by bundle setup)
@@ -389,6 +398,12 @@ if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
 fi
 source "$STATE_FILE"
 
+# Navigate to repository
+cd ~/go/src/submariner-io/submariner-operator || {
+  echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
+  exit 1
+}
+
 echo "Regenerating bundle..."
 
 # Check if bundle directory exists
@@ -429,6 +444,12 @@ if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
   exit 1
 fi
 source "$STATE_FILE"
+
+# Navigate to repository
+cd ~/go/src/submariner-io/submariner-operator || {
+  echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
+  exit 1
+}
 
 if [ "$UPDATE_TYPE" = "version-bump" ]; then
   echo "Updating Dockerfile labels for version bump..."
@@ -486,6 +507,12 @@ if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
   exit 1
 fi
 source "$STATE_FILE"
+
+# Navigate to repository
+cd ~/go/src/submariner-io/submariner-operator || {
+  echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
+  exit 1
+}
 
 echo "=== Verifying SHAs match snapshot $SNAPSHOT ==="
 
@@ -592,6 +619,12 @@ if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
 fi
 source "$STATE_FILE"
 
+# Navigate to repository
+cd ~/go/src/submariner-io/submariner-operator || {
+  echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
+  exit 1
+}
+
 echo "Creating commit..."
 
 # Stage all bundle-related changes
@@ -623,7 +656,7 @@ echo "✓ Commit created"
 
 ## Step 7: Summary and Next Steps
 
-Display summary and clean up state file.
+Display summary with next steps.
 
 ```bash
 #!/bin/bash
@@ -636,6 +669,12 @@ if [ -z "$STATE_FILE" ] || [ ! -f "$STATE_FILE" ]; then
   exit 1
 fi
 source "$STATE_FILE"
+
+# Navigate to repository
+cd ~/go/src/submariner-io/submariner-operator || {
+  echo "❌ ERROR: Repository not found at ~/go/src/submariner-io/submariner-operator"
+  exit 1
+}
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 
@@ -662,7 +701,4 @@ echo "   2. Push: git push origin $BRANCH"
 echo "   3. Wait for bundle rebuild (~15-30 min)"
 echo "   4. Verify: oc get snapshots -n submariner-tenant | grep submariner-bundle-${VERSION_DASH}"
 echo ""
-
-# Clean up state file
-rm -f "$STATE_FILE"
-echo "✓ State file cleaned up"
+```
