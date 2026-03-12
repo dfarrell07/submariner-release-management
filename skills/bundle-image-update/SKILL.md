@@ -194,7 +194,8 @@ echo ""
 
 ## Step 1: Query Snapshot and Extract SHAs
 
-Find latest passing snapshot and extract component image SHAs.
+Find latest snapshot and extract component image SHAs. Prefers passing snapshots, falls back to
+latest push snapshot if none passing (handles new version setup where bundle EC fails).
 
 ```bash
 #!/bin/bash
@@ -220,6 +221,7 @@ if [ -n "$SNAPSHOT_ARG" ]; then
   fi
   echo "ℹ️  Using specified snapshot: $SNAPSHOT"
 else
+  # Try passing snapshot first (established versions)
   SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp -o json | jq -r ".items[] |
     select(.metadata.name | startswith(\"submariner-${VERSION_DASH}\")) |
     select(.metadata.labels[\"pac.test.appstudio.openshift.io/event-type\"] | IN(\"push\", \"retest-comment\")) |
@@ -227,13 +229,26 @@ else
     .metadata.name" | tail -n 1)
 
   if [ -z "$SNAPSHOT" ]; then
-    echo "❌ ERROR: No passing snapshot found for version ${VERSION_DOT}"
-    echo "   Query: submariner-${VERSION_DASH}* with AppStudioTestSucceeded=True"
-    exit 1
-  fi
+    # No passing snapshot - fall back to latest push snapshot (new version setup)
+    echo "⚠️  No passing snapshot found - trying latest push snapshot..."
 
-  CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
-  echo "ℹ️  Using latest passing snapshot: $SNAPSHOT (created $CREATION_TIME)"
+    SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp -o json | jq -r ".items[] |
+      select(.metadata.name | startswith(\"submariner-${VERSION_DASH}\")) |
+      select(.metadata.labels[\"pac.test.appstudio.openshift.io/event-type\"] | IN(\"push\", \"retest-comment\")) |
+      .metadata.name" | tail -n 1)
+
+    if [ -z "$SNAPSHOT" ]; then
+      echo "❌ ERROR: No snapshots found for version ${VERSION_DOT}"
+      exit 1
+    fi
+
+    CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
+    echo "ℹ️  Using snapshot: $SNAPSHOT (created $CREATION_TIME)"
+    echo "   Note: Snapshot may have test failures (expected for new version setup)"
+  else
+    CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
+    echo "ℹ️  Using latest passing snapshot: $SNAPSHOT (created $CREATION_TIME)"
+  fi
 fi
 
 echo ""
