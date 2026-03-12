@@ -205,20 +205,18 @@ if [ -n "$SNAPSHOT_ARG" ]; then
   CREATION_TIME=$(echo "$SNAPSHOT_JSON" | jq -r '.metadata.creationTimestamp')
   echo "ℹ️  Using specified snapshot: $SNAPSHOT (created $CREATION_TIME)"
 else
-  # Build jq query - try passing snapshot first, fall back to any push snapshot
-  JQ_QUERY=".items[] |
-    select(.metadata.name | startswith(\"submariner-${VERSION_DASH}\")) |
-    select(.metadata.labels[\"pac.test.appstudio.openshift.io/event-type\"] | IN(\"push\", \"retest-comment\"))"
-
-  # Fetch snapshots once
-  SNAPSHOTS_JSON=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp -o json)
-
-  # Try passing snapshot first
-  SNAPSHOT=$(echo "$SNAPSHOTS_JSON" | jq -r "$JQ_QUERY | select(.status.conditions[]? | select(.type == \"AppStudioTestSucceeded\" and .status == \"True\")) | .metadata.name" | tail -n 1)
+  # Try passing snapshot first (direct pipe to avoid variable corruption)
+  SNAPSHOT=$(oc get snapshots -n submariner-tenant \
+    -l 'pac.test.appstudio.openshift.io/event-type in (push,retest-comment)' \
+    --sort-by=.metadata.creationTimestamp -o json | \
+    jq -r ".items[] | select(.metadata.name | startswith(\"submariner-${VERSION_DASH}\")) | select(.status.conditions[]? | select(.type == \"AppStudioTestSucceeded\" and .status == \"True\")) | .metadata.name" | tail -n 1)
 
   if [ -z "$SNAPSHOT" ]; then
     echo "⚠️  No passing snapshot found - trying latest push snapshot..."
-    SNAPSHOT=$(echo "$SNAPSHOTS_JSON" | jq -r "$JQ_QUERY | .metadata.name" | tail -n 1)
+    SNAPSHOT=$(oc get snapshots -n submariner-tenant \
+      -l 'pac.test.appstudio.openshift.io/event-type in (push,retest-comment)' \
+      --sort-by=.metadata.creationTimestamp -o json | \
+      jq -r ".items[] | select(.metadata.name | startswith(\"submariner-${VERSION_DASH}\")) | .metadata.name" | tail -n 1)
 
     if [ -z "$SNAPSHOT" ]; then
       echo "❌ ERROR: No snapshots found for version ${VERSION_DOT}"
@@ -230,8 +228,8 @@ else
     FALLBACK=false
   fi
 
-  # Extract from cached snapshot list
-  SNAPSHOT_JSON=$(echo "$SNAPSHOTS_JSON" | jq ".items[] | select(.metadata.name==\"$SNAPSHOT\")")
+  # Fetch selected snapshot details
+  SNAPSHOT_JSON=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json)
   CREATION_TIME=$(echo "$SNAPSHOT_JSON" | jq -r '.metadata.creationTimestamp')
   echo "ℹ️  Using snapshot: $SNAPSHOT (created $CREATION_TIME)"
   [ "$FALLBACK" = true ] && echo "   Note: Snapshot may have test failures (expected for new version setup)"
