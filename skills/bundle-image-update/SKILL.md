@@ -438,11 +438,11 @@ if [ ! -d "bundle" ]; then
   exit 1
 fi
 
-# Remove v prefix if present (make bundle expects version without v)
-VERSION_NO_V="${TARGET_VERSION#v}"
+# Ensure VERSION has v prefix for make bundle
+TARGET_VERSION_V="v${TARGET_VERSION#v}"
 
 # Run make bundle
-if make bundle LOCAL_BUILD=1 VERSION="$VERSION_NO_V"; then
+if make bundle LOCAL_BUILD=1 VERSION="$TARGET_VERSION_V"; then
   echo "✓ Bundle regenerated successfully"
 else
   echo "❌ ERROR: make bundle failed"
