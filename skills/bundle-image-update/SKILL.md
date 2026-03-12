@@ -135,23 +135,8 @@ fi
 VERSION_DASH="${VERSION_DOT//./-}"  # 0.21 → 0-21
 
 # Read current bundle version
-if [ ! -f bundle/manifests/submariner.clusterserviceversion.yaml ]; then
-  echo "❌ ERROR: Bundle CSV not found"
-  echo "   Expected: bundle/manifests/submariner.clusterserviceversion.yaml"
-  echo "   Run 'make bundle' first to generate initial bundle"
-  exit 1
-fi
-
 CURRENT_VERSION=$(grep "^  version:" bundle/manifests/submariner.clusterserviceversion.yaml | head -1 | awk '{print $2}')
 
-if [ -z "$CURRENT_VERSION" ]; then
-  echo "❌ ERROR: Could not read version from bundle CSV"
-  echo "   File: bundle/manifests/submariner.clusterserviceversion.yaml"
-  echo "   Expected format: '  version: X.Y.Z'"
-  exit 1
-fi
-
-# Validate version format
 if ! echo "$CURRENT_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
   echo "❌ ERROR: Invalid version format in CSV: $CURRENT_VERSION"
   echo "   Expected: X.Y.Z (e.g., 0.21.1)"
@@ -220,34 +205,29 @@ if [ -n "$SNAPSHOT_ARG" ]; then
   fi
   echo "ℹ️  Using specified snapshot: $SNAPSHOT"
 else
-  # Try passing snapshot first (established versions)
-  SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp -o json | jq -r ".items[] |
+  # Build jq query - try passing snapshot first, fall back to any push snapshot
+  JQ_QUERY=".items[] |
     select(.metadata.name | startswith(\"submariner-${VERSION_DASH}\")) |
-    select(.metadata.labels[\"pac.test.appstudio.openshift.io/event-type\"] | IN(\"push\", \"retest-comment\")) |
-    select(.status.conditions[]? | select(.type == \"AppStudioTestSucceeded\" and .status == \"True\")) |
-    .metadata.name" | tail -n 1)
+    select(.metadata.labels[\"pac.test.appstudio.openshift.io/event-type\"] | IN(\"push\", \"retest-comment\"))"
+
+  # Try passing snapshot first
+  SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp -o json | \
+    jq -r "$JQ_QUERY | select(.status.conditions[]? | select(.type == \"AppStudioTestSucceeded\" and .status == \"True\")) | .metadata.name" | tail -n 1)
 
   if [ -z "$SNAPSHOT" ]; then
-    # No passing snapshot - fall back to latest push snapshot (new version setup)
     echo "⚠️  No passing snapshot found - trying latest push snapshot..."
-
-    SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp -o json | jq -r ".items[] |
-      select(.metadata.name | startswith(\"submariner-${VERSION_DASH}\")) |
-      select(.metadata.labels[\"pac.test.appstudio.openshift.io/event-type\"] | IN(\"push\", \"retest-comment\")) |
-      .metadata.name" | tail -n 1)
+    SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp -o json | \
+      jq -r "$JQ_QUERY | .metadata.name" | tail -n 1)
 
     if [ -z "$SNAPSHOT" ]; then
       echo "❌ ERROR: No snapshots found for version ${VERSION_DOT}"
       exit 1
     fi
-
-    CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
-    echo "ℹ️  Using snapshot: $SNAPSHOT (created $CREATION_TIME)"
     echo "   Note: Snapshot may have test failures (expected for new version setup)"
-  else
-    CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
-    echo "ℹ️  Using latest passing snapshot: $SNAPSHOT (created $CREATION_TIME)"
   fi
+
+  CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}')
+  echo "ℹ️  Using snapshot: $SNAPSHOT (created $CREATION_TIME)"
 fi
 
 echo ""
