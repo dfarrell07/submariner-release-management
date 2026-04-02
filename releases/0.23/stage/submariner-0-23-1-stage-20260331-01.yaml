@@ -11,23 +11,17 @@ spec:
   snapshot: submariner-0-23-20260331-195748-000
   data:
     releaseNotes:
-      type: RHSA
+      type: RHBA
       issues:
         fixed:
-          # CVE Issues (2):
-          - id: ACM-12345
+          # Non-CVE Issues (5):
+          - id: ACM-17874
             source: issues.redhat.com
-          - id: ACM-12346
+          - id: ACM-26963
             source: issues.redhat.com
-          # Non-CVE Issues (1):
-          - id: ACM-30970
+          - id: ACM-29865
             source: issues.redhat.com
-      cves:
-        # CVE-2024-99999 (ACM-12345, ACM-12346): FIXED
-        #   Test: command to verify fix
-        #   Output: expected output showing fixed version
-        #   Required: minimum version needed
-        - key: CVE-2024-99999
-          component: submariner-operator-0-23
-        - key: CVE-2024-99999
-          component: lighthouse-agent-0-23
+          - id: ACM-30065
+            source: issues.redhat.com
+          - id: ACM-30199
+            source: issues.redhat.com
