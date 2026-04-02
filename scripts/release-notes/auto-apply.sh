@@ -220,7 +220,6 @@ echo ""
 echo "Preparing commit..."
 
 # Build rationale from statistics
-TOTAL_ISSUES=$((CVE_COUNT + NON_CVE_COUNT))
 if [[ "$CVE_COUNT" -gt 0 ]]; then
   RATIONALE="Security release: $CVE_COUNT CVEs, $NON_CVE_COUNT other fixes"
 else
