@@ -222,9 +222,9 @@ if [[ "$CVE_COUNT" -gt 0 ]]; then
   RATIONALE="Security release: $CVE_COUNT CVEs, $NON_CVE_COUNT other fixes"
 else
   # Get priority breakdown for rationale
-  BLOCKER_COUNT=$(jq -r '.statistics.non_cve_blocker' "$TOPICS_JSON")
-  CRITICAL_COUNT=$(jq -r '.statistics.non_cve_critical' "$TOPICS_JSON")
-  MAJOR_COUNT=$(jq -r '.statistics.non_cve_major' "$TOPICS_JSON")
+  read -r BLOCKER_COUNT CRITICAL_COUNT MAJOR_COUNT < <(jq -r '
+    .statistics | "\(.non_cve_blocker) \(.non_cve_critical) \(.non_cve_major)"
+  ' "$TOPICS_JSON")
 
   if [[ "$BLOCKER_COUNT" -gt 0 ]]; then
     RATIONALE="Fixes: $BLOCKER_COUNT blocker, $CRITICAL_COUNT critical, $MAJOR_COUNT major"

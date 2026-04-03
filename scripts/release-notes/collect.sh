@@ -228,8 +228,11 @@ else
     }
 
     # Extract CVE key and pscomponent
-    CVE_KEY=$(echo "$LABELS_JSON" | jq -r '.[] | select(startswith("CVE-"))' | head -1 || echo "")
-    PSCOMPONENT=$(echo "$LABELS_JSON" | jq -r '.[] | select(startswith("pscomponent:")) | sub("pscomponent:"; "")' || echo "")
+    read -r CVE_KEY PSCOMPONENT < <(echo "$LABELS_JSON" | jq -r '
+      ([.[] | select(startswith("CVE-"))] | first // "") as $cve |
+      ([.[] | select(startswith("pscomponent:")) | sub("pscomponent:"; "")] | first // "") as $ps |
+      "\($cve) \($ps)"
+    ')
 
     if [[ -z "$CVE_KEY" || -z "$PSCOMPONENT" ]]; then
       echo "⚠️  $KEY: Missing CVE or pscomponent label, skipping"

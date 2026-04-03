@@ -43,26 +43,24 @@ jq '
 # Extract existing issues array
 .existing_issues as $existing |
 
+# Define invalid resolutions to exclude
+["Won'"'"'t Do", "Won'"'"'t Fix", "Duplicate", "Cannot Reproduce"] as $invalid_resolutions |
+
 # Filter non-CVE issues
 (
-  if $meta.timeframe_type == "z-stream" then
-    # Z-stream: exclude existing + filter by timeframe + exclude invalid resolutions
-    .non_cve_issues | map(
-      select(
-        (.issue_key | IN($existing[]) | not) and
-        (.created >= $meta.timeframe_start or .updated >= $meta.timeframe_start) and
-        (.resolution != "Won'"'"'t Do" and .resolution != "Won'"'"'t Fix" and .resolution != "Duplicate" and .resolution != "Cannot Reproduce")
-      )
+  .non_cve_issues | map(
+    select(
+      # Exclude existing issues
+      (.issue_key | IN($existing[]) | not) and
+      # Exclude invalid resolutions
+      (.resolution | IN($invalid_resolutions[]) | not) and
+      # Z-stream only: filter by timeframe
+      (if $meta.timeframe_type == "z-stream"
+       then (.created >= $meta.timeframe_start or .updated >= $meta.timeframe_start)
+       else true
+       end)
     )
-  else
-    # Y-stream: exclude existing + exclude invalid resolutions (no timeframe filter)
-    .non_cve_issues | map(
-      select(
-        (.issue_key | IN($existing[]) | not) and
-        (.resolution != "Won'"'"'t Do" and .resolution != "Won'"'"'t Fix" and .resolution != "Duplicate" and .resolution != "Cannot Reproduce")
-      )
-    )
-  end
+  )
 ) as $filtered_non_cve |
 
 # CVE issues: no existing issue filtering (CVEs always included regardless)
