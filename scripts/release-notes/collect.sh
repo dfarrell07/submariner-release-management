@@ -150,12 +150,9 @@ if [[ -d "$RELEASE_DIR" ]]; then
   if [[ -n "$EXISTING_ISSUES" ]]; then
     EXISTING_ISSUES_JSON=$(echo "$EXISTING_ISSUES" | jq -Rs 'split("\n") | map(select(length > 0))')
     echo "Found $(jq 'length' <<< "$EXISTING_ISSUES_JSON") existing issues"
-  else
-    echo "No existing issues found (clean slate for $VERSION_MAJOR_MINOR)"
   fi
-else
-  echo "No existing issues found (clean slate for $VERSION_MAJOR_MINOR)"
 fi
+[[ "$EXISTING_ISSUES_JSON" == "[]" ]] && echo "No existing issues found (clean slate for $VERSION_MAJOR_MINOR)"
 echo ""
 
 # ============================================================================
@@ -251,7 +248,7 @@ else
 
   # Build JSON array once from all lines
   CVE_ISSUES_JSON=$(printf '%s\n' "${CVE_DATA_LINES[@]}" | jq -s '.')
-  echo "Mapped $(jq 'length' <<< "$CVE_ISSUES_JSON") CVE issues to components"
+  echo "Mapped ${#CVE_DATA_LINES[@]} CVE issues to components"
 fi
 echo ""
 
@@ -307,7 +304,7 @@ else
 
   # Build JSON array once from all lines
   NON_CVE_ISSUES_JSON=$(printf '%s\n' "${NON_CVE_DATA_LINES[@]}" | jq -s '.')
-  echo "Collected $(jq 'length' <<< "$NON_CVE_ISSUES_JSON") non-CVE issue details"
+  echo "Collected ${#NON_CVE_DATA_LINES[@]} non-CVE issue details"
 fi
 echo ""
 
