@@ -149,7 +149,7 @@ if [[ -d "$RELEASE_DIR" ]]; then
   ' _ {} \; | sort -u || echo "")
   if [[ -n "$EXISTING_ISSUES" ]]; then
     EXISTING_ISSUES_JSON=$(echo "$EXISTING_ISSUES" | jq -Rs 'split("\n") | map(select(length > 0))')
-    echo "Found $(echo "$EXISTING_ISSUES_JSON" | jq 'length') existing issues"
+    echo "Found $(jq 'length' <<< "$EXISTING_ISSUES_JSON") existing issues"
   else
     echo "No existing issues found (clean slate for $VERSION_MAJOR_MINOR)"
   fi
@@ -194,8 +194,8 @@ echo ""
 banner "Querying Jira for CVE Issues"
 
 # Build fixVersion clause (only if we have fixVersions)
-if [[ "$(echo "$FIXVERSIONS_JSON" | jq 'length')" -gt 0 ]]; then
-  FIXVERSION_IN=$(echo "$FIXVERSIONS_JSON" | jq -r 'map("\"" + . + "\"") | join(", ")')
+if [[ "$(jq 'length' <<< "$FIXVERSIONS_JSON")" -gt 0 ]]; then
+  FIXVERSION_IN=$(jq -r 'map("\"" + . + "\"") | join(", ")' <<< "$FIXVERSIONS_JSON")
   VERSION_CLAUSE="(affectedVersion = \"$ACM_VERSION\" OR fixVersion in ($FIXVERSION_IN))"
 else
   VERSION_CLAUSE="affectedVersion = \"$ACM_VERSION\""
@@ -205,13 +205,15 @@ echo "Fetching Security-labeled issues..."
 
 CVE_JQL="project=ACM AND labels in (Security) AND $JQL_TEXT_FILTER AND $VERSION_CLAUSE"
 
-CVE_KEYS=$(query_jira --jql "$CVE_JQL" | jq -r '.[].key')
+CVE_JSON=$(query_jira --jql "$CVE_JQL")
+CVE_KEYS=$(jq -r '.[].key' <<< "$CVE_JSON")
+CVE_COUNT=$(jq 'length' <<< "$CVE_JSON")
 
 if [[ -z "$CVE_KEYS" ]]; then
   echo "No CVE issues found."
   CVE_ISSUES_JSON="[]"
 else
-  echo "Found $(echo "$CVE_KEYS" | grep -c .) CVE issues, fetching details and mapping components..."
+  echo "Found $CVE_COUNT CVE issues, fetching details and mapping components..."
 
   # Collect all issue data, then build JSON once (avoids O(n²) array recreation)
   # Performance: Accumulate to bash array first, then single jq -s '.' at end
@@ -228,11 +230,11 @@ else
     }
 
     # Extract CVE key and pscomponent
-    read -r CVE_KEY PSCOMPONENT < <(echo "$LABELS_JSON" | jq -r '
+    read -r CVE_KEY PSCOMPONENT < <(jq -r '
       ([.[] | select(startswith("CVE-"))] | first // "") as $cve |
       ([.[] | select(startswith("pscomponent:")) | sub("pscomponent:"; "")] | first // "") as $ps |
       "\($cve) \($ps)"
-    ')
+    ' <<< "$LABELS_JSON")
 
     if [[ -z "$CVE_KEY" || -z "$PSCOMPONENT" ]]; then
       echo "⚠️  $KEY: Missing CVE or pscomponent label, skipping"
@@ -249,7 +251,7 @@ else
 
   # Build JSON array once from all lines
   CVE_ISSUES_JSON=$(printf '%s\n' "${CVE_DATA_LINES[@]}" | jq -s '.')
-  echo "Mapped $(echo "$CVE_ISSUES_JSON" | jq 'length') CVE issues to components"
+  echo "Mapped $(jq 'length' <<< "$CVE_ISSUES_JSON") CVE issues to components"
 fi
 echo ""
 
@@ -267,13 +269,15 @@ fi
 
 NON_CVE_JQL="project=ACM AND $JQL_TEXT_FILTER AND $VERSION_CLAUSE AND (labels is EMPTY OR labels not in (Security, SecurityTracking))"
 
-NON_CVE_KEYS=$(query_jira --jql "$NON_CVE_JQL" | jq -r '.[].key')
+NON_CVE_JSON=$(query_jira --jql "$NON_CVE_JQL")
+NON_CVE_KEYS=$(jq -r '.[].key' <<< "$NON_CVE_JSON")
+NON_CVE_COUNT=$(jq 'length' <<< "$NON_CVE_JSON")
 
 if [[ -z "$NON_CVE_KEYS" ]]; then
   echo "No non-CVE issues found."
   NON_CVE_ISSUES_JSON="[]"
 else
-  echo "Found $(echo "$NON_CVE_KEYS" | grep -c .) non-CVE issues, fetching details..."
+  echo "Found $NON_CVE_COUNT non-CVE issues, fetching details..."
 
   # Collect all issue data, then build JSON once (avoids O(n²) array recreation)
   NON_CVE_DATA_LINES=()
@@ -288,7 +292,7 @@ else
     }
 
     # Extract and store as JSON line (let jq handle all extraction and defaults)
-    NON_CVE_DATA_LINES+=("$(echo "$ISSUE_JSON" | jq -c --arg ik "$KEY" '{
+    NON_CVE_DATA_LINES+=("$(jq -c --arg ik "$KEY" '{
       issue_key: $ik,
       priority: (.fields.priority.name // "Unknown"),
       priority_id: (.fields.priority.id // "99999"),
@@ -298,12 +302,12 @@ else
       summary: (.fields.summary // ""),
       fixversions: ([.fields.fixVersions[]?.name] | join(", ")),
       resolution: (.fields.resolution.name // "Unresolved")
-    }')")
+    }' <<< "$ISSUE_JSON")")
   done
 
   # Build JSON array once from all lines
   NON_CVE_ISSUES_JSON=$(printf '%s\n' "${NON_CVE_DATA_LINES[@]}" | jq -s '.')
-  echo "Collected $(echo "$NON_CVE_ISSUES_JSON" | jq 'length') non-CVE issue details"
+  echo "Collected $(jq 'length' <<< "$NON_CVE_ISSUES_JSON") non-CVE issue details"
 fi
 echo ""
 

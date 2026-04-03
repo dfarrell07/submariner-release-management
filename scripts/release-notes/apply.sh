@@ -93,13 +93,13 @@ if [[ "$CVE_COUNT" -gt 0 ]]; then
   # Build YAML with verification comments (use process substitution to preserve variable)
   while IFS= read -r line; do
     CVES_YAML="${CVES_YAML}${line}\n"
-  done < <(echo "$CVE_GROUPS" | jq -r '.[] | .cve_key as $cve_key |
+  done < <(jq -r '.[] | .cve_key as $cve_key |
     "        # \($cve_key) (\(.issue_keys)): FIXED\n" +
     "        #   Test: command to verify fix\n" +
     "        #   Output: expected output showing fixed version\n" +
     "        #   Required: minimum version needed\n" +
     (.components | map("        - key: \($cve_key)\n          component: \(.)") | join("\n"))
-  ')
+  ' <<< "$CVE_GROUPS")
 fi
 
 # Build complete releaseNotes section
