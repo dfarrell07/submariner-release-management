@@ -115,23 +115,12 @@ echo ""
 # Find Existing fixVersions
 # ============================================================================
 
-banner "Finding Existing fixVersions"
+banner "Building Version Clause"
 
-echo "Querying Jira for existing fixVersion values..."
-
-# Query for issues with either affectedVersion or fixVersion (single query)
-# Extract ACM major.minor for filtering (e.g., "ACM 2.16.0" → "ACM 2.16")
-ACM_VERSION_MAJOR_MINOR=$(echo "$ACM_VERSION" | grep -oE 'ACM [0-9]+\.[0-9]+')
-
-# Use Jira's built-in fixVersion query capability
-FIXVERSIONS_JSON=$(acli jira fixversions list --project ACM --json 2>/dev/null | \
-  jq "[.[] | .name | select(startswith(\"Submariner $VERSION_MAJOR_MINOR\") or startswith(\"$ACM_VERSION_MAJOR_MINOR\"))] | unique | sort" 2>/dev/null || echo "[]")
-
-if [[ "$FIXVERSIONS_JSON" == "[]" ]]; then
-  echo "⚠️  No fixVersions found - will use affectedVersion only in queries"
-else
-  echo "Found fixVersions: $(echo "$FIXVERSIONS_JSON" | jq -c .)"
-fi
+# Always use base ACM version since that's what we're querying for
+# Include it in fixVersions list to catch issues with only fixVersion set (no affectedVersion)
+FIXVERSIONS_JSON="[\"$ACM_VERSION\"]"
+echo "Using version clause: affectedVersion = \"$ACM_VERSION\" OR fixVersion in ($ACM_VERSION)"
 echo ""
 
 # ============================================================================
