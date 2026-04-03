@@ -342,7 +342,9 @@ jq -n \
 
 echo "✓ Data collected: $OUTPUT_JSON"
 echo ""
-echo "Summary:"
-echo "  CVE issues: $(echo "$CVE_ISSUES_JSON" | jq 'length')"
-echo "  Non-CVE issues: $(echo "$NON_CVE_ISSUES_JSON" | jq 'length')"
-echo "  Existing issues: $(echo "$EXISTING_ISSUES_JSON" | jq 'length')"
+
+# Display summary using jq directly on output file
+jq -r '"Summary:",
+  "  CVE issues: \(.cve_issues | length)",
+  "  Non-CVE issues: \(.non_cve_issues | length)",
+  "  Existing issues: \(.existing_issues | length)"' "$OUTPUT_JSON"

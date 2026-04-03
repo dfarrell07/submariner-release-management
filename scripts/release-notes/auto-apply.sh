@@ -54,15 +54,13 @@ echo "Building releaseNotes YAML section..."
 # Extract release type and ALL filtered issues
 RELEASE_TYPE=$(jq -r '.recommendation.release_type' "$TOPICS_JSON")
 
-# Get ALL CVE issues (sorted by issue key)
-CVE_ISSUE_KEYS=$(jq -r '.cve_topics[].issues[].issue_key // empty' "$TOPICS_JSON" | sort -u)
+# Get ALL CVE issues (sorted by issue key) and count them
+CVE_ISSUE_KEYS=$(jq -r '[.cve_topics[].issues[].issue_key] | unique | sort | .[]' "$TOPICS_JSON")
+CVE_COUNT=$(jq '[.cve_topics[].issues[].issue_key] | unique | length' "$TOPICS_JSON")
 
-# Get ALL non-CVE issues (sorted by issue key)
-NON_CVE_ISSUE_KEYS=$(jq -r '.non_cve_topics[].issues[].issue_key // empty' "$TOPICS_JSON" | sort -u)
-
-# Count issues
-CVE_COUNT=$(echo "$CVE_ISSUE_KEYS" | grep -c . || echo 0)
-NON_CVE_COUNT=$(echo "$NON_CVE_ISSUE_KEYS" | grep -c . || echo 0)
+# Get ALL non-CVE issues (sorted by issue key) and count them
+NON_CVE_ISSUE_KEYS=$(jq -r '[.non_cve_topics[].issues[].issue_key] | unique | sort | .[]' "$TOPICS_JSON")
+NON_CVE_COUNT=$(jq '[.non_cve_topics[].issues[].issue_key] | unique | length' "$TOPICS_JSON")
 
 echo "Auto-including ALL filtered issues:"
 echo "  CVE issues: $CVE_COUNT"
