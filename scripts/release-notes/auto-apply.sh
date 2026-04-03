@@ -70,16 +70,16 @@ echo ""
 # Build issues.fixed YAML (with section headers)
 ISSUES_FIXED_YAML=""
 if [[ "$CVE_COUNT" -gt 0 ]]; then
-  ISSUES_FIXED_YAML="${ISSUES_FIXED_YAML}          # CVE Issues ($CVE_COUNT):\n"
+  ISSUES_FIXED_YAML+="          # CVE Issues ($CVE_COUNT):\n"
   for KEY in $CVE_ISSUE_KEYS; do
-    ISSUES_FIXED_YAML="${ISSUES_FIXED_YAML}          - id: $KEY\n            source: issues.redhat.com\n"
+    ISSUES_FIXED_YAML+="          - id: $KEY\n            source: issues.redhat.com\n"
   done
 fi
 
 if [[ "$NON_CVE_COUNT" -gt 0 ]]; then
-  ISSUES_FIXED_YAML="${ISSUES_FIXED_YAML}          # Non-CVE Issues ($NON_CVE_COUNT):\n"
+  ISSUES_FIXED_YAML+="          # Non-CVE Issues ($NON_CVE_COUNT):\n"
   for KEY in $NON_CVE_ISSUE_KEYS; do
-    ISSUES_FIXED_YAML="${ISSUES_FIXED_YAML}          - id: $KEY\n            source: issues.redhat.com\n"
+    ISSUES_FIXED_YAML+="          - id: $KEY\n            source: issues.redhat.com\n"
   done
 fi
 
@@ -97,7 +97,7 @@ if [[ "$CVE_COUNT" -gt 0 ]]; then
 
   # Build YAML with verification comments (use process substitution to preserve variable)
   while IFS= read -r line; do
-    CVES_YAML="${CVES_YAML}${line}\n"
+    CVES_YAML+="${line}\n"
   done < <(jq -r '
     "        # \(.cve_key) (\(.issue_keys)): FIXED\n" +
     "        #   Test: command to verify fix\n" +
@@ -116,7 +116,7 @@ RELEASE_NOTES_YAML="  data:
 $(echo -e "$ISSUES_FIXED_YAML")"
 
 if [[ -n "$CVES_YAML" ]]; then
-  RELEASE_NOTES_YAML="${RELEASE_NOTES_YAML}
+  RELEASE_NOTES_YAML+="
       cves:
 $(echo -e "$CVES_YAML")"
 fi
@@ -171,7 +171,7 @@ if [[ -n "$DATA_LINE" ]]; then
   fi
 else
   # YAML has no data: section - append new section at end
-  cat "$STAGE_YAML" > "$TMPFILE"
+  cp "$STAGE_YAML" "$TMPFILE"
   echo "$RELEASE_NOTES_YAML" >> "$TMPFILE"
 fi
 
