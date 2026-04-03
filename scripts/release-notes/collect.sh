@@ -119,27 +119,18 @@ banner "Finding Existing fixVersions"
 
 echo "Querying Jira for existing fixVersion values..."
 
-# Get issue keys first (filter by affectedVersion for performance)
-ISSUE_KEYS=$(query_jira --jql "project=ACM AND $JQL_TEXT_FILTER AND affectedVersion = \"$ACM_VERSION\"" | jq -r '.[].key')
+# Query for issues with either affectedVersion or fixVersion (single query)
+# Extract ACM major.minor for filtering (e.g., "ACM 2.16.0" → "ACM 2.16")
+ACM_VERSION_MAJOR_MINOR=$(echo "$ACM_VERSION" | grep -oE 'ACM [0-9]+\.[0-9]+')
 
-if [[ -z "$ISSUE_KEYS" ]]; then
-  echo "⚠️  No issues found with affectedVersion - using empty fixVersions"
-  FIXVERSIONS_JSON="[]"
+# Use Jira's built-in fixVersion query capability
+FIXVERSIONS_JSON=$(acli jira fixversions list --project ACM --json 2>/dev/null | \
+  jq "[.[] | .name | select(startswith(\"Submariner $VERSION_MAJOR_MINOR\") or startswith(\"$ACM_VERSION_MAJOR_MINOR\"))] | unique | sort" 2>/dev/null || echo "[]")
+
+if [[ "$FIXVERSIONS_JSON" == "[]" ]]; then
+  echo "⚠️  No fixVersions found - will use affectedVersion only in queries"
 else
-  # Extract ACM major.minor for filtering (e.g., "ACM 2.16.0" → "ACM 2.16")
-  ACM_VERSION_MAJOR_MINOR=$(echo "$ACM_VERSION" | grep -oE 'ACM [0-9]+\.[0-9]+')
-
-  # Fetch fixVersions for each issue and build unique sorted list (batch with jq -s)
-  FIXVERSIONS_JSON=$(echo "$ISSUE_KEYS" | while read -r KEY; do
-    view_jira "$KEY" --fields "fixVersions" 2>/dev/null || echo "{}"
-  done | jq -s "[.[] | .fields.fixVersions[]?.name | select(startswith(\"Submariner $VERSION_MAJOR_MINOR\") or startswith(\"$ACM_VERSION_MAJOR_MINOR\"))] | unique | sort" 2>/dev/null)
-
-  if [[ -z "$FIXVERSIONS_JSON" || "$FIXVERSIONS_JSON" == "[]" ]]; then
-    echo "⚠️  No fixVersions found - will use affectedVersion only in queries"
-    FIXVERSIONS_JSON="[]"
-  else
-    echo "Found fixVersions: $(echo "$FIXVERSIONS_JSON" | jq -c .)"
-  fi
+  echo "Found fixVersions: $(echo "$FIXVERSIONS_JSON" | jq -c .)"
 fi
 echo ""
 
@@ -239,7 +230,7 @@ else
   CVE_DATA_LINES=()
   for KEY in $CVE_KEYS; do
     # Skip empty/null keys
-    [ -z "$KEY" ] || [ "$KEY" = "null" ] && continue
+    [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
     # Fetch labels with error handling
     LABELS_JSON=$(view_jira "$KEY" --fields "labels" | jq -r '.fields.labels' 2>/dev/null) || {
@@ -258,7 +249,7 @@ else
 
     # Map component
     COMPONENT_MAPPED=$(map_component_name "$PSCOMPONENT" "$VERSION_MAJOR_MINOR_DASH")
-    [ "$COMPONENT_MAPPED" = "EXCLUDE" ] || [ "$COMPONENT_MAPPED" = "UNKNOWN" ] && continue
+    [[ "$COMPONENT_MAPPED" == "EXCLUDE" || "$COMPONENT_MAPPED" == "UNKNOWN" ]] && continue
 
     # Store as JSON line for batch processing
     CVE_DATA_LINES+=("$(jq -n --arg ik "$KEY" --arg ck "$CVE_KEY" --arg ps "$PSCOMPONENT" --arg cm "$COMPONENT_MAPPED" --argjson lb "$LABELS_JSON" '{issue_key:$ik,cve_key:$ck,pscomponent:$ps,component_mapped:$cm,labels:$lb}')")
@@ -296,7 +287,7 @@ else
   NON_CVE_DATA_LINES=()
   for KEY in $NON_CVE_KEYS; do
     # Skip empty/null keys
-    [ -z "$KEY" ] || [ "$KEY" = "null" ] && continue
+    [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
     # Fetch issue details with error handling
     ISSUE_JSON=$(view_jira "$KEY" --fields "priority,status,created,updated,summary,fixVersions,resolution") || {
