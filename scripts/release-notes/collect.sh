@@ -117,10 +117,9 @@ echo ""
 
 banner "Building Version Clause"
 
-# Always use base ACM version since that's what we're querying for
-# Include it in fixVersions list to catch issues with only fixVersion set (no affectedVersion)
-FIXVERSIONS_JSON="[\"$ACM_VERSION\"]"
-echo "Using version clause: affectedVersion = \"$ACM_VERSION\" OR fixVersion in ($ACM_VERSION)"
+# Use affectedVersion OR fixVersion to catch all tagged issues
+VERSION_CLAUSE="(affectedVersion = \"$ACM_VERSION\" OR fixVersion in (\"$ACM_VERSION\"))"
+echo "Using version clause: $VERSION_CLAUSE"
 echo ""
 
 # ============================================================================
@@ -189,14 +188,6 @@ echo ""
 # ============================================================================
 
 banner "Querying Jira for CVE Issues"
-
-# Build fixVersion clause (only if we have fixVersions)
-if [[ "$(jq 'length' <<< "$FIXVERSIONS_JSON")" -gt 0 ]]; then
-  FIXVERSION_IN=$(jq -r 'map("\"" + . + "\"") | join(", ")' <<< "$FIXVERSIONS_JSON")
-  VERSION_CLAUSE="(affectedVersion = \"$ACM_VERSION\" OR fixVersion in ($FIXVERSION_IN))"
-else
-  VERSION_CLAUSE="affectedVersion = \"$ACM_VERSION\""
-fi
 
 echo "Fetching Security-labeled issues..."
 
@@ -324,7 +315,6 @@ jq -n \
   --arg timeframe_type "$TIMEFRAME_TYPE" \
   --arg collected_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --argjson existing_issues "$EXISTING_ISSUES_JSON" \
-  --argjson fixversions "$FIXVERSIONS_JSON" \
   --argjson cve_issues "$CVE_ISSUES_JSON" \
   --argjson non_cve_issues "$NON_CVE_ISSUES_JSON" \
   '{
@@ -339,7 +329,6 @@ jq -n \
       collected_at: $collected_at
     },
     existing_issues: $existing_issues,
-    fixversions: $fixversions,
     cve_issues: $cve_issues,
     non_cve_issues: $non_cve_issues
   }' > "$OUTPUT_JSON"
