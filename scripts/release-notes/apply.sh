@@ -97,7 +97,6 @@ if [[ "$CVE_COUNT" -gt 0 ]]; then
 fi
 
 # Build complete releaseNotes section
-# Note: Add explicit newline before cves section (command substitution strips trailing newlines)
 RELEASE_NOTES_YAML="  data:
     releaseNotes:
       type: $RELEASE_TYPE
