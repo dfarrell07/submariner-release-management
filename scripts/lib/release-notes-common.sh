@@ -24,13 +24,13 @@ banner() {
 # Requires: VERSION variable set by caller
 calculate_acm_version() {
   # Extract version components (e.g., "0.23.1" → "0.23")
-  VERSION_MAJOR_MINOR=$(echo "$VERSION" | grep -oE '^[0-9]+\.[0-9]+')
+  VERSION_MAJOR_MINOR=$(grep -oE '^[0-9]+\.[0-9]+' <<< "$VERSION")
   # shellcheck disable=SC2034  # Used by caller after sourcing
   VERSION_MAJOR_MINOR_DASH="${VERSION_MAJOR_MINOR//./-}"
 
   # Submariner 0.X → ACM 2.(X-7)
   local MINOR_VERSION
-  MINOR_VERSION=$(echo "$VERSION_MAJOR_MINOR" | cut -d. -f2)
+  MINOR_VERSION=$(cut -d. -f2 <<< "$VERSION_MAJOR_MINOR")
   local ACM_MINOR=$((MINOR_VERSION - 7))
 
   if [[ $ACM_MINOR -lt 0 ]]; then
@@ -74,7 +74,7 @@ map_component_name() {
       # Extract component name (e.g., submariner-route-agent from rhacm2/submariner-route-agent-rhel9)
       # Remove rhacm2/ prefix and -rhel9/-container suffix
       local COMP
-      COMP=$(echo "$PSCOMPONENT" | sed -E 's/^(rhacm2\/)?(.+)-(rhel9|container)$/\2/')
+      COMP=$(sed -E 's/^(rhacm2\/)?(.+)-(rhel9|container)$/\2/' <<< "$PSCOMPONENT")
       echo "${COMP}-${VERSION_DASH}"
       ;;
     "nettest-container"|"rhacm2/nettest-rhel9")
@@ -103,7 +103,7 @@ find_stage_yaml() {
 
   # Extract version components (e.g., "0.23.1" → "0.23", "0-23-1")
   local VERSION_MAJOR_MINOR
-  VERSION_MAJOR_MINOR=$(echo "$VERSION" | grep -oE '^[0-9]+\.[0-9]+')
+  VERSION_MAJOR_MINOR=$(grep -oE '^[0-9]+\.[0-9]+' <<< "$VERSION")
   local VERSION_FULL_DASH="${VERSION//./-}"
 
   # Find git repository root
