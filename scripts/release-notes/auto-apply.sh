@@ -55,11 +55,11 @@ echo "Building releaseNotes YAML section..."
 RELEASE_TYPE=$(jq -r '.recommendation.release_type' "$TOPICS_JSON")
 
 # Get ALL CVE issues (sorted by issue key) and count them
-CVE_ISSUE_KEYS=$(jq -r '[.cve_topics[].issues[].issue_key] | unique | sort | .[]' "$TOPICS_JSON")
+CVE_ISSUE_KEYS=$(jq -r '[.cve_topics[].issues[].issue_key] | unique | .[]' "$TOPICS_JSON")
 CVE_COUNT=$(grep -c . <<< "$CVE_ISSUE_KEYS" || true)
 
 # Get ALL non-CVE issues (sorted by issue key) and count them
-NON_CVE_ISSUE_KEYS=$(jq -r '[.non_cve_topics[].issues[].issue_key] | unique | sort | .[]' "$TOPICS_JSON")
+NON_CVE_ISSUE_KEYS=$(jq -r '[.non_cve_topics[].issues[].issue_key] | unique | .[]' "$TOPICS_JSON")
 NON_CVE_COUNT=$(grep -c . <<< "$NON_CVE_ISSUE_KEYS" || true)
 
 echo "Auto-including ALL filtered issues:"
