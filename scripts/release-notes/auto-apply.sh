@@ -71,16 +71,12 @@ echo ""
 ISSUES_FIXED_YAML=""
 if [[ "$CVE_COUNT" -gt 0 ]]; then
   ISSUES_FIXED_YAML+="          # CVE Issues ($CVE_COUNT):\n"
-  for KEY in $CVE_ISSUE_KEYS; do
-    ISSUES_FIXED_YAML+="          - id: $KEY\n            source: issues.redhat.com\n"
-  done
+  ISSUES_FIXED_YAML+=$(printf '          - id: %s\n            source: issues.redhat.com\n' $CVE_ISSUE_KEYS)
 fi
 
 if [[ "$NON_CVE_COUNT" -gt 0 ]]; then
   ISSUES_FIXED_YAML+="          # Non-CVE Issues ($NON_CVE_COUNT):\n"
-  for KEY in $NON_CVE_ISSUE_KEYS; do
-    ISSUES_FIXED_YAML+="          - id: $KEY\n            source: issues.redhat.com\n"
-  done
+  ISSUES_FIXED_YAML+=$(printf '          - id: %s\n            source: issues.redhat.com\n' $NON_CVE_ISSUE_KEYS)
 fi
 
 # Build cves[] array (grouped by CVE key, with verification comments)
@@ -95,10 +91,8 @@ if [[ "$CVE_COUNT" -gt 0 ]]; then
     {cve_key: $cve_key, issue_keys: $issue_keys, components: $components}
   ' "$TOPICS_JSON")
 
-  # Build YAML with verification comments (use process substitution to preserve variable)
-  while IFS= read -r line; do
-    CVES_YAML+="${line}\n"
-  done < <(jq -r '
+  # Build YAML with verification comments
+  CVES_YAML=$(jq -r '
     "        # \(.cve_key) (\(.issue_keys)): FIXED\n" +
     "        #   Test: command to verify fix\n" +
     "        #   Output: expected output showing fixed version\n" +
@@ -149,7 +143,7 @@ echo "✓ Backup created: ${STAGE_YAML}.bak"
 TMPFILE=$(mktemp)
 trap 'rm -f "$TMPFILE"' EXIT INT TERM
 
-DATA_LINE=$(grep -n '^  data:' "$STAGE_YAML" | head -1 | cut -d: -f1 || echo "")
+DATA_LINE=$(grep -n -m1 '^  data:' "$STAGE_YAML" | cut -d: -f1 || echo "")
 
 if [[ -n "$DATA_LINE" ]]; then
   # YAML has existing data: section - replace it
@@ -162,7 +156,7 @@ if [[ -n "$DATA_LINE" ]]; then
 
   # Find next key at same indentation (e.g., "  releasePlan:" after "  data:")
   NEXT_KEY_LINE=$(tail -n +"$((DATA_LINE + 1))" "$STAGE_YAML" | \
-    grep -n '^[[:space:]]\{0,2\}[a-zA-Z]' | head -1 | cut -d: -f1 || echo "")
+    grep -n -m1 '^[[:space:]]\{0,2\}[a-zA-Z]' | cut -d: -f1 || echo "")
 
   if [[ -n "$NEXT_KEY_LINE" ]]; then
     # Append everything from next key onwards (preserves releasePlan, etc.)
