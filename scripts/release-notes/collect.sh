@@ -148,7 +148,7 @@ if [[ -d "$RELEASE_DIR" ]]; then
     yq eval ".spec.data.releaseNotes.issues.fixed[].id" "$1" 2>/dev/null || true
   ' _ {} \; | sort -u || echo "")
   if [[ -n "$EXISTING_ISSUES" ]]; then
-    EXISTING_ISSUES_JSON=$(echo "$EXISTING_ISSUES" | jq -Rs 'split("\n") | map(select(length > 0))')
+    EXISTING_ISSUES_JSON=$(jq -Rs 'split("\n") | map(select(length > 0))' <<< "$EXISTING_ISSUES")
     echo "Found $(jq 'length' <<< "$EXISTING_ISSUES_JSON") existing issues"
   fi
 fi
@@ -162,7 +162,7 @@ echo ""
 banner "Determining Release Timeframe"
 
 # Extract patch number
-PATCH_VERSION=$(echo "$VERSION" | cut -d. -f3)
+PATCH_VERSION=$(cut -d. -f3 <<< "$VERSION")
 
 if [[ "$PATCH_VERSION" == "0" ]]; then
   echo "Y-stream release ($VERSION) - no timeframe filtering needed"

@@ -33,8 +33,8 @@ for test_case in \
   "nettest-container:nettest-0-23" \
   "rhacm2/submariner-addon-rhel9:EXCLUDE"; do
 
-  INPUT=$(echo "$test_case" | cut -d: -f1)
-  EXPECTED=$(echo "$test_case" | cut -d: -f2)
+  INPUT=$(cut -d: -f1 <<< "$test_case")
+  EXPECTED=$(cut -d: -f2 <<< "$test_case")
   RESULT=$(map_component_name "$INPUT" "0-23")
 
   if [ "$RESULT" = "$EXPECTED" ]; then
