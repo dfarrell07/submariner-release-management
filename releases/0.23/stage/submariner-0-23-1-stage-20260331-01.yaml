@@ -14,14 +14,46 @@ spec:
       type: RHBA
       issues:
         fixed:
-          # Non-CVE Issues (5):
-          - id: ACM-17874
+          # Non-CVE Issues (21):
+          - id: ACM-15963
             source: issues.redhat.com
-          - id: ACM-26963
+          - id: ACM-17920
             source: issues.redhat.com
-          - id: ACM-29865
+          - id: ACM-25651
             source: issues.redhat.com
-          - id: ACM-30065
+          - id: ACM-27325
             source: issues.redhat.com
-          - id: ACM-30199
+          - id: ACM-27641
+            source: issues.redhat.com
+          - id: ACM-27703
+            source: issues.redhat.com
+          - id: ACM-28458
+            source: issues.redhat.com
+          - id: ACM-28591
+            source: issues.redhat.com
+          - id: ACM-28874
+            source: issues.redhat.com
+          - id: ACM-30048
+            source: issues.redhat.com
+          - id: ACM-30198
+            source: issues.redhat.com
+          - id: ACM-30200
+            source: issues.redhat.com
+          - id: ACM-30201
+            source: issues.redhat.com
+          - id: ACM-30202
+            source: issues.redhat.com
+          - id: ACM-30229
+            source: issues.redhat.com
+          - id: ACM-30230
+            source: issues.redhat.com
+          - id: ACM-30240
+            source: issues.redhat.com
+          - id: ACM-30529
+            source: issues.redhat.com
+          - id: ACM-30970
+            source: issues.redhat.com
+          - id: ACM-31075
+            source: issues.redhat.com
+          - id: ACM-31480
             source: issues.redhat.com
