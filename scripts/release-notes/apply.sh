@@ -55,8 +55,8 @@ echo "Building releaseNotes YAML section..."
 RELEASE_TYPE=$(jq -r '.release_type' "$DECISIONS_JSON")
 
 # Build issues.fixed[] array (CVE + selected non-CVE, sorted)
-CVE_ISSUE_KEYS=$(jq -r '.cve_issues[].issue_key // empty' "$DATA_JSON" | sort)
-SELECTED_NON_CVE_KEYS=$(jq -r '.non_cve_issues.selected[].issue_key // empty' "$DECISIONS_JSON" | sort)
+CVE_ISSUE_KEYS=$(jq -r '(.cve_issues // []) | [.[].issue_key] | sort | .[]' "$DATA_JSON")
+SELECTED_NON_CVE_KEYS=$(jq -r '(.non_cve_issues.selected // []) | [.[].issue_key] | sort | .[]' "$DECISIONS_JSON")
 
 # Count issues directly from JSON (avoids shell wc -l edge cases)
 CVE_COUNT=$(jq -r '.cve_issues | length' "$DATA_JSON")
