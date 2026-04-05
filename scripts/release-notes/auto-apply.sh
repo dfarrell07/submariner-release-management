@@ -84,23 +84,17 @@ fi
 # Build cves[] array (grouped by CVE key, with verification comments)
 CVES_YAML=""
 if [[ "$CVE_COUNT" -gt 0 ]]; then
-  # Group CVE data by cve_key (from topics.json)
-  CVE_GROUPS=$(jq -r '
+  CVES_YAML=$(jq -r '
     .cve_topics[] |
     .cve_key as $cve_key |
     (.issues | map(.issue_key) | join(", ")) as $issue_keys |
     (.issues | map(.component)) as $components |
-    {cve_key: $cve_key, issue_keys: $issue_keys, components: $components}
-  ' "$TOPICS_JSON")
-
-  # Build YAML with verification comments
-  CVES_YAML=$(jq -r '
-    "        # \(.cve_key) (\(.issue_keys)): FIXED\n" +
+    "        # \($cve_key) (\($issue_keys)): FIXED\n" +
     "        #   Test: command to verify fix\n" +
     "        #   Output: expected output showing fixed version\n" +
     "        #   Required: minimum version needed\n" +
-    (.components | map("        - key: \(.cve_key)\n          component: \(.)") | join("\n"))
-  ' <<< "$CVE_GROUPS")
+    ($components | map("        - key: \($cve_key)\n          component: \(.)") | join("\n"))
+  ' "$TOPICS_JSON")
 fi
 
 # Build complete releaseNotes section
