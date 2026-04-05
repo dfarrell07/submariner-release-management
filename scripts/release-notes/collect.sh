@@ -99,27 +99,14 @@ echo ""
 banner "Calculating ACM Version"
 
 calculate_acm_version
+find_stage_yaml "$VERSION" "$STAGE_YAML_ARG"
 
 echo "Version mapping: Submariner $VERSION_MAJOR_MINOR → $ACM_VERSION"
-echo ""
+echo "Stage YAML: $STAGE_YAML"
 
-# ============================================================================
-# Find Stage YAML
-# ============================================================================
-
-find_stage_yaml "$VERSION" "$STAGE_YAML_ARG"
-echo "Found stage YAML: $STAGE_YAML"
-echo ""
-
-# ============================================================================
-# Build JQL Version Clause
-# ============================================================================
-
-banner "Building Version Clause"
-
-# Use affectedVersion OR fixVersion to catch all tagged issues
+# Build JQL version clause
 VERSION_CLAUSE="(affectedVersion = \"$ACM_VERSION\" OR fixVersion = \"$ACM_VERSION\")"
-echo "Using version clause: $VERSION_CLAUSE"
+echo "Version clause: $VERSION_CLAUSE"
 echo ""
 
 # ============================================================================
