@@ -54,10 +54,8 @@ echo "Building releaseNotes YAML section..."
 RELEASE_TYPE=$(jq -r '.recommendation.release_type' "$TOPICS_JSON")
 
 # Get ALL CVE and non-CVE issues (sorted by issue key)
-CVE_ISSUE_KEYS=$(jq -r '[.cve_topics[].issues[].issue_key] | unique | .[]' "$TOPICS_JSON")
-CVE_COUNT=$(grep -c . <<< "$CVE_ISSUE_KEYS" || true)
-NON_CVE_ISSUE_KEYS=$(jq -r '[.non_cve_topics[].issues[].issue_key] | unique | .[]' "$TOPICS_JSON")
-NON_CVE_COUNT=$(grep -c . <<< "$NON_CVE_ISSUE_KEYS" || true)
+read -r CVE_COUNT CVE_ISSUE_KEYS < <(jq -r '[.cve_topics[].issues[].issue_key] | unique | "\(length) \(join(" "))"' "$TOPICS_JSON")
+read -r NON_CVE_COUNT NON_CVE_ISSUE_KEYS < <(jq -r '[.non_cve_topics[].issues[].issue_key] | unique | "\(length) \(join(" "))"' "$TOPICS_JSON")
 
 echo "Auto-including ALL filtered issues:"
 echo "  CVE issues: $CVE_COUNT"
@@ -65,8 +63,9 @@ echo "  Non-CVE issues: $NON_CVE_COUNT"
 echo ""
 
 # Build issues.fixed YAML (with section headers)
+# Printf repeats format string for each argument
 format_issues() {
-  printf '          - id: %s\n            source: issues.redhat.com\n' $1
+  printf '          - id: %s\n            source: issues.redhat.com\n' "$@"
 }
 
 ISSUES_FIXED_YAML=""

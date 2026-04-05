@@ -58,8 +58,9 @@ read -r CVE_COUNT CVE_ISSUE_KEYS < <(jq -r '.cve_issues | "\(length) \([.[].issu
 read -r NON_CVE_COUNT SELECTED_NON_CVE_KEYS < <(jq -r '.non_cve_issues.selected | "\(length) \([.[].issue_key] | sort | join(" "))"' "$DECISIONS_JSON")
 
 # Build issues.fixed YAML (with section headers)
+# Printf repeats format string for each argument
 format_issues() {
-  printf '          - id: %s\n            source: issues.redhat.com\n' $1
+  printf '          - id: %s\n            source: issues.redhat.com\n' "$@"
 }
 
 ISSUES_FIXED_YAML=""
