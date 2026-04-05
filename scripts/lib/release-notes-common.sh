@@ -24,7 +24,7 @@ banner() {
 # Requires: VERSION variable set by caller
 calculate_acm_version() {
   # Extract version components (e.g., "0.23.1" → "0.23")
-  VERSION_MAJOR_MINOR=$(grep -oE '^[0-9]+\.[0-9]+' <<< "$VERSION")
+  VERSION_MAJOR_MINOR="${VERSION%.*}"
   # shellcheck disable=SC2034  # Used by caller after sourcing
   VERSION_MAJOR_MINOR_DASH="${VERSION_MAJOR_MINOR//./-}"
 
@@ -102,7 +102,7 @@ find_stage_yaml() {
 
   # Extract version components (e.g., "0.23.1" → "0.23", "0-23-1")
   local VERSION_MAJOR_MINOR
-  VERSION_MAJOR_MINOR=$(grep -oE '^[0-9]+\.[0-9]+' <<< "$VERSION")
+  VERSION_MAJOR_MINOR="${VERSION%.*}"
   local VERSION_FULL_DASH="${VERSION//./-}"
 
   # Find git repository root
