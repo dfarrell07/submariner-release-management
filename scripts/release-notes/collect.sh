@@ -234,7 +234,7 @@ else
     [[ "$COMPONENT_MAPPED" == "EXCLUDE" || "$COMPONENT_MAPPED" == "UNKNOWN" ]] && continue
 
     # Store as JSON line for batch processing
-    CVE_DATA_LINES+=("$(jq -n --arg ik "$KEY" --arg ck "$CVE_KEY" --arg ps "$PSCOMPONENT" --arg cm "$COMPONENT_MAPPED" --argjson lb "$LABELS_JSON" '{issue_key:$ik,cve_key:$ck,pscomponent:$ps,component_mapped:$cm,labels:$lb}')")
+    CVE_DATA_LINES+=("$(jq -n --arg ik "$KEY" --arg ck "$CVE_KEY" --arg ps "$PSCOMPONENT" --arg cm "$COMPONENT_MAPPED" '{issue_key:$ik,cve_key:$ck,pscomponent:$ps,component_mapped:$cm}')")
   done
 
   # Build JSON array once from all lines
@@ -274,23 +274,26 @@ else
     [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
     # Fetch issue details with error handling
-    ISSUE_JSON=$(view_jira "$KEY" --fields "priority,status,created,updated,summary,fixVersions,resolution") || {
+    ISSUE_JSON=$(view_jira "$KEY" --fields "priority,status,created,updated,summary,resolution") || {
       echo "⚠️  $KEY: Failed to fetch details, skipping" >&2
       continue
     }
 
     # Extract and store as JSON line (let jq handle all extraction and defaults)
-    NON_CVE_DATA_LINES+=("$(jq -c --arg ik "$KEY" '{
-      issue_key: $ik,
-      priority: (.fields.priority.name // "Unknown"),
-      priority_id: (.fields.priority.id // "99999"),
-      status: (.fields.status.name // "Unknown"),
-      created: (if .fields.created and .fields.created != "" then .fields.created[:10] else "1970-01-01" end),
-      updated: (if .fields.updated and .fields.updated != "" then .fields.updated[:10] else "1970-01-01" end),
-      summary: (.fields.summary // ""),
-      fixversions: ([.fields.fixVersions[]?.name] | join(", ")),
-      resolution: (.fields.resolution.name // "Unresolved")
-    }' <<< "$ISSUE_JSON")")
+    NON_CVE_DATA_LINES+=("$(jq -c --arg ik "$KEY" '
+      (.fields.created // "" | if . != "" then .[:10] else "1970-01-01" end) as $created |
+      (.fields.updated // "" | if . != "" then .[:10] else "1970-01-01" end) as $updated |
+      {
+        issue_key: $ik,
+        priority: (.fields.priority.name // "Unknown"),
+        priority_id: (.fields.priority.id // "99999"),
+        status: (.fields.status.name // "Unknown"),
+        created: $created,
+        updated: $updated,
+        summary: (.fields.summary // ""),
+        resolution: (.fields.resolution.name // "Unresolved")
+      }
+    ' <<< "$ISSUE_JSON")")
   done
 
   # Build JSON array once from all lines

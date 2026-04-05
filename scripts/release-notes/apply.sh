@@ -124,6 +124,14 @@ if [[ "$DATA_COUNT" -gt 1 ]]; then
   exit 1
 fi
 
+# Validate YAML doesn't have duplicate data: sections (malformed)
+DATA_COUNT=$(grep -c "^  data:" "$STAGE_YAML" || true)
+if [[ "$DATA_COUNT" -gt 1 ]]; then
+  echo "❌ ERROR: YAML has $DATA_COUNT 'data:' sections (expected 0 or 1)" >&2
+  echo "File is malformed. Fix manually before applying release notes." >&2
+  exit 1
+fi
+
 # Backup original
 cp "$STAGE_YAML" "${STAGE_YAML}.bak"
 echo "✓ Backup created: ${STAGE_YAML}.bak"
@@ -132,7 +140,7 @@ echo "✓ Backup created: ${STAGE_YAML}.bak"
 TMPFILE=$(mktemp)
 trap 'rm -f "$TMPFILE"' EXIT INT TERM
 
-DATA_LINE=$(grep -n -m1 '^  data:' "$STAGE_YAML" | cut -d: -f1 || echo "")
+DATA_LINE=$(grep -n -m1 '^  data:' "$STAGE_YAML" | cut -d: -f1)
 
 if [[ -n "$DATA_LINE" ]]; then
   # YAML has existing data: section - replace it
@@ -145,14 +153,13 @@ if [[ -n "$DATA_LINE" ]]; then
 
   # Find next key at same indentation (e.g., "  releasePlan:" after "  data:")
   NEXT_KEY_LINE=$(tail -n +"$((DATA_LINE + 1))" "$STAGE_YAML" | \
-    grep -n -m1 '^[[:space:]]\{0,2\}[a-zA-Z]' | cut -d: -f1 || echo "")
+    grep -n -m1 '^[[:space:]]\{0,2\}[a-zA-Z]' | cut -d: -f1)
 
   if [[ -n "$NEXT_KEY_LINE" ]]; then
     # Append everything from next key onwards (preserves releasePlan, etc.)
     ABS_LINE=$((DATA_LINE + NEXT_KEY_LINE))
     tail -n +"$ABS_LINE" "$STAGE_YAML" >> "$TMPFILE"
   fi
-  # If no next key found, data: was the last section (nothing to append)
 else
   # YAML has no data: section - append new section at end
   cp "$STAGE_YAML" "$TMPFILE"
