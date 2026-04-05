@@ -33,8 +33,7 @@ fi
 banner "Auto-Apply ALL Filtered Issues to Stage YAML"
 
 # Extract metadata and stage YAML path
-STAGE_YAML=$(jq -r '.metadata.stage_yaml' "$DATA_JSON")
-VERSION=$(jq -r '.metadata.version' "$DATA_JSON")
+read -r STAGE_YAML VERSION < <(jq -r '.metadata | "\(.stage_yaml) \(.version)"' "$DATA_JSON")
 
 echo "Version: $VERSION"
 echo "Stage YAML: $STAGE_YAML"
