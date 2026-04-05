@@ -388,12 +388,12 @@ build_release_notes_yaml() {
       type: $RELEASE_TYPE
       issues:
         fixed:
-$(echo -e "$ISSUES_FIXED_YAML")"
+$ISSUES_FIXED_YAML"
 
   if [[ -n "$CVES_YAML" ]]; then
     YAML+="
       cves:
-$(echo -e "$CVES_YAML")"
+$CVES_YAML"
   fi
 
   echo "$YAML"
