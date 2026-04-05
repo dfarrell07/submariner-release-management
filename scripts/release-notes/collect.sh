@@ -56,7 +56,6 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="$(cd "$SCRIPT_DIR/../lib" && pwd)"
 
-# Source shared library
 # shellcheck source=../lib/release-notes-common.sh
 source "$LIB_DIR/release-notes-common.sh"
 
@@ -89,7 +88,6 @@ if ! command -v jq &>/dev/null; then
 fi
 
 echo "✓ Prerequisites verified"
-echo ""
 
 # ============================================================================
 # Calculate Versions
