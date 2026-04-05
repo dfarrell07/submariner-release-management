@@ -29,8 +29,7 @@ calculate_acm_version() {
   VERSION_MAJOR_MINOR_DASH="${VERSION_MAJOR_MINOR//./-}"
 
   # Submariner 0.X → ACM 2.(X-7)
-  local MINOR_VERSION
-  MINOR_VERSION=$(cut -d. -f2 <<< "$VERSION_MAJOR_MINOR")
+  local MINOR_VERSION="${VERSION_MAJOR_MINOR##*.}"
   local ACM_MINOR=$((MINOR_VERSION - 7))
 
   if [[ $ACM_MINOR -lt 0 ]]; then

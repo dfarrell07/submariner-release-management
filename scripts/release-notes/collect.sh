@@ -144,8 +144,7 @@ echo ""
 
 banner "Determining Release Timeframe"
 
-# Extract patch number
-PATCH_VERSION=$(cut -d. -f3 <<< "$VERSION")
+PATCH_VERSION="${VERSION##*.}"
 
 if [[ "$PATCH_VERSION" == "0" ]]; then
   echo "Y-stream release ($VERSION) - no timeframe filtering needed"
