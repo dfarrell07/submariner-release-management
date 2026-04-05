@@ -123,7 +123,7 @@ echo ""
 echo "Updating stage YAML..."
 
 # Validate YAML doesn't have duplicate data: sections (malformed)
-DATA_COUNT=$(grep -c "^  data:" "$STAGE_YAML" || echo "0")
+DATA_COUNT=$(grep -c "^  data:" "$STAGE_YAML" || true)
 if [[ "$DATA_COUNT" -gt 1 ]]; then
   echo "❌ ERROR: YAML has $DATA_COUNT 'data:' sections (expected 0 or 1)" >&2
   echo "File is malformed. Fix manually before applying release notes." >&2
@@ -134,19 +134,7 @@ fi
 cp "$STAGE_YAML" "${STAGE_YAML}.bak"
 echo "✓ Backup created: ${STAGE_YAML}.bak"
 
-# Replace data: section in YAML using sed (robust YAML parsing would use yq)
-# Algorithm:
-#   1. Extract lines before "  data:" (if exists) → tmpfile
-#   2. Append new releaseNotes section → tmpfile
-#   3. Append lines after old data section (next spec.* key onwards) → tmpfile
-#
-# Example transformations:
-#   Input: spec:\n  snapshot: X\n  data:\n    old: Y\n  releasePlan: Z
-#   Output: spec:\n  snapshot: X\n  data:\n    releaseNotes: {...}\n  releasePlan: Z
-#
-#   Input: spec:\n  snapshot: X\n  releasePlan: Y  (no data section)
-#   Output: spec:\n  snapshot: X\n  releasePlan: Y\n  data:\n    releaseNotes: {...}
-
+# Replace or add data: section in YAML
 TMPFILE=$(mktemp)
 trap 'rm -f "$TMPFILE"' EXIT INT TERM
 
@@ -162,7 +150,6 @@ if [[ -n "$DATA_LINE" ]]; then
   echo "$RELEASE_NOTES_YAML" >> "$TMPFILE"
 
   # Find next key at same indentation (e.g., "  releasePlan:" after "  data:")
-  # This marks where the old data: section ends
   NEXT_KEY_LINE=$(tail -n +"$((DATA_LINE + 1))" "$STAGE_YAML" | \
     grep -n -m1 '^[[:space:]]\{0,2\}[a-zA-Z]' | cut -d: -f1 || echo "")
 

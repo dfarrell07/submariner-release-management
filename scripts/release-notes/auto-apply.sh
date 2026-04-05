@@ -128,7 +128,7 @@ echo ""
 echo "Updating stage YAML..."
 
 # Validate YAML doesn't have duplicate data: sections (malformed)
-DATA_COUNT=$(grep -c "^  data:" "$STAGE_YAML" || echo "0")
+DATA_COUNT=$(grep -c "^  data:" "$STAGE_YAML" || true)
 if [[ "$DATA_COUNT" -gt 1 ]]; then
   echo "❌ ERROR: YAML has $DATA_COUNT 'data:' sections (expected 0 or 1)" >&2
   echo "File is malformed. Fix manually before applying release notes." >&2
