@@ -75,7 +75,6 @@ banner "Collect Release Notes Data: $VERSION"
 echo "Testing acli authentication..."
 if ! acli jira workitem search --jql 'project=ACM' --limit 1 --json </dev/null >/dev/null 2>&1; then
   echo "❌ ERROR: acli authentication failed" >&2
-  echo "" >&2
   echo "Setup steps:" >&2
   echo "  1. acli jira auth login --web" >&2
   echo "  2. acli jira auth status" >&2
@@ -155,18 +154,10 @@ if [[ "$PATCH_VERSION" == "0" ]]; then
   TIMEFRAME_START=""
   TIMEFRAME_TYPE="y-stream"
 else
-  echo "Z-stream release ($VERSION) - will filter non-CVE issues by timeframe"
-  echo ""
-  echo "Fetching previous release date from catalog.redhat.com..."
-
-  # TODO: Implement catalog lookup
-  echo "⚠️  Catalog lookup not yet implemented - using approximate date"
-
-  # Approximate: 2 months before current date
+  # TODO: Implement catalog lookup from catalog.redhat.com
   TIMEFRAME_START=$(date -d "2 months ago" +%Y-%m-%d)
   TIMEFRAME_TYPE="z-stream"
-
-  echo "Using timeframe start: $TIMEFRAME_START"
+  echo "Z-stream release ($VERSION) - filtering non-CVE issues since $TIMEFRAME_START (approximate)"
 fi
 echo ""
 
@@ -190,9 +181,7 @@ if [[ -z "$CVE_KEYS" ]]; then
 else
   echo "Found $CVE_COUNT CVE issues, fetching details and mapping components..."
 
-  # Collect all issue data, then build JSON once (avoids O(n²) array recreation)
-  # Performance: Accumulate to bash array first, then single jq -s '.' at end
-  # vs appending to JSON array in loop: CVE_JSON=$(echo "$CVE_JSON" | jq '. + [$obj]')
+  # Accumulate to array first, then build JSON once (avoids O(n²) array appends)
   CVE_DATA_LINES=()
   for KEY in $CVE_KEYS; do
     # Skip empty/null keys
@@ -254,7 +243,7 @@ if [[ -z "$NON_CVE_KEYS" ]]; then
 else
   echo "Found $NON_CVE_COUNT non-CVE issues, fetching details..."
 
-  # Collect all issue data, then build JSON once (avoids O(n²) array recreation)
+  # Accumulate to array first, then build JSON once (avoids O(n²) array appends)
   NON_CVE_DATA_LINES=()
   for KEY in $NON_CVE_KEYS; do
     # Skip empty/null keys
