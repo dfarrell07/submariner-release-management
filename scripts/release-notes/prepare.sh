@@ -131,8 +131,9 @@ jq '
 # Calculate statistics (single pass using group_by)
 (
   ($filtered_non_cve | group_by(.priority) | map({key: .[0].priority, value: length}) | from_entries) as $priority_counts |
+  ($filtered_cve | length) as $cve_count |
   {
-    cve_count: ($filtered_cve | length),
+    cve_count: $cve_count,
     non_cve_total: ($filtered_non_cve | length),
     non_cve_blocker: ($priority_counts.Blocker // 0),
     non_cve_critical: ($priority_counts.Critical // 0),
@@ -143,15 +144,15 @@ jq '
 # Build recommendation
 (
   {
-    release_type: (if ($filtered_cve | length) > 0 then "RHSA" else "RHBA" end),
+    release_type: (if $statistics.cve_count > 0 then "RHSA" else "RHBA" end),
     reason: (
-      if ($filtered_cve | length) > 0 then "CVEs present (RHSA required)"
+      if $statistics.cve_count > 0 then "CVEs present (RHSA required)"
       else "No CVEs (RHBA for bug fixes or RHEA for enhancements)"
       end
     ),
     suggested_non_cve_issues: (
       $filtered_non_cve |
-      map(select(.priority == "Blocker" or .priority == "Critical" or .priority == "Major")) |
+      map(select(.priority | IN("Blocker", "Critical", "Major"))) |
       map(.issue_key)
     )
   }
