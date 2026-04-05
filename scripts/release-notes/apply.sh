@@ -101,7 +101,7 @@ Non-CVE issues: $NON_CVE_COUNT
 
 Rationale: $RATIONALE"
 
-commit_release_notes "$STAGE_YAML" "$VERSION" "$COMMIT_MSG" "applied"
+commit_release_notes "$STAGE_YAML" "$COMMIT_MSG" "applied"
 
 echo ""
 echo "Next steps:"

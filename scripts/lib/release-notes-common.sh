@@ -355,21 +355,18 @@ build_issues_fixed_yaml() {
   local CVE_ISSUE_KEYS="$2"
   local NON_CVE_COUNT="$3"
   local NON_CVE_ISSUE_KEYS="$4"
-  local YAML=""
 
   if [[ "$CVE_COUNT" -gt 0 ]]; then
-    YAML+="          # CVE Issues ($CVE_COUNT):\n"
+    printf '          # CVE Issues (%s):\n' "$CVE_COUNT"
     # shellcheck disable=SC2086
-    YAML+=$(format_issues $CVE_ISSUE_KEYS)
+    format_issues $CVE_ISSUE_KEYS
   fi
 
   if [[ "$NON_CVE_COUNT" -gt 0 ]]; then
-    YAML+="          # Non-CVE Issues ($NON_CVE_COUNT):\n"
+    printf '          # Non-CVE Issues (%s):\n' "$NON_CVE_COUNT"
     # shellcheck disable=SC2086
-    YAML+=$(format_issues $NON_CVE_ISSUE_KEYS)
+    format_issues $NON_CVE_ISSUE_KEYS
   fi
-
-  echo -n "$YAML"
 }
 
 # ============================================================================
@@ -426,15 +423,13 @@ display_release_notes_summary() {
 # ============================================================================
 # Commits stage YAML with release notes and displays success message
 # Args: $1=STAGE_YAML (path to YAML file)
-#       $2=VERSION (release version)
-#       $3=COMMIT_MSG (commit message)
-#       $4=SUCCESS_MSG (success message, e.g., "applied" or "auto-applied")
+#       $2=COMMIT_MSG (commit message)
+#       $3=SUCCESS_MSG (success message, e.g., "applied" or "auto-applied")
 # Side effects: Commits file, removes backup, displays success banner
 commit_release_notes() {
   local STAGE_YAML="$1"
-  local VERSION="$2"
-  local COMMIT_MSG="$3"
-  local SUCCESS_MSG="$4"
+  local COMMIT_MSG="$2"
+  local SUCCESS_MSG="$3"
 
   echo "Commit message:"
   echo "$COMMIT_MSG"

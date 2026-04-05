@@ -118,7 +118,7 @@ Rationale: $RATIONALE
 All filtered issues auto-included. Review and amend to remove
 any that don't belong in release notes."
 
-commit_release_notes "$STAGE_YAML" "$VERSION" "$COMMIT_MSG" "auto-applied"
+commit_release_notes "$STAGE_YAML" "$COMMIT_MSG" "auto-applied"
 
 echo ""
 echo "Next steps:"
