@@ -342,6 +342,37 @@ format_issues() {
 }
 
 # ============================================================================
+# Build Issues Fixed YAML
+# ============================================================================
+# Builds issues.fixed[] YAML section with CVE and non-CVE sections
+# Args: $1=CVE_COUNT (number of CVE issues)
+#       $2=CVE_ISSUE_KEYS (space-separated CVE issue keys)
+#       $3=NON_CVE_COUNT (number of non-CVE issues)
+#       $4=NON_CVE_ISSUE_KEYS (space-separated non-CVE issue keys)
+# Output: Formatted issues.fixed YAML content to stdout
+build_issues_fixed_yaml() {
+  local CVE_COUNT="$1"
+  local CVE_ISSUE_KEYS="$2"
+  local NON_CVE_COUNT="$3"
+  local NON_CVE_ISSUE_KEYS="$4"
+  local YAML=""
+
+  if [[ "$CVE_COUNT" -gt 0 ]]; then
+    YAML+="          # CVE Issues ($CVE_COUNT):\n"
+    # shellcheck disable=SC2086
+    YAML+=$(format_issues $CVE_ISSUE_KEYS)
+  fi
+
+  if [[ "$NON_CVE_COUNT" -gt 0 ]]; then
+    YAML+="          # Non-CVE Issues ($NON_CVE_COUNT):\n"
+    # shellcheck disable=SC2086
+    YAML+=$(format_issues $NON_CVE_ISSUE_KEYS)
+  fi
+
+  echo -n "$YAML"
+}
+
+# ============================================================================
 # Build Complete Release Notes YAML
 # ============================================================================
 # Assembles complete releaseNotes YAML section

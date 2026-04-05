@@ -47,16 +47,7 @@ RELEASE_TYPE=$(jq -r '.release_type' "$DECISIONS_JSON")
 read -r CVE_COUNT CVE_ISSUE_KEYS < <(jq -r '.cve_issues | "\(length) \([.[].issue_key] | sort | join(" "))"' "$DATA_JSON")
 read -r NON_CVE_COUNT SELECTED_NON_CVE_KEYS < <(jq -r '.non_cve_issues.selected | "\(length) \([.[].issue_key] | sort | join(" "))"' "$DECISIONS_JSON")
 
-ISSUES_FIXED_YAML=""
-if [[ "$CVE_COUNT" -gt 0 ]]; then
-  ISSUES_FIXED_YAML+="          # CVE Issues ($CVE_COUNT):\n"
-  ISSUES_FIXED_YAML+=$(format_issues $CVE_ISSUE_KEYS)
-fi
-
-if [[ "$NON_CVE_COUNT" -gt 0 ]]; then
-  ISSUES_FIXED_YAML+="          # Non-CVE Issues ($NON_CVE_COUNT):\n"
-  ISSUES_FIXED_YAML+=$(format_issues $SELECTED_NON_CVE_KEYS)
-fi
+ISSUES_FIXED_YAML=$(build_issues_fixed_yaml "$CVE_COUNT" "$CVE_ISSUE_KEYS" "$NON_CVE_COUNT" "$SELECTED_NON_CVE_KEYS")
 
 # Build cves[] array (grouped by CVE key, with verification comments)
 CVES_YAML=""
