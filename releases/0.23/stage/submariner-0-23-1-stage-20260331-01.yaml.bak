@@ -1,0 +1,19 @@
+---
+apiVersion: appstudio.redhat.com/v1alpha1
+kind: Release
+metadata:
+  name: submariner-0-23-1-stage-20260331-01
+  namespace: submariner-tenant
+  labels:
+    release.appstudio.openshift.io/author: 'dfarrell07'
+spec:
+  releasePlan: submariner-release-plan-stage-0-23
+  snapshot: submariner-0-23-20260331-195748-000
+  data:
+    releaseNotes:
+      type: RHBA
+      issues:
+        fixed:
+          # Non-CVE Issues (21):
+          - id: ACM-15963
+            source: issues.redhat.com

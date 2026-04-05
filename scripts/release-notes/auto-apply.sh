@@ -138,7 +138,7 @@ echo "✓ Backup created: ${STAGE_YAML}.bak"
 TMPFILE=$(mktemp)
 trap 'rm -f "$TMPFILE"' EXIT INT TERM
 
-DATA_LINE=$(grep -n -m1 '^  data:' "$STAGE_YAML" | cut -d: -f1 || echo "")
+DATA_LINE=$(grep -n -m1 '^  data:' "$STAGE_YAML" | cut -d: -f1)
 
 if [[ -n "$DATA_LINE" ]]; then
   # YAML has existing data: section - replace it
@@ -151,7 +151,7 @@ if [[ -n "$DATA_LINE" ]]; then
 
   # Find next key at same indentation (e.g., "  releasePlan:" after "  data:")
   NEXT_KEY_LINE=$(tail -n +"$((DATA_LINE + 1))" "$STAGE_YAML" | \
-    grep -n -m1 '^[[:space:]]\{0,2\}[a-zA-Z]' | cut -d: -f1 || echo "")
+    grep -n -m1 '^[[:space:]]\{0,2\}[a-zA-Z]' | cut -d: -f1)
 
   if [[ -n "$NEXT_KEY_LINE" ]]; then
     # Append everything from next key onwards (preserves releasePlan, etc.)
