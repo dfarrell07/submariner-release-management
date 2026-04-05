@@ -133,23 +133,18 @@ validate_stage_yaml "$STAGE_YAML"
 
 echo "Preparing commit..."
 
-# Build rationale from statistics
-if [[ "$CVE_COUNT" -gt 0 ]]; then
-  RATIONALE="Security release: $CVE_COUNT CVEs, $NON_CVE_COUNT other fixes"
-else
-  # Get priority breakdown for rationale
-  read -r BLOCKER_COUNT CRITICAL_COUNT MAJOR_COUNT < <(jq -r '
-    .statistics | "\(.non_cve_blocker) \(.non_cve_critical) \(.non_cve_major)"
-  ' "$TOPICS_JSON")
-
-  if [[ "$BLOCKER_COUNT" -gt 0 ]]; then
-    RATIONALE="Fixes: $BLOCKER_COUNT blocker, $CRITICAL_COUNT critical, $MAJOR_COUNT major"
-  elif [[ "$CRITICAL_COUNT" -gt 0 ]]; then
-    RATIONALE="Fixes: $CRITICAL_COUNT critical, $MAJOR_COUNT major"
+# Build rationale from statistics using jq
+RATIONALE=$(jq -r --argjson cve_count "$CVE_COUNT" --argjson non_cve_count "$NON_CVE_COUNT" '
+  if $cve_count > 0 then
+    "Security release: \($cve_count) CVEs, \($non_cve_count) other fixes"
+  elif .statistics.non_cve_blocker > 0 then
+    "Fixes: \(.statistics.non_cve_blocker) blocker, \(.statistics.non_cve_critical) critical, \(.statistics.non_cve_major) major"
+  elif .statistics.non_cve_critical > 0 then
+    "Fixes: \(.statistics.non_cve_critical) critical, \(.statistics.non_cve_major) major"
   else
-    RATIONALE="Bug fixes and enhancements"
-  fi
-fi
+    "Bug fixes and enhancements"
+  end
+' "$TOPICS_JSON")
 
 # Build commit message (wrapped to 80 chars)
 COMMIT_MSG="Add release notes for $VERSION (auto-applied)

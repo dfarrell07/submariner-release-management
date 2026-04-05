@@ -112,13 +112,13 @@ echo "Found stage YAML: $STAGE_YAML"
 echo ""
 
 # ============================================================================
-# Find Existing fixVersions
+# Build JQL Version Clause
 # ============================================================================
 
 banner "Building Version Clause"
 
 # Use affectedVersion OR fixVersion to catch all tagged issues
-VERSION_CLAUSE="(affectedVersion = \"$ACM_VERSION\" OR fixVersion in (\"$ACM_VERSION\"))"
+VERSION_CLAUSE="(affectedVersion = \"$ACM_VERSION\" OR fixVersion = \"$ACM_VERSION\")"
 echo "Using version clause: $VERSION_CLAUSE"
 echo ""
 
@@ -284,7 +284,6 @@ else
       {
         issue_key: $ik,
         priority: (.fields.priority.name // "Unknown"),
-        priority_id: (.fields.priority.id // "99999"),
         status: (.fields.status.name // "Unknown"),
         created: ((.fields.created // "1970-01-01")[:10]),
         updated: ((.fields.updated // "1970-01-01")[:10]),
