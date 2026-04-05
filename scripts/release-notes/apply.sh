@@ -55,23 +55,23 @@ echo "Building releaseNotes YAML section..."
 RELEASE_TYPE=$(jq -r '.release_type' "$DECISIONS_JSON")
 
 # Build issues.fixed[] array (CVE + selected non-CVE, sorted)
-CVE_ISSUE_KEYS=$(jq -r '(.cve_issues // []) | [.[].issue_key] | sort | .[]' "$DATA_JSON")
-SELECTED_NON_CVE_KEYS=$(jq -r '(.non_cve_issues.selected // []) | [.[].issue_key] | sort | .[]' "$DECISIONS_JSON")
-
-# Count issues directly from JSON (avoids shell wc -l edge cases)
-CVE_COUNT=$(jq -r '.cve_issues | length' "$DATA_JSON")
-NON_CVE_COUNT=$(jq -r '.non_cve_issues.selected | length' "$DECISIONS_JSON")
+read -r CVE_COUNT CVE_ISSUE_KEYS < <(jq -r '.cve_issues | "\(length) \([.[].issue_key] | sort | join(" "))"' "$DATA_JSON")
+read -r NON_CVE_COUNT SELECTED_NON_CVE_KEYS < <(jq -r '.non_cve_issues.selected | "\(length) \([.[].issue_key] | sort | join(" "))"' "$DECISIONS_JSON")
 
 # Build issues.fixed YAML (with section headers)
+format_issues() {
+  printf '          - id: %s\n            source: issues.redhat.com\n' $1
+}
+
 ISSUES_FIXED_YAML=""
 if [[ "$CVE_COUNT" -gt 0 ]]; then
   ISSUES_FIXED_YAML+="          # CVE Issues ($CVE_COUNT):\n"
-  ISSUES_FIXED_YAML+=$(printf '          - id: %s\n            source: issues.redhat.com\n' $CVE_ISSUE_KEYS)
+  ISSUES_FIXED_YAML+=$(format_issues $CVE_ISSUE_KEYS)
 fi
 
 if [[ "$NON_CVE_COUNT" -gt 0 ]]; then
   ISSUES_FIXED_YAML+="          # Non-CVE Issues ($NON_CVE_COUNT):\n"
-  ISSUES_FIXED_YAML+=$(printf '          - id: %s\n            source: issues.redhat.com\n' $SELECTED_NON_CVE_KEYS)
+  ISSUES_FIXED_YAML+=$(format_issues $SELECTED_NON_CVE_KEYS)
 fi
 
 # Build cves[] array (grouped by CVE key, with verification comments)

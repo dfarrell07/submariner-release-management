@@ -54,11 +54,9 @@ echo "Building releaseNotes YAML section..."
 # Extract release type and ALL filtered issues
 RELEASE_TYPE=$(jq -r '.recommendation.release_type' "$TOPICS_JSON")
 
-# Get ALL CVE issues (sorted by issue key) and count them
+# Get ALL CVE and non-CVE issues (sorted by issue key)
 CVE_ISSUE_KEYS=$(jq -r '[.cve_topics[].issues[].issue_key] | unique | .[]' "$TOPICS_JSON")
 CVE_COUNT=$(grep -c . <<< "$CVE_ISSUE_KEYS" || true)
-
-# Get ALL non-CVE issues (sorted by issue key) and count them
 NON_CVE_ISSUE_KEYS=$(jq -r '[.non_cve_topics[].issues[].issue_key] | unique | .[]' "$TOPICS_JSON")
 NON_CVE_COUNT=$(grep -c . <<< "$NON_CVE_ISSUE_KEYS" || true)
 
@@ -68,15 +66,19 @@ echo "  Non-CVE issues: $NON_CVE_COUNT"
 echo ""
 
 # Build issues.fixed YAML (with section headers)
+format_issues() {
+  printf '          - id: %s\n            source: issues.redhat.com\n' $1
+}
+
 ISSUES_FIXED_YAML=""
 if [[ "$CVE_COUNT" -gt 0 ]]; then
   ISSUES_FIXED_YAML+="          # CVE Issues ($CVE_COUNT):\n"
-  ISSUES_FIXED_YAML+=$(printf '          - id: %s\n            source: issues.redhat.com\n' $CVE_ISSUE_KEYS)
+  ISSUES_FIXED_YAML+=$(format_issues $CVE_ISSUE_KEYS)
 fi
 
 if [[ "$NON_CVE_COUNT" -gt 0 ]]; then
   ISSUES_FIXED_YAML+="          # Non-CVE Issues ($NON_CVE_COUNT):\n"
-  ISSUES_FIXED_YAML+=$(printf '          - id: %s\n            source: issues.redhat.com\n' $NON_CVE_ISSUE_KEYS)
+  ISSUES_FIXED_YAML+=$(format_issues $NON_CVE_ISSUE_KEYS)
 fi
 
 # Build cves[] array (grouped by CVE key, with verification comments)
