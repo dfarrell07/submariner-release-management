@@ -62,12 +62,6 @@ echo "  CVE issues: $CVE_COUNT"
 echo "  Non-CVE issues: $NON_CVE_COUNT"
 echo ""
 
-# Build issues.fixed YAML (with section headers)
-# Printf repeats format string for each argument
-format_issues() {
-  printf '          - id: %s\n            source: issues.redhat.com\n' "$@"
-}
-
 ISSUES_FIXED_YAML=""
 if [[ "$CVE_COUNT" -gt 0 ]]; then
   ISSUES_FIXED_YAML+="          # CVE Issues ($CVE_COUNT):\n"
@@ -146,7 +140,7 @@ RATIONALE=$(jq -r --argjson cve_count "$CVE_COUNT" --argjson non_cve_count "$NON
   end
 ' "$TOPICS_JSON")
 
-# Build commit message (wrapped to 80 chars)
+# Build commit message
 COMMIT_MSG="Add release notes for $VERSION (auto-applied)
 
 Type: $RELEASE_TYPE
@@ -158,24 +152,8 @@ Rationale: $RATIONALE
 All filtered issues auto-included. Review and amend to remove
 any that don't belong in release notes."
 
-echo "Commit message:"
-echo "$COMMIT_MSG"
-echo ""
+commit_release_notes "$STAGE_YAML" "$VERSION" "$COMMIT_MSG" "auto-applied"
 
-# Stage file
-git add "$STAGE_YAML"
-
-# Remove backup
-rm -f "${STAGE_YAML}.bak"
-
-# Commit
-git commit -s -m "$COMMIT_MSG"
-
-echo "✓ Changes committed"
-echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "Release notes auto-applied successfully!"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 echo "Next steps:"
 echo "  1. Review auto-included issues: git show"

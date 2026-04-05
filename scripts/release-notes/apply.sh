@@ -57,12 +57,6 @@ RELEASE_TYPE=$(jq -r '.release_type' "$DECISIONS_JSON")
 read -r CVE_COUNT CVE_ISSUE_KEYS < <(jq -r '.cve_issues | "\(length) \([.[].issue_key] | sort | join(" "))"' "$DATA_JSON")
 read -r NON_CVE_COUNT SELECTED_NON_CVE_KEYS < <(jq -r '.non_cve_issues.selected | "\(length) \([.[].issue_key] | sort | join(" "))"' "$DECISIONS_JSON")
 
-# Build issues.fixed YAML (with section headers)
-# Printf repeats format string for each argument
-format_issues() {
-  printf '          - id: %s\n            source: issues.redhat.com\n' "$@"
-}
-
 ISSUES_FIXED_YAML=""
 if [[ "$CVE_COUNT" -gt 0 ]]; then
   ISSUES_FIXED_YAML+="          # CVE Issues ($CVE_COUNT):\n"
@@ -141,24 +135,8 @@ Non-CVE issues: $NON_CVE_COUNT
 
 Rationale: $RATIONALE"
 
-echo "Commit message:"
-echo "$COMMIT_MSG"
-echo ""
+commit_release_notes "$STAGE_YAML" "$VERSION" "$COMMIT_MSG" "applied"
 
-# Stage file
-git add "$STAGE_YAML"
-
-# Remove backup
-rm -f "${STAGE_YAML}.bak"
-
-# Commit
-git commit -s -m "$COMMIT_MSG"
-
-echo "✓ Changes committed"
-echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "Release notes applied successfully!"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 echo "Next steps:"
 echo "  1. Review changes: git show"
