@@ -44,7 +44,7 @@ jq '
 .existing_issues as $existing |
 
 # Define invalid resolutions to exclude
-["Won'"'"'t Do", "Won'"'"'t Fix", "Duplicate", "Cannot Reproduce"] as $invalid_resolutions |
+["Won\u0027t Do", "Won\u0027t Fix", "Duplicate", "Cannot Reproduce"] as $invalid_resolutions |
 
 # Filter non-CVE issues
 (
@@ -63,8 +63,15 @@ jq '
   )
 ) as $filtered_non_cve |
 
-# CVE issues: no existing issue filtering (CVEs always included regardless)
-.cve_issues as $filtered_cve |
+# Filter CVE issues (exclude existing)
+(
+  .cve_issues | map(
+    select(
+      # Exclude existing issues
+      (.issue_key | IN($existing[]) | not)
+    )
+  )
+) as $filtered_cve |
 
 # Group CVEs by CVE key
 (

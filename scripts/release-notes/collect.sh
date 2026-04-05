@@ -281,15 +281,13 @@ else
 
     # Extract and store as JSON line (let jq handle all extraction and defaults)
     NON_CVE_DATA_LINES+=("$(jq -c --arg ik "$KEY" '
-      (.fields.created // "" | if . != "" then .[:10] else "1970-01-01" end) as $created |
-      (.fields.updated // "" | if . != "" then .[:10] else "1970-01-01" end) as $updated |
       {
         issue_key: $ik,
         priority: (.fields.priority.name // "Unknown"),
         priority_id: (.fields.priority.id // "99999"),
         status: (.fields.status.name // "Unknown"),
-        created: $created,
-        updated: $updated,
+        created: ((.fields.created // "1970-01-01")[:10]),
+        updated: ((.fields.updated // "1970-01-01")[:10]),
         summary: (.fields.summary // ""),
         resolution: (.fields.resolution.name // "Unresolved")
       }
