@@ -128,14 +128,15 @@ jq '
   })
 ) as $non_cve_topics |
 
-# Calculate statistics
+# Calculate statistics (single pass using group_by)
 (
+  ($filtered_non_cve | group_by(.priority) | map({key: .[0].priority, value: length}) | from_entries) as $priority_counts |
   {
     cve_count: ($filtered_cve | length),
     non_cve_total: ($filtered_non_cve | length),
-    non_cve_blocker: ($filtered_non_cve | map(select(.priority == "Blocker")) | length),
-    non_cve_critical: ($filtered_non_cve | map(select(.priority == "Critical")) | length),
-    non_cve_major: ($filtered_non_cve | map(select(.priority == "Major")) | length)
+    non_cve_blocker: ($priority_counts.Blocker // 0),
+    non_cve_critical: ($priority_counts.Critical // 0),
+    non_cve_major: ($priority_counts.Major // 0)
   }
 ) as $statistics |
 

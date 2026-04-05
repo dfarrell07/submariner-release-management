@@ -32,17 +32,7 @@ fi
 
 banner "Apply Release Notes to Stage YAML"
 
-# Extract metadata and stage YAML path
-read -r STAGE_YAML VERSION < <(jq -r '.metadata | "\(.stage_yaml) \(.version)"' "$DATA_JSON")
-
-echo "Version: $VERSION"
-echo "Stage YAML: $STAGE_YAML"
-echo ""
-
-if [[ ! -f "$STAGE_YAML" ]]; then
-  echo "❌ ERROR: Stage YAML not found: '$STAGE_YAML'" >&2
-  exit 1
-fi
+extract_and_validate_metadata "$DATA_JSON"
 
 # ============================================================================
 # Build releaseNotes Section

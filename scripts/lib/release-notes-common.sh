@@ -309,6 +309,29 @@ validate_stage_yaml() {
 }
 
 # ============================================================================
+# Extract and Validate Metadata
+# ============================================================================
+# Extracts version and stage YAML path from data file and validates
+# Args: $1=DATA_JSON (path to data JSON file)
+# Sets: STAGE_YAML, VERSION (global variables)
+# Exits: 1 if stage YAML file not found
+extract_and_validate_metadata() {
+  local DATA_JSON="$1"
+
+  # Extract metadata and stage YAML path
+  read -r STAGE_YAML VERSION < <(jq -r '.metadata | "\(.stage_yaml) \(.version)"' "$DATA_JSON")
+
+  echo "Version: $VERSION"
+  echo "Stage YAML: $STAGE_YAML"
+  echo ""
+
+  if [[ ! -f "$STAGE_YAML" ]]; then
+    echo "❌ ERROR: Stage YAML not found: '$STAGE_YAML'" >&2
+    return 1
+  fi
+}
+
+# ============================================================================
 # Format Issues YAML
 # ============================================================================
 # Formats issue keys into YAML array entries
