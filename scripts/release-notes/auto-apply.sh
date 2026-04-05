@@ -80,24 +80,9 @@ if [[ "$CVE_COUNT" -gt 0 ]]; then
 fi
 
 # Build complete releaseNotes section
-RELEASE_NOTES_YAML="  data:
-    releaseNotes:
-      type: $RELEASE_TYPE
-      issues:
-        fixed:
-$(echo -e "$ISSUES_FIXED_YAML")"
+RELEASE_NOTES_YAML=$(build_release_notes_yaml "$RELEASE_TYPE" "$ISSUES_FIXED_YAML" "$CVES_YAML")
 
-if [[ -n "$CVES_YAML" ]]; then
-  RELEASE_NOTES_YAML+="
-      cves:
-$(echo -e "$CVES_YAML")"
-fi
-
-echo "✓ releaseNotes section built"
-echo "  Type: $RELEASE_TYPE"
-echo "  CVE issues: $CVE_COUNT"
-echo "  Non-CVE issues: $NON_CVE_COUNT"
-echo ""
+display_release_notes_summary "$RELEASE_TYPE" "$CVE_COUNT" "$NON_CVE_COUNT"
 
 # ============================================================================
 # Update Stage YAML

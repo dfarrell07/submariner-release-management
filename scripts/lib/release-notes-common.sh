@@ -342,6 +342,55 @@ format_issues() {
 }
 
 # ============================================================================
+# Build Complete Release Notes YAML
+# ============================================================================
+# Assembles complete releaseNotes YAML section
+# Args: $1=RELEASE_TYPE (e.g., "RHSA", "RHBA")
+#       $2=ISSUES_FIXED_YAML (formatted issues YAML content)
+#       $3=CVES_YAML (formatted CVEs YAML content, empty string if none)
+# Output: Complete releaseNotes YAML to stdout
+build_release_notes_yaml() {
+  local RELEASE_TYPE="$1"
+  local ISSUES_FIXED_YAML="$2"
+  local CVES_YAML="$3"
+  local YAML
+
+  YAML="  data:
+    releaseNotes:
+      type: $RELEASE_TYPE
+      issues:
+        fixed:
+$(echo -e "$ISSUES_FIXED_YAML")"
+
+  if [[ -n "$CVES_YAML" ]]; then
+    YAML+="
+      cves:
+$(echo -e "$CVES_YAML")"
+  fi
+
+  echo "$YAML"
+}
+
+# ============================================================================
+# Display Release Notes Summary
+# ============================================================================
+# Displays summary of built release notes
+# Args: $1=RELEASE_TYPE (e.g., "RHSA", "RHBA")
+#       $2=CVE_COUNT (number of CVE issues)
+#       $3=NON_CVE_COUNT (number of non-CVE issues)
+display_release_notes_summary() {
+  local RELEASE_TYPE="$1"
+  local CVE_COUNT="$2"
+  local NON_CVE_COUNT="$3"
+
+  echo "✓ releaseNotes section built"
+  echo "  Type: $RELEASE_TYPE"
+  echo "  CVE issues: $CVE_COUNT"
+  echo "  Non-CVE issues: $NON_CVE_COUNT"
+  echo ""
+}
+
+# ============================================================================
 # Commit Release Notes
 # ============================================================================
 # Commits stage YAML with release notes and displays success message
