@@ -115,85 +115,13 @@ echo ""
 # Update Stage YAML
 # ============================================================================
 
-echo "Updating stage YAML..."
-
-# Validate YAML doesn't have duplicate data: sections (malformed)
-DATA_COUNT=$(grep -c "^  data:" "$STAGE_YAML" || true)
-if [[ "$DATA_COUNT" -gt 1 ]]; then
-  echo "❌ ERROR: YAML has $DATA_COUNT 'data:' sections (expected 0 or 1)" >&2
-  echo "File is malformed. Fix manually before applying release notes." >&2
-  exit 1
-fi
-
-# Backup original
-cp "$STAGE_YAML" "${STAGE_YAML}.bak"
-echo "✓ Backup created: ${STAGE_YAML}.bak"
-
-# Replace or add data: section in YAML
-TMPFILE=$(mktemp)
-trap 'rm -f "$TMPFILE"' EXIT INT TERM
-
-DATA_LINE=$(grep -n -m1 '^  data:' "$STAGE_YAML" | cut -d: -f1)
-
-if [[ -n "$DATA_LINE" ]]; then
-  # YAML has existing data: section - replace it
-
-  # Extract everything before "  data:" (excluding the data: line itself)
-  sed -n '1,/^  data:/p' "$STAGE_YAML" | head -n -1 > "$TMPFILE"
-
-  # Add new releaseNotes section
-  echo "$RELEASE_NOTES_YAML" >> "$TMPFILE"
-
-  # Find next key at same indentation (e.g., "  releasePlan:" after "  data:")
-  NEXT_KEY_LINE=$(tail -n +"$((DATA_LINE + 1))" "$STAGE_YAML" | \
-    grep -n -m1 '^[[:space:]]\{0,2\}[a-zA-Z]' | cut -d: -f1)
-
-  if [[ -n "$NEXT_KEY_LINE" ]]; then
-    # Append everything from next key onwards (preserves releasePlan, etc.)
-    ABS_LINE=$((DATA_LINE + NEXT_KEY_LINE))
-    tail -n +"$ABS_LINE" "$STAGE_YAML" >> "$TMPFILE"
-  fi
-else
-  # YAML has no data: section - append new section at end
-  cp "$STAGE_YAML" "$TMPFILE"
-  echo "$RELEASE_NOTES_YAML" >> "$TMPFILE"
-fi
-
-# Replace original with updated
-mv "$TMPFILE" "$STAGE_YAML"
-echo "✓ Stage YAML updated"
-echo ""
+update_stage_yaml_data_section "$STAGE_YAML" "$RELEASE_NOTES_YAML"
 
 # ============================================================================
 # Validate
 # ============================================================================
 
-echo "Validating updated YAML..."
-
-# YAML syntax check
-if ! yq eval '.' "$STAGE_YAML" >/dev/null 2>&1; then
-  echo "❌ ERROR: YAML syntax invalid" >&2
-  echo "Restoring backup..." >&2
-  mv "${STAGE_YAML}.bak" "$STAGE_YAML"
-  exit 1
-fi
-echo "✓ YAML syntax valid"
-
-# Find git root for make command
-GIT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
-if [[ -z "$GIT_ROOT" ]]; then
-  echo "⚠️  WARNING: Not in git repository - skipping validation" >&2
-else
-  # Run file validation (yaml, fields, data - excludes gitlint/markdown)
-  if (cd "$GIT_ROOT" && make validate-file FILE="$STAGE_YAML" 2>&1) | grep -q "ERROR"; then
-    echo "❌ ERROR: Release data validation failed" >&2
-    echo "Restoring backup..." >&2
-    mv "${STAGE_YAML}.bak" "$STAGE_YAML"
-    exit 1
-  fi
-  echo "✓ Release data validation passed"
-fi
-echo ""
+validate_stage_yaml "$STAGE_YAML"
 
 # ============================================================================
 # Commit
