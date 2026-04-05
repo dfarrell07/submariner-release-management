@@ -58,8 +58,7 @@ if bash scripts/release-notes/collect.sh "$VERSION" >/dev/null 2>&1; then
     exit 1
   fi
 
-  CVE_COUNT=$(jq '.cve_issues | length' /tmp/release-notes-data.json)
-  NON_CVE_COUNT=$(jq '.non_cve_issues | length' /tmp/release-notes-data.json)
+  read -r CVE_COUNT NON_CVE_COUNT < <(jq -r '[.cve_issues | length, .non_cve_issues | length] | "\(.[0]) \(.[1])"' /tmp/release-notes-data.json)
   echo "   ✓ Collected $CVE_COUNT CVEs, $NON_CVE_COUNT non-CVE issues"
 else
   echo "   ✗ FAILED: collect.sh failed"

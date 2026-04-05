@@ -170,8 +170,7 @@ echo "Fetching Security-labeled issues..."
 CVE_JQL="project=ACM AND labels in (Security) AND $JQL_TEXT_FILTER AND $VERSION_CLAUSE"
 
 CVE_JSON=$(query_jira --jql "$CVE_JQL")
-CVE_KEYS=$(jq -r '.[].key' <<< "$CVE_JSON")
-CVE_COUNT=$(jq 'length' <<< "$CVE_JSON")
+read -r CVE_COUNT CVE_KEYS < <(jq -r '[.[].key] | "\(length) \(join(" "))"' <<< "$CVE_JSON")
 
 if [[ -z "$CVE_KEYS" ]]; then
   echo "No CVE issues found."
@@ -232,8 +231,7 @@ fi
 NON_CVE_JQL="project=ACM AND $JQL_TEXT_FILTER AND $VERSION_CLAUSE AND (labels is EMPTY OR labels not in (Security, SecurityTracking))"
 
 NON_CVE_JSON=$(query_jira --jql "$NON_CVE_JQL")
-NON_CVE_KEYS=$(jq -r '.[].key' <<< "$NON_CVE_JSON")
-NON_CVE_COUNT=$(jq 'length' <<< "$NON_CVE_JSON")
+read -r NON_CVE_COUNT NON_CVE_KEYS < <(jq -r '[.[].key] | "\(length) \(join(" "))"' <<< "$NON_CVE_JSON")
 
 if [[ -z "$NON_CVE_KEYS" ]]; then
   echo "No non-CVE issues found."
