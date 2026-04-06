@@ -110,11 +110,14 @@ if [[ "$CVE_COUNT" -gt 0 ]]; then
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
   STAGE_YAML=$(jq -r '.metadata.stage_yaml' /tmp/release-notes-data.json)
-  "$SCRIPT_DIR/release-notes/verify-cve-fixes.sh" "$STAGE_YAML" || {
+  if "$SCRIPT_DIR/release-notes/verify-cve-fixes.sh" "$STAGE_YAML"; then
     echo ""
-    echo "⚠️  CVE verification failed - review manually"
-  }
-  echo ""
+  else
+    echo ""
+    echo "⚠️  Some CVEs are NOT actually fixed - see verification output above"
+    echo "Remove unfixed CVEs from commit: git commit --amend"
+    echo ""
+  fi
 fi
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
