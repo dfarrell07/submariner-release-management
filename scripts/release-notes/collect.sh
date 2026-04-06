@@ -100,7 +100,6 @@ echo "Stage YAML: $STAGE_YAML"
 
 VERSION_CLAUSE="(affectedVersion = \"$ACM_VERSION\" OR fixVersion = \"$ACM_VERSION\")"
 echo "Version clause: $VERSION_CLAUSE"
-echo ""
 
 # ============================================================================
 # Scan Existing Issues
@@ -132,7 +131,6 @@ if [[ -d "$RELEASE_DIR" ]]; then
   fi
 fi
 [[ "$EXISTING_ISSUES_JSON" == "[]" ]] && echo "No existing issues found (clean slate for $VERSION_MAJOR_MINOR)"
-echo ""
 
 # ============================================================================
 # Determine Release Timeframe
@@ -152,7 +150,6 @@ else
   TIMEFRAME_TYPE="z-stream"
   echo "Z-stream release ($VERSION) - filtering non-CVE issues since $TIMEFRAME_START (approximate)"
 fi
-echo ""
 
 # ============================================================================
 # Query CVE Issues
@@ -202,7 +199,6 @@ else
   CVE_ISSUES_JSON=$(printf '%s\n' "${CVE_DATA_LINES[@]}" | jq -s '.')
   echo "Mapped ${#CVE_DATA_LINES[@]} CVE issues to components"
 fi
-echo ""
 
 # ============================================================================
 # Query Non-CVE Issues
