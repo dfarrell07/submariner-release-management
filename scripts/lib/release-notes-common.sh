@@ -262,7 +262,6 @@ update_stage_yaml_data_section() {
   # Replace original with updated
   mv "$TMPFILE" "$STAGE_YAML"
   echo "✓ Stage YAML updated"
-  echo ""
 }
 
 # ============================================================================
@@ -301,7 +300,6 @@ validate_stage_yaml() {
     fi
     echo "✓ Release data validation passed"
   fi
-  echo ""
 }
 
 # ============================================================================
@@ -319,7 +317,6 @@ extract_and_validate_metadata() {
 
   echo "Version: $VERSION"
   echo "Stage YAML: $STAGE_YAML"
-  echo ""
 
   if [[ ! -f "$STAGE_YAML" ]]; then
     echo "❌ ERROR: Stage YAML not found: '$STAGE_YAML'" >&2
@@ -411,7 +408,6 @@ display_release_notes_summary() {
   echo "  Type: $RELEASE_TYPE"
   echo "  CVE issues: $CVE_COUNT"
   echo "  Non-CVE issues: $NON_CVE_COUNT"
-  echo ""
 }
 
 # ============================================================================
@@ -429,7 +425,6 @@ commit_release_notes() {
 
   echo "Commit message:"
   echo "$COMMIT_MSG"
-  echo ""
 
   # Stage file
   git add "$STAGE_YAML"
@@ -441,7 +436,6 @@ commit_release_notes() {
   git commit -s -m "$COMMIT_MSG"
 
   echo "✓ Changes committed"
-  echo ""
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo "Release notes $SUCCESS_MSG successfully!"
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

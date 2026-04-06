@@ -248,7 +248,6 @@ else
   NON_CVE_ISSUES_JSON=$(printf '%s\n' "${NON_CVE_DATA_LINES[@]}" | jq -s '.')
   echo "Collected ${#NON_CVE_DATA_LINES[@]} non-CVE issue details"
 fi
-echo ""
 
 # ============================================================================
 # Build Output JSON
@@ -285,7 +284,6 @@ jq -n \
   }' > "$OUTPUT_JSON"
 
 echo "✓ Data collected: $OUTPUT_JSON"
-echo ""
 
 jq -r '"Summary:",
   "  CVE issues: \(.cve_issues | length)",
