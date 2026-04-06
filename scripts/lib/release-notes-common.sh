@@ -126,20 +126,17 @@ find_stage_yaml() {
 
     if [[ ! -d "$STAGE_DIR" ]]; then
       echo "❌ ERROR: Stage directory not found: '$STAGE_DIR'" >&2
-      echo "" >&2
       echo "Possible causes:" >&2
       echo "  - Step 8 not complete (create-component-release not run)" >&2
-      echo "" >&2
       echo "Run: /create-component-release $VERSION" >&2
       return 1
     fi
 
     STAGE_YAML=$(find "$STAGE_DIR" -name "submariner-${VERSION_FULL_DASH}-stage-*.yaml" -type f | sort | tail -1)
 
-    if [[ -z "$STAGE_YAML" || ! -f "$STAGE_YAML" ]]; then
+    if [[ ! -f "$STAGE_YAML" ]]; then
       echo "❌ ERROR: No stage YAML found for version '$VERSION'" >&2
       echo "Expected: $STAGE_DIR/submariner-${VERSION_FULL_DASH}-stage-*.yaml" >&2
-      echo "" >&2
       echo "Run: /create-component-release $VERSION" >&2
       return 1
     fi

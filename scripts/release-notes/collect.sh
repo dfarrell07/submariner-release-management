@@ -37,7 +37,6 @@ if [[ -z "$VERSION" ]]; then
   exit 1
 fi
 
-# Expand X.Y to X.Y.0
 if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
   VERSION="${VERSION}.0"
 fi
@@ -59,7 +58,6 @@ LIB_DIR="$(cd "$SCRIPT_DIR/../lib" && pwd)"
 # shellcheck source=../lib/release-notes-common.sh
 source "$LIB_DIR/release-notes-common.sh"
 
-# Output file
 OUTPUT_JSON="/tmp/release-notes-data.json"
 
 # JQL text filter for Submariner-related issues
@@ -81,7 +79,6 @@ if ! acli jira workitem search --jql 'project=ACM' --limit 1 --json </dev/null >
 fi
 echo "✓ Authenticated to redhat.atlassian.net"
 
-# Check jq
 if ! command -v jq &>/dev/null; then
   echo "❌ ERROR: jq not installed" >&2
   exit 1
@@ -101,7 +98,6 @@ find_stage_yaml "$VERSION" "$STAGE_YAML_ARG"
 echo "Version mapping: Submariner $VERSION_MAJOR_MINOR → $ACM_VERSION"
 echo "Stage YAML: $STAGE_YAML"
 
-# Build JQL version clause
 VERSION_CLAUSE="(affectedVersion = \"$ACM_VERSION\" OR fixVersion = \"$ACM_VERSION\")"
 echo "Version clause: $VERSION_CLAUSE"
 echo ""
@@ -177,19 +173,15 @@ if [[ -z "$CVE_KEYS" ]]; then
 else
   echo "Found $CVE_COUNT CVE issues, fetching details and mapping components..."
 
-  # Accumulate to array first, then build JSON once (avoids O(n²) array appends)
   CVE_DATA_LINES=()
   for KEY in $CVE_KEYS; do
-    # Skip empty/null keys
     [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
-    # Fetch labels with error handling
     LABELS_JSON=$(view_jira "$KEY" --fields "labels" | jq -r '.fields.labels' 2>/dev/null) || {
       echo "⚠️  $KEY: Failed to fetch labels, skipping" >&2
       continue
     }
 
-    # Extract CVE key and pscomponent
     read -r CVE_KEY PSCOMPONENT < <(jq -r '
       ([.[] | select(startswith("CVE-"))] | first // "") as $cve |
       ([.[] | select(startswith("pscomponent:")) | sub("pscomponent:"; "")] | first // "") as $ps |
@@ -201,15 +193,12 @@ else
       continue
     fi
 
-    # Map component
     COMPONENT_MAPPED=$(map_component_name "$PSCOMPONENT" "$VERSION_MAJOR_MINOR_DASH")
     [[ "$COMPONENT_MAPPED" == "EXCLUDE" || "$COMPONENT_MAPPED" == "UNKNOWN" ]] && continue
 
-    # Store as JSON line for batch processing
     CVE_DATA_LINES+=("$(jq -n --arg ik "$KEY" --arg ck "$CVE_KEY" --arg ps "$PSCOMPONENT" --arg cm "$COMPONENT_MAPPED" '{issue_key:$ik,cve_key:$ck,pscomponent:$ps,component_mapped:$cm}')")
   done
 
-  # Build JSON array once from all lines
   CVE_ISSUES_JSON=$(printf '%s\n' "${CVE_DATA_LINES[@]}" | jq -s '.')
   echo "Mapped ${#CVE_DATA_LINES[@]} CVE issues to components"
 fi
@@ -238,19 +227,15 @@ if [[ -z "$NON_CVE_KEYS" ]]; then
 else
   echo "Found $NON_CVE_COUNT non-CVE issues, fetching details..."
 
-  # Accumulate to array first, then build JSON once (avoids O(n²) array appends)
   NON_CVE_DATA_LINES=()
   for KEY in $NON_CVE_KEYS; do
-    # Skip empty/null keys
     [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
-    # Fetch issue details with error handling
     ISSUE_JSON=$(view_jira "$KEY" --fields "priority,status,created,updated,summary,resolution") || {
       echo "⚠️  $KEY: Failed to fetch details, skipping" >&2
       continue
     }
 
-    # Extract and store as JSON line (let jq handle all extraction and defaults)
     NON_CVE_DATA_LINES+=("$(jq -c --arg ik "$KEY" '
       {
         issue_key: $ik,
@@ -264,7 +249,6 @@ else
     ' <<< "$ISSUE_JSON")")
   done
 
-  # Build JSON array once from all lines
   NON_CVE_ISSUES_JSON=$(printf '%s\n' "${NON_CVE_DATA_LINES[@]}" | jq -s '.')
   echo "Collected ${#NON_CVE_DATA_LINES[@]} non-CVE issue details"
 fi
@@ -307,7 +291,6 @@ jq -n \
 echo "✓ Data collected: $OUTPUT_JSON"
 echo ""
 
-# Display summary using jq directly on output file
 jq -r '"Summary:",
   "  CVE issues: \(.cve_issues | length)",
   "  Non-CVE issues: \(.non_cve_issues | length)",

@@ -39,10 +39,8 @@ extract_and_validate_metadata "$DATA_JSON"
 
 echo "Building releaseNotes YAML section..."
 
-# Extract release type and ALL filtered issues
 RELEASE_TYPE=$(jq -r '.recommendation.release_type' "$TOPICS_JSON")
 
-# Get ALL CVE and non-CVE issues (sorted by issue key)
 read -r CVE_COUNT CVE_ISSUE_KEYS < <(jq -r '[.cve_topics[].issues[].issue_key] | unique | "\(length) \(join(" "))"' "$TOPICS_JSON")
 read -r NON_CVE_COUNT NON_CVE_ISSUE_KEYS < <(jq -r '[.non_cve_topics[].issues[].issue_key] | unique | "\(length) \(join(" "))"' "$TOPICS_JSON")
 
@@ -53,7 +51,6 @@ echo ""
 
 ISSUES_FIXED_YAML=$(build_issues_fixed_yaml "$CVE_COUNT" "$CVE_ISSUE_KEYS" "$NON_CVE_COUNT" "$NON_CVE_ISSUE_KEYS")
 
-# Build cves[] array (grouped by CVE key, with verification comments)
 CVES_YAML=""
 if [[ "$CVE_COUNT" -gt 0 ]]; then
   CVES_YAML=$(jq -r '
@@ -69,7 +66,6 @@ if [[ "$CVE_COUNT" -gt 0 ]]; then
   ' "$TOPICS_JSON")
 fi
 
-# Build complete releaseNotes section
 RELEASE_NOTES_YAML=$(build_release_notes_yaml "$RELEASE_TYPE" "$ISSUES_FIXED_YAML" "$CVES_YAML")
 
 display_release_notes_summary "$RELEASE_TYPE" "$CVE_COUNT" "$NON_CVE_COUNT"
@@ -92,7 +88,6 @@ validate_stage_yaml "$STAGE_YAML"
 
 echo "Preparing commit..."
 
-# Build rationale from statistics using jq
 RATIONALE=$(jq -r --argjson cve_count "$CVE_COUNT" --argjson non_cve_count "$NON_CVE_COUNT" '
   if $cve_count > 0 then
     "Security release: \($cve_count) CVEs, \($non_cve_count) other fixes"
@@ -105,7 +100,6 @@ RATIONALE=$(jq -r --argjson cve_count "$CVE_COUNT" --argjson non_cve_count "$NON
   end
 ' "$TOPICS_JSON")
 
-# Build commit message
 COMMIT_MSG="Add release notes for $VERSION (auto-applied)
 
 Type: $RELEASE_TYPE
