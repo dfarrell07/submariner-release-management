@@ -1,4 +1,4 @@
-.PHONY: help test test-remote validate-yaml validate-fields validate-data validate-references validate-bundle-images validate-markdown gitlint shellcheck apply watch create-fbc-releases create-component-release rpm-lockfile-update add-release-notes verify-cve-fixes
+.PHONY: help test test-remote validate-yaml validate-fields validate-data validate-references validate-bundle-images validate-cve-fixes validate-markdown gitlint shellcheck apply watch create-fbc-releases create-component-release rpm-lockfile-update add-release-notes verify-cve-fixes
 
 .DEFAULT_GOAL := help
 
@@ -38,7 +38,7 @@ help:
 	@echo ""
 	@echo "Validation:"
 	@echo "  make test              - Run local validations (no cluster access needed)"
-	@echo "  make test-remote       - Run all validations including cluster checks and bundle images (requires oc login)"
+	@echo "  make test-remote       - Run all validations including cluster checks, bundle images, and CVE verification (requires oc login)"
 	@echo "  make validate-yaml     - YAML syntax only"
 	@echo "  make validate-fields   - Release CRD fields only"
 	@echo "  make validate-data     - Data formats only"
@@ -72,13 +72,16 @@ verify-cve-fixes:
 
 test: validate-yaml validate-fields validate-data validate-markdown gitlint shellcheck
 
-test-remote: test validate-references validate-bundle-images
+test-remote: test validate-references validate-bundle-images validate-cve-fixes
 
 validate-references:
 	./scripts/validate-release-references.sh $(FILE)
 
 validate-bundle-images:
 	./scripts/validate-bundle-images.sh $(FILE)
+
+validate-cve-fixes:
+	./scripts/validate-cve-fixes.sh $(FILE)
 
 validate-yaml:
 	yamllint .
