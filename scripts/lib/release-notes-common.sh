@@ -270,7 +270,7 @@ update_stage_yaml_data_section() {
 # Validates YAML syntax and release data format
 # Args: $1=STAGE_YAML (path to YAML file)
 # Exits: 1 if validation fails (also restores backup)
-# Side effects: Restores ${STAGE_YAML}.bak on failure, removes on success
+# Side effects: Restores ${STAGE_YAML}.bak on failure (commit removes it on success)
 validate_stage_yaml() {
   local STAGE_YAML="$1"
 
