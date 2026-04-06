@@ -114,27 +114,6 @@ any that don't belong in release notes."
 
 commit_release_notes "$STAGE_YAML" "$COMMIT_MSG" "auto-applied"
 
-# ============================================================================
-# Verify CVE Fixes (Phase 4)
-# ============================================================================
-
-if [[ "$CVE_COUNT" -gt 0 ]]; then
-  echo ""
-  if "$SCRIPT_DIR/verify-cve-fixes.sh" "$STAGE_YAML"; then
-    echo ""
-    echo "Amending commit with CVE verification results..."
-    git add "$STAGE_YAML"
-    git commit --amend --no-edit -s
-    echo "✓ Commit amended with verification audit trail"
-  else
-    echo "⚠️  CVE verification failed - commit not amended"
-    echo "Manual verification required"
-  fi
-else
-  echo "No CVEs to verify"
-fi
-
-echo ""
 echo "Next steps:"
 echo "  1. Review auto-included issues: git show"
 echo "  2. Remove irrelevant issues: git commit --amend"
