@@ -1,4 +1,4 @@
-.PHONY: help test test-remote validate-yaml validate-fields validate-data validate-references validate-bundle-images validate-markdown gitlint shellcheck apply watch create-fbc-releases create-component-release rpm-lockfile-update add-release-notes
+.PHONY: help test test-remote validate-yaml validate-fields validate-data validate-references validate-bundle-images validate-markdown gitlint shellcheck apply watch create-fbc-releases create-component-release rpm-lockfile-update add-release-notes verify-cve-fixes
 
 .DEFAULT_GOAL := help
 
@@ -30,6 +30,10 @@ help:
 	@echo "                           Review commit and use 'git commit --amend' to remove unwanted issues"
 	@echo "                           Example: make add-release-notes VERSION=0.22.1"
 	@echo "                           Example: make add-release-notes VERSION=0.22.1 STAGE_YAML=releases/0.22/stage/submariner-0-22-1-stage-20260316-01.yaml"
+	@echo "  make verify-cve-fixes STAGE_YAML=..."
+	@echo "                         - Verify CVE fixes in snapshot images via Clair reports (requires oc login)"
+	@echo "                           Updates YAML with verification comments showing audit trail"
+	@echo "                           Example: make verify-cve-fixes STAGE_YAML=releases/0.22/stage/submariner-0-22-1-stage-20260316-01.yaml"
 	@echo ""
 	@echo "Validation:"
 	@echo "  make test              - Run local validations (no cluster access needed)"
@@ -59,6 +63,11 @@ rpm-lockfile-update:
 add-release-notes:
 	@test -n "$(VERSION)" || (echo "ERROR: VERSION parameter required. Usage: make add-release-notes VERSION=0.22.1 [STAGE_YAML=...]" && exit 1)
 	@./scripts/add-release-notes.sh $(VERSION) $(if $(STAGE_YAML),--stage-yaml $(STAGE_YAML),)
+
+verify-cve-fixes:
+	@test -n "$(STAGE_YAML)" || (echo "ERROR: STAGE_YAML parameter required. Usage: make verify-cve-fixes STAGE_YAML=releases/0.22/stage/..." && exit 1)
+	@test -f "$(STAGE_YAML)" || (echo "ERROR: File '$(STAGE_YAML)' not found" && exit 1)
+	@./scripts/release-notes/verify-cve-fixes.sh $(STAGE_YAML)
 
 test: validate-yaml validate-fields validate-data validate-markdown gitlint shellcheck
 
