@@ -47,7 +47,6 @@ read -r NON_CVE_COUNT NON_CVE_ISSUE_KEYS < <(jq -r '[.non_cve_topics[].issues[].
 echo "Auto-including ALL filtered issues:"
 echo "  CVE issues: $CVE_COUNT"
 echo "  Non-CVE issues: $NON_CVE_COUNT"
-echo ""
 
 ISSUES_FIXED_YAML=$(build_issues_fixed_yaml "$CVE_COUNT" "$CVE_ISSUE_KEYS" "$NON_CVE_COUNT" "$NON_CVE_ISSUE_KEYS")
 
@@ -113,7 +112,6 @@ any that don't belong in release notes."
 
 commit_release_notes "$STAGE_YAML" "$COMMIT_MSG" "auto-applied"
 
-echo ""
 echo "Next steps:"
 echo "  1. Review auto-included issues: git show"
 echo "  2. Remove irrelevant issues: git commit --amend"

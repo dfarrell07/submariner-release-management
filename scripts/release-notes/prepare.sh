@@ -168,7 +168,6 @@ jq '
 ' "$INPUT_JSON" > "$OUTPUT_JSON"
 
 echo "✓ Data prepared: $OUTPUT_JSON"
-echo ""
 
 # ============================================================================
 # Display Summary

@@ -96,7 +96,6 @@ Rationale: $RATIONALE"
 
 commit_release_notes "$STAGE_YAML" "$COMMIT_MSG" "applied"
 
-echo ""
 echo "Next steps:"
 echo "  1. Review changes: git show"
 echo "  2. Push when ready: git push"
