@@ -164,7 +164,7 @@ CVE_JQL="project=ACM AND labels in (Security) AND $JQL_TEXT_FILTER AND $VERSION_
 CVE_JSON=$(query_jira --jql "$CVE_JQL")
 read -r CVE_COUNT CVE_KEYS < <(jq -r '[.[].key] | "\(length) \(join(" "))"' <<< "$CVE_JSON")
 
-if [[ -z "$CVE_KEYS" ]]; then
+if [[ "$CVE_COUNT" -eq 0 ]]; then
   echo "No CVE issues found."
   CVE_ISSUES_JSON="[]"
 else
@@ -217,7 +217,7 @@ NON_CVE_JQL="project=ACM AND $JQL_TEXT_FILTER AND $VERSION_CLAUSE AND (labels is
 NON_CVE_JSON=$(query_jira --jql "$NON_CVE_JQL")
 read -r NON_CVE_COUNT NON_CVE_KEYS < <(jq -r '[.[].key] | "\(length) \(join(" "))"' <<< "$NON_CVE_JSON")
 
-if [[ -z "$NON_CVE_KEYS" ]]; then
+if [[ "$NON_CVE_COUNT" -eq 0 ]]; then
   echo "No non-CVE issues found."
   NON_CVE_ISSUES_JSON="[]"
 else
