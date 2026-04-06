@@ -186,7 +186,7 @@ else
     ' <<< "$LABELS_JSON")
 
     if [[ -z "$CVE_KEY" || -z "$PSCOMPONENT" ]]; then
-      echo "⚠️  $KEY: Missing CVE or pscomponent label, skipping"
+      echo "⚠️  $KEY: Missing CVE or pscomponent label, skipping" >&2
       continue
     fi
 
