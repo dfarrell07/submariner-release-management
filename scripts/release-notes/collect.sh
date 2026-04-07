@@ -292,7 +292,6 @@ echo "Building output JSON..."
 jq -n \
   --arg version "$VERSION" \
   --arg version_major_minor "$VERSION_MAJOR_MINOR" \
-  --arg version_major_minor_dash "$VERSION_MAJOR_MINOR_DASH" \
   --arg acm_version "$ACM_VERSION" \
   --arg stage_yaml "$STAGE_YAML" \
   --arg last_published_date "$LAST_PUBLISHED_DATE" \
@@ -305,7 +304,6 @@ jq -n \
     metadata: {
       version: $version,
       version_major_minor: $version_major_minor,
-      version_major_minor_dash: $version_major_minor_dash,
       acm_version: $acm_version,
       stage_yaml: $stage_yaml,
       last_published_date: $last_published_date,
