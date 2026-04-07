@@ -60,7 +60,7 @@ source "$LIB_DIR/release-notes-common.sh"
 
 OUTPUT_JSON="/tmp/release-notes-data.json"
 
-# JQL text filter for Submariner-related issues
+# JQL text search filter to find Submariner component mentions
 readonly JQL_TEXT_FILTER="(text ~ submariner OR text ~ lighthouse OR text ~ subctl OR text ~ nettest)"
 
 banner "Collect Release Notes Data: $VERSION"
@@ -98,6 +98,7 @@ find_stage_yaml "$VERSION" "$STAGE_YAML_ARG"
 echo "Version mapping: Submariner $VERSION_MAJOR_MINOR → $ACM_VERSION"
 echo "Stage YAML: $STAGE_YAML"
 
+# JQL version filter: affectedVersion (reported against) OR fixVersion (fixed in)
 VERSION_CLAUSE="(affectedVersion = \"$ACM_VERSION\" OR fixVersion = \"$ACM_VERSION\")"
 echo "Version clause: $VERSION_CLAUSE"
 
