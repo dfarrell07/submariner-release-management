@@ -154,7 +154,7 @@ query_jira() {
   local OUTPUT
 
   for ATTEMPT in 1 2; do
-    if OUTPUT=$(acli jira workitem search "$@" --paginate --json </dev/null 2>&1); then
+    if OUTPUT=$(acli jira workitem search "$@" --paginate --json </dev/null); then
       echo "$OUTPUT"
       return 0
     fi
@@ -166,7 +166,6 @@ query_jira() {
   done
 
   echo "❌ ERROR: Jira query failed after 2 attempts" >&2
-  echo "$OUTPUT" >&2
   return 1
 }
 
@@ -183,7 +182,7 @@ view_jira() {
   local OUTPUT
 
   for ATTEMPT in 1 2; do
-    if OUTPUT=$(acli jira workitem view "$ISSUE_KEY" "$@" --json </dev/null 2>&1); then
+    if OUTPUT=$(acli jira workitem view "$ISSUE_KEY" "$@" --json </dev/null); then
       echo "$OUTPUT"
       return 0
     fi
@@ -195,7 +194,6 @@ view_jira() {
   done
 
   echo "❌ ERROR: Jira view failed for '$ISSUE_KEY' after 2 attempts" >&2
-  echo "$OUTPUT" >&2
   return 1
 }
 
