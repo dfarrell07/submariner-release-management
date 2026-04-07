@@ -93,35 +93,16 @@ jq '
   })
 ) as $cve_topics |
 
-# Categorize non-CVE issues by pattern (connectivity, performance, features, bugs)
-# Add category field to each issue first, then group by that field
+# Group all non-CVE issues into a single topic
 (
-  $filtered_non_cve | map(
-    . + {
-      category: (
-        if (.summary | test("connect|cable|gateway|route|nat"; "i")) then "connectivity"
-        elif (.summary | test("performance|latency|slow|throughput"; "i")) then "performance"
-        elif (.summary | test("feature|enhancement|add support|new"; "i")) then "features"
-        else "bugs"
-        end
-      )
-    }
-  ) | group_by(.category) | map({
-    category: .[0].category,
-    count: length,
-    priority_breakdown: (
-      group_by(.priority) | map({
-        key: .[0].priority,
-        value: length
-      }) | from_entries
-    ),
-    issues: map({
+  [{
+    issues: $filtered_non_cve | map({
       issue_key: .issue_key,
       priority: .priority,
       status: .status,
       summary: .summary
     })
-  })
+  }]
 ) as $non_cve_topics |
 
 # Calculate statistics (single pass using group_by)

@@ -291,8 +291,17 @@ validate_stage_yaml() {
     echo "⚠️  WARNING: Not in git repository - skipping validation" >&2
   else
     # Run file validation (yaml, fields, data - excludes gitlint/markdown)
-    if (cd "$GIT_ROOT" && make validate-file FILE="$STAGE_YAML" 2>&1) | grep -q "ERROR"; then
-      echo "❌ ERROR: Release data validation failed" >&2
+    local VALIDATION_OUTPUT
+    if ! VALIDATION_OUTPUT=$(cd "$GIT_ROOT" && make validate-file FILE="$STAGE_YAML" 2>&1); then
+      echo "❌ ERROR: Validation command failed" >&2
+      echo "$VALIDATION_OUTPUT" >&2
+      echo "Restoring backup..." >&2
+      mv "${STAGE_YAML}.bak" "$STAGE_YAML"
+      return 1
+    fi
+    if echo "$VALIDATION_OUTPUT" | grep -q "ERROR"; then
+      echo "❌ ERROR: Validation output contains errors" >&2
+      echo "$VALIDATION_OUTPUT" >&2
       echo "Restoring backup..." >&2
       mv "${STAGE_YAML}.bak" "$STAGE_YAML"
       return 1
