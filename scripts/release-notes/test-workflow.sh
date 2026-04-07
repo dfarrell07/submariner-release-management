@@ -70,10 +70,9 @@ echo "3. Testing prepare.sh (filtering/grouping)..."
 if bash scripts/release-notes/prepare.sh >/dev/null 2>&1; then
   echo "   ✓ Data preparation completed"
 
-  TOPIC_COUNT=$(jq '.non_cve_topics | length' /tmp/release-notes-topics.json)
-  BLOCKER_COUNT=$(jq '.statistics.non_cve_blocker' /tmp/release-notes-topics.json)
-  MAJOR_COUNT=$(jq '.statistics.non_cve_major' /tmp/release-notes-topics.json)
-  echo "   ✓ Grouped into $TOPIC_COUNT topics ($BLOCKER_COUNT Blockers, $MAJOR_COUNT Majors)"
+  CVE_COUNT=$(jq '.statistics.cve_count' /tmp/release-notes-topics.json)
+  NON_CVE_COUNT=$(jq '.statistics.non_cve_total' /tmp/release-notes-topics.json)
+  echo "   ✓ Filtered: $CVE_COUNT CVE issues, $NON_CVE_COUNT non-CVE issues"
 else
   echo "   ✗ FAILED: prepare.sh failed"
   exit 1

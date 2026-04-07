@@ -97,24 +97,16 @@ jq '
 (
   [{
     issues: $filtered_non_cve | map({
-      issue_key: .issue_key,
-      priority: .priority,
-      status: .status,
-      summary: .summary
+      issue_key: .issue_key
     })
   }]
 ) as $non_cve_topics |
 
-# Calculate statistics (single pass using group_by)
+# Calculate statistics
 (
-  ($filtered_non_cve | group_by(.priority) | map({key: .[0].priority, value: length}) | from_entries) as $priority_counts |
-  ($filtered_cve | length) as $cve_count |
   {
-    cve_count: $cve_count,
-    non_cve_total: ($filtered_non_cve | length),
-    non_cve_blocker: ($priority_counts.Blocker // 0),
-    non_cve_critical: ($priority_counts.Critical // 0),
-    non_cve_major: ($priority_counts.Major // 0)
+    cve_count: ($filtered_cve | length),
+    non_cve_total: ($filtered_non_cve | length)
   }
 ) as $statistics |
 
@@ -150,9 +142,6 @@ jq -r '
 "Summary:",
 "  CVE topics: \(.cve_topics | length)",
 "  Non-CVE issues: \(.statistics.non_cve_total)",
-"    Blockers: \(.statistics.non_cve_blocker)",
-"    Criticals: \(.statistics.non_cve_critical)",
-"    Majors: \(.statistics.non_cve_major)",
 "",
 "Recommendation:",
 "  Release type: \(.recommendation.release_type)",
