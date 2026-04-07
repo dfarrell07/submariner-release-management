@@ -2,80 +2,83 @@
 
 You are reviewing whether Jira issue ${ISSUE_KEY} belongs in the
 Submariner ${VERSION} release notes. These are Submariner component
-releases, not ACM releases — only issues about Submariner components
+releases, not ACM releases — only issues with actual Submariner fixes
 belong here.
-
-The issue was found by a JQL text search for "submariner", "lighthouse",
-"subctl", "nettest". This catches many false positives — ACM console QE
-tasks, CNV pipeline work, and other ACM issues that mention Submariner
-somewhere in their description but are not about Submariner code.
 
 ## Step 1: Look up the issue
 
 ```bash
-acli jira workitem view ${ISSUE_KEY} --fields "summary,status,resolution,components,labels,fixVersions,description" --json </dev/null
+acli jira workitem view ${ISSUE_KEY} --fields "summary,status,resolution,components,labels,fixVersions,issuelinks,description" --json </dev/null
 ```
 
-## Step 2: Check the Jira component field
+## Step 2: Check the component field
 
-This is the most reliable check. The Jira "components" field tells you
-which team owns the issue.
+The Jira "components" field tells you which team owns the issue.
 
-**Submariner component — check further in Step 3:**
+**Submariner — continue to Step 3:**
 
-- "Multicluster Networking" — this is the Jira component for Submariner
+- "Multicluster Networking"
 
-**Documentation — check further in Step 3:**
+**Documentation — continue to Step 3:**
 
-- "Documentation" — may be Submariner docs, check summary/description
+- "Documentation" (only if summary/description is about Submariner)
 
 **NOT Submariner — REMOVE immediately:**
 
-- "Console" — ACM web console UI team
-- "Container Native Virtualization" — CNV/KubeVirt team
-- "PICS" — QE performance/integration testing team
-- "Installer" — ACM installer team
-- "Observability" — ACM observability team
-- "Release Management" — ACM release process
-- "QE" — QE automation team
-- Any other non-Submariner ACM component
+- "Console", "Container Native Virtualization", "PICS", "Installer",
+  "Observability", "Release Management", "QE", or any other component
 
-If the component is clearly not Submariner, REMOVE without further
-checks. Most false positives (~60%) are caught here.
+These are ACM teams whose issues mention "submariner" in the description
+(e.g., QE Azure test setup that deploys Submariner, or PICS regression
+tests). They are not Submariner code changes. No further checks needed.
 
-## Step 3: Check for substance
+## Step 3: Verify the issue has substance
 
-For issues with component "Multicluster Networking" or "Documentation",
-check whether this is an actual fix vs a process/tracking task.
+For Multicluster Networking and Documentation issues, check whether
+there is an actual fix — many Jiras are process tasks or unfixed bugs.
 
-**REMOVE if the summary indicates a process task:**
+### 3a. Check status and links
 
-- "Support Matrices" with "Review" — review task, no code change
-- "Doc audit" or "REMOVE old known issues" — doc housekeeping task
-**KEEP if:**
+**Status "New" or no activity:** If the status is "New" and the issue
+has no linked PRs, commits, or downstream trackers, it likely has no
+fix yet. REMOVE.
 
-- It describes a bug fix, feature, enhancement, or user-facing doc fix
-- It is a real Submariner documentation change (port requirements,
-  cloud-prepare annotations, gateway configuration, etc.)
-- You are not sure — err on inclusion
+**DFBUGS links:** Check the issue's links for DFBUGS tracker issues.
+A DFBUGS link with status "MODIFIED" or "ON_QA" is strong evidence
+that a downstream fix exists:
 
-## Step 4: If still unclear, search for evidence of a fix
+```bash
+# If you see a DFBUGS-XXXX link, check its status:
+acli jira workitem view DFBUGS-XXXX --fields "status" --json </dev/null
+```
 
-Many Jira issues have sparse information. ACM Jiras rarely link to
-GitHub PRs, and upstream commits don't reference ACM issue keys. To
-verify a fix exists, search using keywords from the summary.
+**Cross-squad issues:** If the issue has multiple components (e.g.,
+"Multicluster Networking" + "Observability" + "QE"), the fix may be
+in the addon repo (built separately), not in Submariner core. Check
+the linked PRs to see which repo was changed.
 
-**Search GitHub PRs (issue key — sometimes works):**
+### 3b. Check for process/tracking issues
+
+REMOVE if the summary indicates a process task with no code fix:
+
+- "Support Matrices" with "Review" — review checklist, no code
+- "Doc audit" or "REMOVE old known issues" — doc cleanup task
+- "CLONE -" prefix with no additional work — cloned but not acted on
+
+### 3c. Search for the actual fix
+
+Most ACM Jiras have sparse info — no linked PRs, no commit references.
+Search for evidence that a fix exists.
+
+**Search GitHub PRs:**
 
 ```bash
 gh search prs "${ISSUE_KEY}" --owner submariner-io --json title,url,repository --limit 5
 gh search prs "${ISSUE_KEY}" --owner stolostron --json title,url,repository --limit 5
 ```
 
-**Search local git history by keywords from the issue summary:**
-
-Extract 2-3 distinctive keywords from the summary, then search the
-relevant upstream repo on the release branch:
+**Search git history by keywords from the summary.** Extract 1-2
+distinctive words from the issue summary and search the release branch:
 
 ```bash
 # Submariner core (gateway, globalnet, route-agent):
@@ -90,34 +93,41 @@ git log origin/release-${VERSION_MAJOR_MINOR} --oneline --grep="<keyword>" | hea
 cd ~/go/src/submariner-io/lighthouse
 git log origin/release-${VERSION_MAJOR_MINOR} --oneline --grep="<keyword>" | head -5
 
-# Other repos: shipyard (nettest), subctl, cloud-prepare, admiral
+# Other repos: shipyard, subctl, cloud-prepare, admiral
 ```
 
-Replace `<keyword>` with terms from the issue summary (e.g., for
-"connection degraded" try `--grep="connection"`, for "cpe labels"
-try `--grep="cpe"`).
+For example: issue "connection degraded" → search `--grep="connect"`.
+Issue "cpe labels" → search `--grep="cpe"` or `--grep="CPE"`.
 
-**If you find matching commits:** the fix likely exists, KEEP.
-**If you find nothing:** the issue may not have a code fix for this
-version. But still KEEP if the summary clearly describes a Submariner
-change — the commit may just use different wording.
+**For Documentation issues, search the docs repo:**
 
-## Step 5: Decision
+```bash
+gh search prs "${ISSUE_KEY}" --repo stolostron/rhacm-docs --json title,url --limit 5
+```
 
-Do NOT evaluate "importance" or "notability." A minor but real
-Submariner fix belongs just as much as a major feature.
+### 3d. Make the call
 
-If the issue PASSES all checks:
+- If you found commits, PRs, or DFBUGS trackers: **KEEP**
+- If the issue clearly describes a Submariner bug/feature even without
+  linked evidence: **KEEP** (the fix may use different wording)
+- If you found nothing and the issue looks like a task with no code
+  change: **REMOVE**
+- If uncertain: **KEEP** — err on inclusion
+
+## Step 4: Decision
+
+Do NOT evaluate "importance" or "notability." A minor Submariner fix
+belongs just as much as a major feature.
+
+If keeping:
 
 - Print exactly: `KEEP: <one-line reason>`
 - Do nothing else.
 
-If the issue FAILS any check:
+If removing:
 
 - Remove it from the YAML and commit (see below).
 - Print exactly: `REMOVE: <one-line reason>`
-
-If you are uncertain, KEEP the issue.
 
 ## How to remove an issue
 
@@ -127,6 +137,6 @@ yq eval '.' "${STAGE_YAML}" > /dev/null
 git add "${STAGE_YAML}"
 git commit -s -m "Remove ${ISSUE_KEY} from release notes: <reason>
 
-<2-3 sentence justification citing the component field, summary, or
-other evidence that led to removal.>"
+<2-3 sentence justification citing component, status, or lack of
+evidence of a Submariner code change.>"
 ```
