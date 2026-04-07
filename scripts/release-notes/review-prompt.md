@@ -53,9 +53,6 @@ check whether this is an actual fix vs a process/tracking task.
 - "Release Branch Cut" or "Branch Cut" — release process tracking
 - "Support Matrices" with "Review" — review task, no code change
 - "Doc audit" or "REMOVE old known issues" — doc housekeeping task
-- "Konflux compliance failure" with label "component:submariner-addon-*"
-  — submariner-addon is built separately, not part of these releases
-
 **KEEP if:**
 
 - It describes a bug fix, feature, enhancement, or user-facing doc fix
