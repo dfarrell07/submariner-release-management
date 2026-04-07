@@ -86,16 +86,10 @@ jq '
 (
   $filtered_cve | group_by(.cve_key) | map({
     cve_key: .[0].cve_key,
-    issue_count: length,
     issues: map({
       issue_key: .issue_key,
       component: .component_mapped
-    }),
-    summary: (
-      .[0].cve_key + " affects " +
-      (map(.component_mapped) | join(", "))
-    ),
-    auto_include: true
+    })
   })
 ) as $cve_topics |
 
