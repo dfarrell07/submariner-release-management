@@ -34,9 +34,8 @@ banner "Filter and Group Release Notes Data"
 #      - Invalid resolutions (Won't Do, Won't Fix, Duplicate, Cannot Reproduce)
 #      - Resolution date (Z-streams: exclude issues resolved before last publish)
 #   2. Group CVEs by CVE key (multiple issues can fix same CVE)
-#   3. Categorize non-CVEs by pattern (connectivity, performance, features, bugs)
-#   4. Calculate statistics (counts by priority)
-#   5. Generate recommendation (RHSA if CVEs, else RHBA/RHEA)
+#   3. Calculate statistics (CVE and non-CVE counts)
+#   4. Generate recommendation (RHSA if CVEs, else RHBA)
 
 jq '
 # Extract metadata
