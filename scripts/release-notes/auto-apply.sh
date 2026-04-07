@@ -39,10 +39,12 @@ extract_and_validate_metadata "$DATA_JSON"
 
 echo "Building releaseNotes YAML section..."
 
-RELEASE_TYPE=$(jq -r '.recommendation.release_type' "$TOPICS_JSON")
-
-read -r CVE_COUNT CVE_ISSUE_KEYS < <(jq -r '[.cve_topics[].issues[].issue_key] | unique | "\(length) \(join(" "))"' "$TOPICS_JSON")
-read -r NON_CVE_COUNT NON_CVE_ISSUE_KEYS < <(jq -r '[.non_cve_topics[].issues[].issue_key] | unique | "\(length) \(join(" "))"' "$TOPICS_JSON")
+read -r RELEASE_TYPE CVE_COUNT CVE_ISSUE_KEYS NON_CVE_COUNT NON_CVE_ISSUE_KEYS < <(jq -r '
+  .recommendation.release_type as $type |
+  ([.cve_topics[].issues[].issue_key] | unique) as $cve_keys |
+  ([.non_cve_topics[].issues[].issue_key] | unique) as $non_cve_keys |
+  "\($type) \($cve_keys | length) \($cve_keys | join(" ")) \($non_cve_keys | length) \($non_cve_keys | join(" "))"
+' "$TOPICS_JSON")
 
 echo "Auto-including ALL filtered issues:"
 echo "  CVE issues: $CVE_COUNT"
