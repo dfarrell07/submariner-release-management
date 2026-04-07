@@ -126,11 +126,6 @@ jq '
       if $statistics.cve_count > 0 then "CVEs present (RHSA required)"
       else "No CVEs (RHBA for bug fixes or RHEA for enhancements)"
       end
-    ),
-    suggested_non_cve_issues: (
-      $filtered_non_cve |
-      map(select(.priority | IN("Blocker", "Critical", "Major"))) |
-      map(.issue_key)
     )
   }
 ) as $recommendation |
@@ -154,14 +149,12 @@ echo "✓ Data prepared: $OUTPUT_JSON"
 jq -r '
 "Summary:",
 "  CVE topics: \(.cve_topics | length)",
-"  Non-CVE topics: \(.non_cve_topics | length)",
-"  Total non-CVE issues: \(.statistics.non_cve_total)",
-"  Blockers: \(.statistics.non_cve_blocker)",
-"  Criticals: \(.statistics.non_cve_critical)",
-"  Majors: \(.statistics.non_cve_major)",
+"  Non-CVE issues: \(.statistics.non_cve_total)",
+"    Blockers: \(.statistics.non_cve_blocker)",
+"    Criticals: \(.statistics.non_cve_critical)",
+"    Majors: \(.statistics.non_cve_major)",
 "",
 "Recommendation:",
 "  Release type: \(.recommendation.release_type)",
-"  Reason: \(.recommendation.reason)",
-"  Suggested issues: \(.recommendation.suggested_non_cve_issues | length)"
+"  Reason: \(.recommendation.reason)"
 ' "$OUTPUT_JSON"
