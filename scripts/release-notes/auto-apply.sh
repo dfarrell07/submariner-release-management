@@ -58,7 +58,7 @@ if [[ "$CVE_COUNT" -gt 0 ]]; then
     .cve_topics[] |
     .cve_key as $cve_key |
     (.issues | length) as $issue_count |
-    (.issues | map(.component)) as $components |
+    (.issues | map(.component) | unique) as $components |
     if $issue_count == 1 then
       "        # \($cve_key): Verified absent in Clair report\n"
     else

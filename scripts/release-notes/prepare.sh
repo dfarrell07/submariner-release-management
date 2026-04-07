@@ -56,7 +56,6 @@ jq '
       # Exclude invalid resolutions
       (.resolution | IN($invalid_resolutions[]) | not) and
       # For Z-streams: exclude issues resolved before last published release
-      # (these were likely fixed in pre-Konflux releases with no prod YAMLs)
       (if ($meta.last_published_date != "" and .resolved != "")
        then (.resolved >= $meta.last_published_date)
        else true
@@ -72,7 +71,6 @@ jq '
       # Exclude existing issues (in prod releases)
       (.issue_key | IN($existing[]) | not) and
       # For Z-streams: exclude issues resolved before last published release
-      # (these were likely fixed in pre-Konflux releases with no prod YAMLs)
       (if ($meta.last_published_date != "" and .resolved != "")
        then (.resolved >= $meta.last_published_date)
        else true
