@@ -119,21 +119,21 @@ PROD_DIR="$GIT_ROOT/releases/$VERSION_MAJOR_MINOR/prod"
 
 echo "Scanning $PROD_DIR/*.yaml for published issues..."
 
-# Use yq to properly parse YAML and extract issue IDs from prod releases only
-# Rationale: Only prod releases are actually published to registry.redhat.io
-# Stage releases are attempts that may never get applied
+# Extract issue IDs from prod releases only (prod releases are published to registry.redhat.io)
 EXISTING_ISSUES_JSON="[]"
 if [[ -d "$PROD_DIR" ]]; then
-  # Find all prod YAML files and extract issue IDs with yq
-  EXISTING_ISSUES=$(find "$PROD_DIR" -name "*.yaml" -type f -exec sh -c '
-    yq eval ".spec.data.releaseNotes.issues.fixed[].id" "$1" 2>/dev/null || true
-  ' _ {} \; | sort -u || echo "")
+  EXISTING_ISSUES=$(find "$PROD_DIR" -name "*.yaml" -type f -print0 | \
+    xargs -0 yq eval ".spec.data.releaseNotes.issues.fixed[].id" 2>/dev/null | \
+    sort -u || echo "")
   if [[ -n "$EXISTING_ISSUES" ]]; then
     EXISTING_ISSUES_JSON=$(jq -Rs 'split("\n") | map(select(length > 0))' <<< "$EXISTING_ISSUES")
     echo "Found $(jq 'length' <<< "$EXISTING_ISSUES_JSON") published issues (from prod releases)"
+  else
+    echo "No published issues found (clean slate for $VERSION_MAJOR_MINOR)"
   fi
+else
+  echo "No published issues found (clean slate for $VERSION_MAJOR_MINOR)"
 fi
-[[ "$EXISTING_ISSUES_JSON" == "[]" ]] && echo "No published issues found (clean slate for $VERSION_MAJOR_MINOR)"
 
 # ============================================================================
 # Get Last Published Release Info (Metadata Only)
@@ -232,7 +232,7 @@ else
     [[ "$COMPONENT_MAPPED" == "EXCLUDE" || "$COMPONENT_MAPPED" == "UNKNOWN" ]] && continue
 
     RESOLVED=$(jq -r '(.fields.resolutiondate // "")[:10]' <<< "$ISSUE_JSON")
-    CVE_DATA_LINES+=("$(jq -n --arg ik "$KEY" --arg ck "$CVE_KEY" --arg ps "$PSCOMPONENT" --arg cm "$COMPONENT_MAPPED" --arg rd "$RESOLVED" '{issue_key:$ik,cve_key:$ck,pscomponent:$ps,component_mapped:$cm,resolved:$rd}')")
+    CVE_DATA_LINES+=("$(jq -n --arg ik "$KEY" --arg ck "$CVE_KEY" --arg cm "$COMPONENT_MAPPED" --arg rd "$RESOLVED" '{issue_key:$ik,cve_key:$ck,component_mapped:$cm,resolved:$rd}')")
   done
 
   CVE_ISSUES_JSON=$(printf '%s\n' "${CVE_DATA_LINES[@]}" | jq -s '.')
@@ -265,7 +265,7 @@ else
   for KEY in $NON_CVE_KEYS; do
     [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
-    ISSUE_JSON=$(view_jira "$KEY" --fields "priority,status,created,updated,resolutiondate,summary,resolution") || {
+    ISSUE_JSON=$(view_jira "$KEY" --fields "resolutiondate,resolution") || {
       echo "⚠️  $KEY: Failed to fetch details, skipping" >&2
       continue
     }
@@ -273,12 +273,7 @@ else
     NON_CVE_DATA_LINES+=("$(jq -c --arg ik "$KEY" '
       {
         issue_key: $ik,
-        priority: (.fields.priority.name // "Unknown"),
-        status: (.fields.status.name // "Unknown"),
-        created: ((.fields.created // "1970-01-01")[:10]),
-        updated: ((.fields.updated // "1970-01-01")[:10]),
         resolved: ((.fields.resolutiondate // "")[:10]),
-        summary: (.fields.summary // ""),
         resolution: (.fields.resolution.name // "Unresolved")
       }
     ' <<< "$ISSUE_JSON")")
