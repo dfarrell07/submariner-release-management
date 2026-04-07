@@ -13,6 +13,7 @@ export ISSUE_KEY="$1"
 export VERSION="$2"
 export STAGE_YAML="$3"
 export ACM_VERSION="$4"
+export VERSION_MAJOR_MINOR="${VERSION%.*}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_TEMPLATE="$SCRIPT_DIR/review-prompt.md"
