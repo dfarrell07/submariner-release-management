@@ -58,9 +58,9 @@ if [[ "$CVE_COUNT" -gt 0 ]]; then
     (.issues | length) as $issue_count |
     (.issues | map(.component) | unique) as $components |
     if $issue_count == 1 then
-      "        # \($cve_key): Verified absent in Clair report\n"
+      "        # \($cve_key)\n"
     else
-      "        # \($cve_key) (\($issue_count) issues): Verified absent in Clair reports\n"
+      "        # \($cve_key) (\($issue_count) issues)\n"
     end +
     ($components | map("        - key: \($cve_key)\n          component: \(.)") | join("\n"))
   ' "$TOPICS_JSON")
