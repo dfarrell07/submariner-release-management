@@ -45,6 +45,8 @@ jq '
 .existing_issues as $existing |
 
 # Define invalid resolutions to exclude
+# NOTE: "Unresolved" is intentionally NOT excluded - release is what resolves issues,
+# and Jira hygiene is not great at moving issues to testing/QE status
 ["Won\u0027t Do", "Won\u0027t Fix", "Duplicate", "Cannot Reproduce"] as $invalid_resolutions |
 
 # Filter non-CVE issues
@@ -53,7 +55,7 @@ jq '
     select(
       # Exclude existing issues (in prod releases)
       (.issue_key | IN($existing[]) | not) and
-      # Exclude invalid resolutions
+      # Exclude invalid resolutions (but allow Unresolved - see NOTE above)
       (.resolution | IN($invalid_resolutions[]) | not) and
       # For Z-streams: exclude issues resolved before last published release
       (if ($meta.last_published_date != "" and .resolved != "")
