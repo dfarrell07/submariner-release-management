@@ -1,5 +1,5 @@
 #!/bin/bash
-# Phase 4: Apply Claude's release notes decisions to stage YAML
+# Phase 3 (skill path): Apply Claude's release notes decisions to stage YAML
 # Input: /tmp/release-notes-decisions.json, /tmp/release-notes-data.json
 # Output: Updated stage YAML + git commit
 set -euo pipefail
@@ -54,10 +54,7 @@ if [[ "$CVE_COUNT" -gt 0 ]]; then
       issue_keys: map(.issue_key) | join(", "),
       components: map(.component_mapped)
     }) | .[] | .cve_key as $cve_key |
-    "        # \($cve_key) (\(.issue_keys)): FIXED\n" +
-    "        #   Test: command to verify fix\n" +
-    "        #   Output: expected output showing fixed version\n" +
-    "        #   Required: minimum version needed\n" +
+    "        # \($cve_key) (\(.issue_keys))\n" +
     (.components | map("        - key: \($cve_key)\n          component: \(.)") | join("\n"))
   ' "$DATA_JSON")
 fi
