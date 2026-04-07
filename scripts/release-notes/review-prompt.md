@@ -1,75 +1,88 @@
 # Review Release Notes Issue: ${ISSUE_KEY}
 
 You are reviewing whether Jira issue ${ISSUE_KEY} belongs in the
-Submariner ${VERSION} release notes.
+Submariner ${VERSION} release notes. These are Submariner releases,
+not ACM releases — only issues about Submariner components belong.
 
-The issue was found by a JQL text search matching:
-  (text ~ submariner OR text ~ lighthouse OR text ~ subctl OR text ~ nettest)
-
-This text search can produce false positives. Your job is to determine
-whether this issue genuinely belongs.
+The issue was found by a JQL text search for keywords like "submariner",
+"lighthouse", "subctl", "nettest". This catches many false positives —
+issues about the ACM console, QE testing, or other ACM components that
+merely mention Submariner somewhere in their description.
 
 ## Step 1: Look up the issue
 
-Run this command to get the issue details:
-
 ```bash
-acli jira workitem view ${ISSUE_KEY} --json </dev/null
+acli jira workitem view ${ISSUE_KEY} --fields "summary,status,resolution,components,labels,fixVersions,description" --json </dev/null
 ```
 
-Read the summary, description, status, resolution, component, and labels.
+## Step 2: Check the component field (most important check)
 
-## Step 2: Evaluate against criteria
+The Jira component field is the strongest signal.
 
-The issue MUST pass ALL of the following checks to stay in release notes.
-Fail ANY one and it should be removed.
+**Submariner components (KEEP):**
 
-### Check 1: Submariner relevance
+- "Multicluster Networking" — this is the Jira component for Submariner
+- "Documentation" — if the summary/description is about Submariner docs
 
-Does this issue fix a bug or add a feature in Submariner, Lighthouse,
-subctl, nettest, or the submariner-operator?
+**NOT Submariner (REMOVE):**
 
-Look at the component field, labels, and description. If the issue is
-about the ACM console, ACM policy, governance, observability, or another
-non-Submariner component that merely mentions Submariner in passing,
-it does NOT belong.
+- "Console" — ACM web console UI
+- "Container Native Virtualization" — CNV/KubeVirt
+- "PICS" — QE performance/integration testing
+- "Installer" — ACM installer
+- "Observability" — ACM observability
+- "Release Management" — ACM release process
+- "QE" — QE automation
+- Any other non-Submariner ACM component
 
-Key signals it does NOT belong:
+If the component is clearly not Submariner, REMOVE. No further checks
+needed.
 
-- Component is not Submariner/Lighthouse/SubmarinerAddon
-- Description only mentions Submariner as one of many affected products
-- The fix is in ACM UI/console code, not Submariner code
-- Labels like "SubmarinerAddon" may belong if the fix is in addon code
+**Note:** submariner-addon is built separately in ACM/MCE — addon-only
+issues do not belong in these Submariner release notes.
 
-### Check 2: Resolution
+## Step 3: Check substance (for Submariner-component issues only)
 
-Is the resolution acceptable?
+If the component IS "Multicluster Networking" or Submariner docs, check
+whether this is an actual fix or just a process/tracking issue.
 
-- "Done", "Fixed", "Errata" = KEEP
-- "Unresolved" = KEEP (the release itself resolves it, Jira hygiene is imperfect)
-- "Won't Do", "Won't Fix", "Duplicate", "Cannot Reproduce" = REMOVE
+**REMOVE if:**
 
-Note: the filter pipeline already excludes most invalid resolutions,
-but verify in case of data inconsistency.
+- Summary contains "Release Branch Cut" or "Branch Cut" — these are
+  release process tracking issues, not code fixes
+- Summary contains "Support Matrices" or "Review" with no actual fix
+- It is an epic or umbrella tracking issue with no code change itself
 
-### Check 3: Substance
+**KEEP if:**
 
-Does the issue describe an actual code fix, bug fix, feature, or
-enhancement with user-facing impact?
+- It describes an actual bug fix, feature, or enhancement
+- It is a documentation fix for Submariner
+- You are not sure — err on the side of inclusion
 
-Remove if the issue is purely:
+## Step 4: If unclear, check GitHub
 
-- An epic or tracking umbrella issue with no fix itself
-- A test-only or CI-only change with no user-facing impact
-- A duplicate tracking entry for work captured in another issue
+If the Jira issue has sparse info and you cannot determine whether there
+is an actual Submariner code change, search GitHub:
 
-### What NOT to evaluate
+```bash
+# Search for PRs referencing this issue in Submariner upstream repos
+gh search prs "${ISSUE_KEY}" --owner submariner-io --json title,url,repository --limit 5
 
-Do NOT evaluate "importance" or "notability." A minor but real bug fix
-belongs just as much as a major feature. The goal is factual correctness,
-not editorial judgment.
+# Search downstream repos
+gh search prs "${ISSUE_KEY}" --owner stolostron --json title,url,repository --limit 5
+```
 
-## Step 3: Decision
+If you find PRs in submariner-io repos (submariner, submariner-operator,
+lighthouse, shipyard, subctl, cloud-prepare, admiral) or in
+stolostron/submariner-addon, the issue likely belongs. If PRs are only
+in non-Submariner repos (rhacm-docs, console, etc.), evaluate whether
+the change is Submariner-specific.
+
+## Step 5: Decision
+
+Do NOT evaluate "importance" or "notability." A minor but real
+Submariner fix belongs just as much as a major feature. The goal is
+factual correctness, not editorial judgment.
 
 If the issue PASSES all checks:
 
@@ -81,11 +94,9 @@ If the issue FAILS any check:
 - Remove it from the YAML and commit (see below).
 - Print exactly: `REMOVE: <one-line reason>`
 
-If you are uncertain, KEEP the issue. Err on the side of inclusion.
+If you are uncertain, KEEP the issue.
 
 ## How to remove an issue
-
-If removing, run these commands:
 
 ```bash
 # Remove the issue entry from YAML
@@ -96,11 +107,8 @@ yq eval '.' "${STAGE_YAML}" > /dev/null
 
 # Commit with justification
 git add "${STAGE_YAML}"
-git commit -s -m "Remove ${ISSUE_KEY} from release notes: <failed check>
+git commit -s -m "Remove ${ISSUE_KEY} from release notes: <reason>
 
-<2-3 sentence justification based on what you found in the Jira issue.
-Cite the specific field values that led to removal.>"
+<2-3 sentence justification citing the component field, summary, or
+other evidence that led to removal.>"
 ```
-
-Replace `<failed check>` with a short reason like "not Submariner-related"
-or "tracking epic with no fix" or "duplicate of ACM-XXXXX".
