@@ -52,7 +52,7 @@ if [[ "$CVE_COUNT" -gt 0 ]]; then
     .cve_issues | group_by(.cve_key) | map({
       cve_key: .[0].cve_key,
       issue_keys: map(.issue_key) | join(", "),
-      components: map(.component_mapped)
+      components: (map(.component_mapped) | unique)
     }) | .[] | .cve_key as $cve_key |
     "        # \($cve_key) (\(.issue_keys))\n" +
     (.components | map("        - key: \($cve_key)\n          component: \(.)") | join("\n"))
