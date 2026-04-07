@@ -119,14 +119,7 @@ jq '
       issue_key: .issue_key,
       priority: .priority,
       status: .status,
-      summary: .summary,
-      notable_reason: (
-        if .priority == "Blocker" then "Blocker severity"
-        elif .priority == "Major" then "Major priority"
-        elif (.summary | test("customer|user-facing|production"; "i")) then "Customer-facing"
-        else "Standard fix"
-        end
-      )
+      summary: .summary
     })
   })
 ) as $non_cve_topics |
