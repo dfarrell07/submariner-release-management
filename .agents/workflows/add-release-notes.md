@@ -4,7 +4,7 @@
 
 ## Process
 
-Automated 3-phase workflow: query Jira, filter, auto-apply.
+Automated 4-phase workflow: query Jira, filter, auto-apply, then per-issue agent review.
 
 **Submariner ↔ ACM:** 0.X → 2.(X-7) (e.g., 0.20 → 2.13, 0.21 → 2.14)
 
@@ -21,6 +21,9 @@ acli jira auth status  # Verify authenticated
 ```bash
 make add-release-notes VERSION=0.22.1                    # Auto-find stage YAML
 make add-release-notes VERSION=0.22.1 STAGE_YAML=...     # Specific YAML
+
+# Then review each issue with per-issue agents:
+make review-release-notes VERSION=0.22.1
 ```
 
 ### How it works
@@ -44,11 +47,21 @@ make add-release-notes VERSION=0.22.1 STAGE_YAML=...     # Specific YAML
 - Auto-applies ALL filtered issues
 - Validates, commits
 
+**Phase 4 - Per-issue review** (`scripts/release-notes/review.sh`):
+
+- Spawns one Claude agent per non-CVE issue (CVEs always kept)
+- Each agent looks up the Jira issue and checks:
+  - Is it actually about Submariner? (JQL text filter can have false positives)
+  - Is the resolution valid?
+  - Is there substance (actual fix vs tracking epic)?
+- If an issue fails review, the agent removes it and commits with justification
+- Each removal is a separate commit, easily revertable with `git revert`
+
 ### After running
 
 ```bash
-git show              # Review
-git commit --amend    # Remove irrelevant
+git log --oneline           # Review all commits (auto-apply + any removals)
+git revert <hash>           # Revert any incorrect removal
 git push
 ```
 
@@ -64,7 +77,7 @@ See `map_component_name()` in `scripts/lib/release-notes-common.sh` for full map
 
 ## Done When
 
-Stage YAML committed with release notes.
+Stage YAML committed with release notes, per-issue review complete.
 
 ```bash
 git log --oneline -1 | grep "release notes"
