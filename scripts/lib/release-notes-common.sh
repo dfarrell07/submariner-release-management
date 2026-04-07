@@ -359,13 +359,13 @@ build_issues_fixed_yaml() {
 
   if [[ "$CVE_COUNT" -gt 0 ]]; then
     printf '          # CVE Issues (%s):\n' "$CVE_COUNT"
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086  # Intentional word splitting: pass each issue key as separate arg
     format_issues $CVE_ISSUE_KEYS
   fi
 
   if [[ "$NON_CVE_COUNT" -gt 0 ]]; then
     printf '          # Non-CVE Issues (%s):\n' "$NON_CVE_COUNT"
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086  # Intentional word splitting: pass each issue key as separate arg
     format_issues $NON_CVE_ISSUE_KEYS
   fi
 }
