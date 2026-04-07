@@ -242,10 +242,10 @@ update_stage_yaml_data_section() {
     # Add new releaseNotes section
     echo "$RELEASE_NOTES_YAML" >> "$TMPFILE"
 
-    # Find next key at same indentation (e.g., "  releasePlan:" after "  data:")
+    # Find next key at same indentation (2 spaces - spec level)
     local NEXT_KEY_LINE
     NEXT_KEY_LINE=$(tail -n +"$((DATA_LINE + 1))" "$STAGE_YAML" | \
-      grep -n -m1 '^[[:space:]]\{0,2\}[a-zA-Z]' | cut -d: -f1 || true)
+      grep -n -m1 '^  [a-zA-Z]' | cut -d: -f1 || true)
 
     if [[ -n "$NEXT_KEY_LINE" ]]; then
       # Append everything from next key onwards (preserves releasePlan, etc.)
