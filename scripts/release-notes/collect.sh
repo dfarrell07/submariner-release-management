@@ -265,7 +265,7 @@ else
   for KEY in $NON_CVE_KEYS; do
     [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
-    ISSUE_JSON=$(view_jira "$KEY" --fields "resolutiondate,resolution,labels") || {
+    ISSUE_JSON=$(view_jira "$KEY" --fields "summary,resolutiondate,resolution,labels") || {
       echo "⚠️  $KEY: Failed to fetch details, skipping" >&2
       continue
     }
@@ -273,6 +273,12 @@ else
     # Skip submariner-addon issues (addon is built separately in ACM/MCE)
     if jq -e '[.fields.labels[]? | select(startswith("component:submariner-addon"))] | length > 0' <<< "$ISSUE_JSON" >/dev/null 2>&1; then
       echo "  $KEY: Skipping (submariner-addon, built separately)"
+      continue
+    fi
+
+    # Skip ACM branch cut tracking issues (addon process, not upstream Submariner)
+    if jq -e '.fields.summary | test("Branch Cut"; "i")' <<< "$ISSUE_JSON" >/dev/null 2>&1; then
+      echo "  $KEY: Skipping (branch cut tracking issue)"
       continue
     fi
 

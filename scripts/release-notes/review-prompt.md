@@ -50,7 +50,6 @@ check whether this is an actual fix vs a process/tracking task.
 
 **REMOVE if the summary indicates a process task:**
 
-- "Release Branch Cut" or "Branch Cut" — release process tracking
 - "Support Matrices" with "Review" — review task, no code change
 - "Doc audit" or "REMOVE old known issues" — doc housekeeping task
 **KEEP if:**
