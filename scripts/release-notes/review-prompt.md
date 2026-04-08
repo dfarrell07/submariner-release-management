@@ -2,8 +2,12 @@
 
 You are reviewing whether Jira issue ${ISSUE_KEY} belongs in the
 Submariner ${VERSION} release notes. These are Submariner component
-releases, not ACM releases — only issues with actual Submariner code
-or doc changes belong here.
+releases — only issues with actual Submariner code or doc changes
+belong here.
+
+Non-Submariner components (Console, CNV, PICS, etc.) were already
+filtered out. This issue has component "Multicluster Networking" or
+"Documentation".
 
 ## Step 1: Look up the issue
 
@@ -11,29 +15,17 @@ or doc changes belong here.
 acli jira workitem view ${ISSUE_KEY} --fields "summary,status,resolution,components,labels,fixVersions,issuelinks,description" --json </dev/null
 ```
 
-## Step 2: Check the component
+If component is "Documentation", skip to Step 5.
 
-Non-Submariner components (Console, CNV, PICS, etc.) were already
-filtered out during collection. This issue has component "Multicluster
-Networking" or "Documentation".
-
-- If "Documentation" → skip to Step 3 (Documentation).
-- If "Multicluster Networking" → continue below.
-
-## Step 2a: Verify Multicluster Networking issues
-
-Not all Multicluster Networking issues are code fixes. Check the
-following in order.
-
-### 2b. Quick removes — process tasks
+## Step 2: Quick check — process tasks
 
 REMOVE if the summary indicates a process/tracking task:
 
 - "Support Matrices" + "Review" — review checklist, no code change
-- "Doc audit" or "REMOVE old known issues" — doc cleanup
-- "CLONE -" prefix with no evidence of work done on this clone
+- "Doc audit" or "REMOVE old known issues" — doc cleanup task
+  that produced no changes (even if Closed/Done)
 
-### 2c. Check issue links
+## Step 3: Check issue links
 
 **DFBUGS links:** A linked DFBUGS issue is strong evidence of a real
 downstream fix. Check its status:
@@ -44,57 +36,40 @@ acli jira workitem view DFBUGS-XXXX --fields "status" --json </dev/null
 
 DFBUGS status "MODIFIED" or "ON_QA" = fix exists. KEEP.
 
-**Cross-squad issues:** If the issue has multiple components (e.g.,
-"Multicluster Networking" + "Observability" + "QE"), check if the
-fix is only in the addon repo (built separately). Search by keywords
-from the summary since issue keys are usually not in PR titles:
-
-```bash
-# Search by issue key first (sometimes works)
-gh search prs "${ISSUE_KEY}" --repo stolostron/submariner-addon --json title,url --limit 3
-
-# If nothing, search by keywords from the summary
-gh search prs "<keywords>" --repo stolostron/submariner-addon --json title,url --limit 3
-```
-
-If the only PR is in stolostron/submariner-addon, REMOVE — addon is
-built separately. If PRs also exist in submariner-io repos, KEEP.
-
-### 2d. Search for the actual fix
+## Step 4: Search for the actual fix
 
 Most ACM Jiras have no linked PRs and upstream commits don't reference
 ACM issue keys. You need to search by keywords.
 
 **Important:** Jira status is unreliable. An issue may show "In
 Progress" or "Unresolved" even when a fix has already been committed.
-Always search the code — trust code evidence over Jira status.
+Trust code evidence over Jira status.
 
-**GitHub PRs (by issue key — sometimes works):**
+### 4a. GitHub PRs
 
 ```bash
 gh search prs "${ISSUE_KEY}" --owner submariner-io --json title,url,repository --limit 5
 gh search prs "${ISSUE_KEY}" --owner stolostron --json title,url,repository --limit 5
 ```
 
-**Git history (by keywords — most reliable method).** Pick keywords
-from the summary, but think about what the CODE fix would be called,
-not just the bug report wording. Use `-i` for case-insensitive:
+### 4b. Git history (most reliable)
+
+Pick keywords from the summary, but think about what the CODE fix
+would be called, not just the bug report wording. Use `-i` for
+case-insensitive:
 
 ```bash
-# Submariner core (gateway, globalnet, route-agent):
 cd ~/go/src/submariner-io/submariner
 git log origin/release-${VERSION_MAJOR_MINOR} --oneline -i --grep="<keyword>" | head -5
 
-# Operator and bundle:
 cd ~/go/src/submariner-io/submariner-operator
 git log origin/release-${VERSION_MAJOR_MINOR} --oneline -i --grep="<keyword>" | head -5
 
-# Lighthouse (agent, coredns):
 cd ~/go/src/submariner-io/lighthouse
 git log origin/release-${VERSION_MAJOR_MINOR} --oneline -i --grep="<keyword>" | head -5
-
-# Other repos if relevant: shipyard, subctl, cloud-prepare, admiral
 ```
+
+Also search shipyard, subctl, cloud-prepare, or admiral if relevant.
 
 **Keyword examples** (think about what the fix touches, not the bug
 report title):
@@ -102,26 +77,30 @@ report title):
 - "HCP Ingress fails after gateway reboot" → grep "OVN", "route",
   "reconcil" (the fix is about OVN route reconciliation)
 - "connection degraded (status=connecting)" → grep "HA", "passive",
-  "graceful", "cable" (the fix is about HA gateway status)
-- "Update cpe labels" → grep "cpe", "CPE", "label"
+  "graceful" (the fix is about HA gateway status)
+- "Update cpe labels" → grep "cpe", "CPE"
 
-**Read commit messages for context.** When you find a potentially
-matching commit, read its full message to confirm it relates:
+When you find a potentially matching commit, read its full message:
 
 ```bash
 git log --format="%B" <commit-hash> | head -15
 ```
 
-### 2e. Status "New" with no evidence
+### 4c. Cross-squad issues
 
-If status is "New", resolution is "Unresolved", there are no issue
-links, AND you found no matching commits or PRs, then no work has
-been done yet. REMOVE.
+If the issue has multiple components (e.g., "Multicluster Networking",
+"Observability", "QE"), check whether the fix is in Submariner
+core repos or only in the addon repo (built separately):
 
-But if you found matching code despite "New"/"Unresolved" status,
-KEEP — the Jira just hasn't been updated.
+```bash
+gh search prs "<keywords>" --repo stolostron/submariner-addon --json title,url --limit 3
+```
 
-### 2f. Make the call
+If the fix is ONLY in stolostron/submariner-addon and you found
+nothing in submariner-io repos (4b), REMOVE — addon is built
+separately and not part of these releases.
+
+### 4d. Make the call
 
 - DFBUGS tracker with MODIFIED/ON_QA: **KEEP**
 - Matching commits or PRs in submariner-io repos: **KEEP**
@@ -132,7 +111,7 @@ KEEP — the Jira just hasn't been updated.
 - Fix only in stolostron/submariner-addon: **REMOVE**
 - Uncertain: **KEEP** — err on inclusion
 
-## Step 3: Verify Documentation issues
+## Step 5: Documentation issues
 
 For issues with component "Documentation", check if a doc PR exists:
 
@@ -144,7 +123,7 @@ gh search prs "${ISSUE_KEY}" --repo stolostron/rhacm-docs --json title,url --lim
 - Status "New", Unresolved, no PRs: **REMOVE** — doc not written yet
 - Doc audit/cleanup (not new content): **REMOVE**
 
-## Step 4: Decision
+## Step 6: Output
 
 Do NOT evaluate "importance" or "notability." A minor Submariner fix
 belongs just as much as a major feature.
