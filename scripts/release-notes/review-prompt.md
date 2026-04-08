@@ -24,8 +24,9 @@ If you need to dig deeper on a specific commit, you may run bash.
 - Cross-squad issue where the fix is ONLY in stolostron/submariner-addon
   (addon is built separately, not part of these releases) and there
   are no matching commits in submariner-io repos
-- No evidence of any fix: no DFBUGS tracker, no GitHub PRs, no
-  matching git commits, and the issue is unresolved
+- No evidence of any fix AND status is not "In Progress" or
+  "Testing" (those statuses mean active work — keep them even
+  without fix evidence, the fix may use different terminology)
 
 **KEEP if:**
 

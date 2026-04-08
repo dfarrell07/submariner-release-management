@@ -36,11 +36,12 @@ JIRA_JSON=$(acli jira workitem view "$ISSUE_KEY" \
 SUMMARY=$(jq -r '.fields.summary // ""' <<< "$JIRA_JSON")
 COMPONENTS=$(jq -r '[.fields.components[]?.name] | join(", ")' <<< "$JIRA_JSON")
 
-# Extract keywords from summary (remove stopwords, keep distinctive ones including short ones like cpe/ovn/ha)
-KEYWORDS=$(echo "$SUMMARY" | tr '[:upper:]' '[:lower:]' | \
+# Extract keywords from summary + description (remove stopwords, keep distinctive ones)
+DESCRIPTION=$(jq -r '[.fields.description | .. | .text? // empty] | join(" ")' <<< "$JIRA_JSON" 2>/dev/null)
+KEYWORDS=$(echo "$SUMMARY $DESCRIPTION" | tr '[:upper:]' '[:lower:]' | \
   sed 's/[^a-z0-9 ]/ /g' | tr ' ' '\n' | \
-  grep -vxE '.{0,2}|the|and|for|not|with|from|that|this|are|was|has|have|been|able|after|between|all|old|new|add|update|remove|review|ensure|create|issues|known|support|submariner' | \
-  sort -u | head -8)
+  grep -vxE '.{0,2}|the|and|for|not|with|from|that|this|are|was|has|have|been|able|after|between|all|old|new|add|update|remove|review|ensure|create|issues|known|support|submariner|version|release|number|selected|component|applicable|problem|description|reproducible|steps|reproduce|actual|expected|additional|info|environment|cluster|clusters|managed' | \
+  sort | uniq -c | sort -rn | awk '{print $2}' | head -10)
 
 # GitHub PR search
 GH_PRS_SUBMARINER=$(gh search prs "$ISSUE_KEY" --owner submariner-io --json title,url,repository --limit 5 2>/dev/null || echo "[]")
