@@ -1,6 +1,6 @@
 #!/bin/bash
 # Review a single Jira issue for release notes inclusion
-# Uses Claude Code to look up the issue and evaluate it
+# Pre-fetches all evidence, then asks Claude to evaluate it
 # Args: ISSUE_KEY VERSION STAGE_YAML
 set -euo pipefail
 
@@ -9,10 +9,10 @@ if [[ $# -lt 3 ]]; then
   exit 1
 fi
 
-export ISSUE_KEY="$1"
-export VERSION="$2"
-export STAGE_YAML="$3"
-export VERSION_MAJOR_MINOR="${VERSION%.*}"
+ISSUE_KEY="$1"
+VERSION="$2"
+STAGE_YAML="$3"
+VERSION_MAJOR_MINOR="${VERSION%.*}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_TEMPLATE="$SCRIPT_DIR/review-prompt.md"
@@ -22,10 +22,114 @@ if [[ ! -f "$PROMPT_TEMPLATE" ]]; then
   exit 1
 fi
 
-# Build prompt from template
-PROMPT=$(envsubst < "$PROMPT_TEMPLATE")
+# ============================================================================
+# Pre-fetch all evidence (deterministic, no LLM needed)
+# ============================================================================
 
-# Invoke Claude in non-interactive mode
+# Jira details
+JIRA_JSON=$(acli jira workitem view "$ISSUE_KEY" \
+  --fields "summary,status,resolution,components,labels,fixVersions,issuelinks,description" \
+  --json </dev/null 2>/dev/null) || JIRA_JSON="{}"
+
+SUMMARY=$(jq -r '.fields.summary // ""' <<< "$JIRA_JSON")
+COMPONENTS=$(jq -r '[.fields.components[]?.name] | join(", ")' <<< "$JIRA_JSON")
+
+# Extract keywords from summary (remove common words, keep distinctive ones)
+KEYWORDS=$(echo "$SUMMARY" | tr '[:upper:]' '[:lower:]' | \
+  sed 's/[^a-z0-9 ]/ /g' | tr ' ' '\n' | \
+  grep -vxE '.{0,3}|the|and|for|not|with|from|that|this|are|was|has|have|been|after|between|all|old|new|add|update|remove|review|ensure|create|issues|known|support' | \
+  sort -u | head -8)
+
+# GitHub PR search
+GH_PRS_SUBMARINER=$(gh search prs "$ISSUE_KEY" --owner submariner-io --json title,url,repository --limit 5 2>/dev/null || echo "[]")
+GH_PRS_STOLOSTRON=$(gh search prs "$ISSUE_KEY" --owner stolostron --json title,url,repository --limit 5 2>/dev/null || echo "[]")
+GH_PRS_DOCS=$(gh search prs "$ISSUE_KEY" --repo stolostron/rhacm-docs --json title,url --limit 5 2>/dev/null || echo "[]")
+
+# DFBUGS link check
+DFBUGS_KEY=$(jq -r '[.fields.issuelinks[]? | (.outwardIssue.key // .inwardIssue.key // "") | select(startswith("DFBUGS-"))] | first // ""' <<< "$JIRA_JSON")
+DFBUGS_STATUS=""
+if [[ -n "$DFBUGS_KEY" ]]; then
+  DFBUGS_STATUS=$(acli jira workitem view "$DFBUGS_KEY" --fields "status" --json </dev/null 2>/dev/null | jq -r '.fields.status.name // ""' 2>/dev/null || echo "")
+fi
+
+# Git log search across repos (use keywords from summary)
+GIT_EVIDENCE=""
+for REPO in submariner submariner-operator lighthouse subctl shipyard cloud-prepare; do
+  REPO_DIR="$HOME/go/src/submariner-io/$REPO"
+  [[ -d "$REPO_DIR" ]] || continue
+
+  HITS=""
+  for KW in $KEYWORDS; do
+    RESULT=$(cd "$REPO_DIR" && git log "origin/release-${VERSION_MAJOR_MINOR}" --oneline -i --grep="$KW" 2>/dev/null | head -3)
+    if [[ -n "$RESULT" ]]; then
+      HITS+="  keyword '$KW':
+$RESULT
+"
+    fi
+  done
+
+  if [[ -n "$HITS" ]]; then
+    GIT_EVIDENCE+="
+$REPO (release-${VERSION_MAJOR_MINOR}):
+$HITS"
+  fi
+done
+
+# Cross-squad addon check (if multiple components)
+ADDON_PRS="[]"
+COMP_COUNT=$(jq '[.fields.components[]?.name] | length' <<< "$JIRA_JSON")
+if [[ "$COMP_COUNT" -gt 1 ]]; then
+  # Search addon repo by keywords
+  for KW in $KEYWORDS; do
+    RESULT=$(gh search prs "$KW" --repo stolostron/submariner-addon --json title,url --limit 3 2>/dev/null || echo "[]")
+    if jq -e 'length > 0' <<< "$RESULT" >/dev/null 2>&1; then
+      ADDON_PRS="$RESULT"
+      break
+    fi
+  done
+fi
+
+# ============================================================================
+# Build prompt with pre-fetched evidence
+# ============================================================================
+
+# Export variables for envsubst
+export ISSUE_KEY VERSION STAGE_YAML VERSION_MAJOR_MINOR
+
+# Build the evidence block
+EVIDENCE="## Pre-fetched Evidence for ${ISSUE_KEY}
+
+### Jira Details
+\`\`\`json
+$(jq '{summary: .fields.summary, status: .fields.status.name, resolution: (.fields.resolution.name // "Unresolved"), components: [.fields.components[]?.name], labels: .fields.labels, fixVersions: [.fields.fixVersions[]?.name], links: [.fields.issuelinks[]? | {type: .type.name, key: (.outwardIssue.key // .inwardIssue.key), summary: (.outwardIssue.fields.summary // .inwardIssue.fields.summary // "")[:70]}], description_excerpt: ([.fields.description | .. | .text? // empty] | join(" ") | .[:500])}' <<< "$JIRA_JSON" 2>/dev/null)
+\`\`\`
+
+### DFBUGS Tracker
+$(if [[ -n "$DFBUGS_KEY" ]]; then echo "Found: $DFBUGS_KEY — status: $DFBUGS_STATUS"; else echo "None found in issue links."; fi)
+
+### GitHub PRs (by issue key)
+submariner-io: $(jq -r 'if length == 0 then "none" else [.[] | "\(.repository.name): \(.title)"] | join("; ") end' <<< "$GH_PRS_SUBMARINER")
+stolostron: $(jq -r 'if length == 0 then "none" else [.[] | "\(.repository.nameWithOwner // .repository.name): \(.title)"] | join("; ") end' <<< "$GH_PRS_STOLOSTRON")
+rhacm-docs: $(jq -r 'if length == 0 then "none" else [.[] | .title] | join("; ") end' <<< "$GH_PRS_DOCS")
+
+### Git History (keyword search on release-${VERSION_MAJOR_MINOR} branch)
+$(if [[ -n "$GIT_EVIDENCE" ]]; then echo "$GIT_EVIDENCE"; else echo "No matching commits found for keywords: $KEYWORDS"; fi)
+
+$(if [[ "$COMP_COUNT" -gt 1 ]]; then echo "### Cross-squad Addon Check
+Components: $COMPONENTS (multi-component issue)
+Addon PRs: $(jq -r 'if length == 0 then "none" else [.[] | .title] | join("; ") end' <<< "$ADDON_PRS")"; fi)
+"
+
+# Build full prompt
+PROMPT_BASE=$(envsubst < "$PROMPT_TEMPLATE")
+PROMPT="${PROMPT_BASE}
+
+${EVIDENCE}"
+
+# ============================================================================
+# Invoke Claude to evaluate the evidence
+# ============================================================================
+
 OUTPUT=$(claude -p "$PROMPT" \
   --print \
   --model sonnet \
@@ -41,6 +145,5 @@ elif echo "$OUTPUT" | grep -q "^REMOVE:"; then
   REASON=$(echo "$OUTPUT" | grep "^REMOVE:" | head -1)
   echo "  ✗ REMOVE $ISSUE_KEY - ${REASON#REMOVE: }"
 else
-  # Agent didn't output expected format — assume keep (err on inclusion)
   echo "  ? KEEP  $ISSUE_KEY - agent output unclear, keeping by default"
 fi

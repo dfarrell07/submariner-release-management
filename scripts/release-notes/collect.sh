@@ -265,7 +265,7 @@ else
   for KEY in $NON_CVE_KEYS; do
     [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
-    ISSUE_JSON=$(view_jira "$KEY" --fields "summary,resolutiondate,resolution,labels,components") || {
+    ISSUE_JSON=$(view_jira "$KEY" --fields "summary,status,resolutiondate,resolution,labels,components,issuelinks") || {
       echo "⚠️  $KEY: Failed to fetch details, skipping" >&2
       continue
     }
@@ -285,10 +285,25 @@ else
       continue
     fi
 
-    # Skip ACM branch cut tracking issues (addon process, not upstream Submariner)
-    if jq -e '.fields.summary | test("Branch Cut"; "i")' <<< "$ISSUE_JSON" >/dev/null 2>&1; then
-      echo "  $KEY: Skipping (branch cut tracking issue)"
+    # Skip process/tracking tasks that never produce code changes
+    SUMMARY=$(jq -r '.fields.summary' <<< "$ISSUE_JSON")
+    if echo "$SUMMARY" | grep -qiE "Branch Cut|Support Matri|Doc audit|REMOVE old known issues"; then
+      echo "  $KEY: Skipping (process task: $SUMMARY)"
       continue
+    fi
+
+    # Skip untouched issues: status New/Backlog + Unresolved + no issue links + no PRs.
+    # Only filter truly untouched — "In Progress" or "Testing" means active work
+    # even if the fix isn't linked to this Jira key.
+    RESOLUTION=$(jq -r '.fields.resolution.name // "Unresolved"' <<< "$ISSUE_JSON")
+    STATUS=$(jq -r '.fields.status.name' <<< "$ISSUE_JSON")
+    LINK_COUNT=$(jq '[.fields.issuelinks[]? | select(.type.name != "Cloners")] | length' <<< "$ISSUE_JSON")
+    if [[ "$RESOLUTION" == "Unresolved" && "$LINK_COUNT" -eq 0 ]] && echo "$STATUS" | grep -qiE "^(New|Backlog|To Do)$"; then
+      if ! gh search prs "$KEY" --owner submariner-io --json url --limit 1 2>/dev/null | jq -e 'length > 0' >/dev/null 2>&1 && \
+         ! gh search prs "$KEY" --owner stolostron --json url --limit 1 2>/dev/null | jq -e 'length > 0' >/dev/null 2>&1; then
+        echo "  $KEY: Skipping ($STATUS, unresolved, no links, no PRs)"
+        continue
+      fi
     fi
 
     NON_CVE_DATA_LINES+=("$(jq -c --arg ik "$KEY" '
