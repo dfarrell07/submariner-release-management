@@ -111,7 +111,7 @@ separately and not part of these releases.
 - Matching commits or PRs in submariner-io repos: **KEEP**
 - Issue describes a Submariner bug even without linked evidence
   (fix may use different wording): **KEEP**
-- Status "New" with no links and no matching code: **REMOVE**
+- Unresolved with no links and no matching code: **REMOVE**
 - Process/tracking task with no code change: **REMOVE**
 - Fix only in stolostron/submariner-addon: **REMOVE**
 - Uncertain: **KEEP** — err on inclusion
@@ -125,7 +125,7 @@ gh search prs "${ISSUE_KEY}" --repo stolostron/rhacm-docs --json title,url --lim
 ```
 
 - PRs found in rhacm-docs about Submariner topics: **KEEP**
-- Status "New", Unresolved, no PRs: **REMOVE** — doc not written yet
+- Unresolved and no PRs found: **REMOVE** — doc not written yet
 - Doc audit/cleanup (not new content): **REMOVE**
 
 ## Step 6: Output
