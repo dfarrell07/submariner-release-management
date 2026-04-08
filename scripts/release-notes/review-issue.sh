@@ -171,7 +171,6 @@ ${EVIDENCE}"
 OUTPUT=$(claude -p "$PROMPT" \
   --print \
   --model sonnet \
-  --allowedTools "Bash" \
   --dangerously-skip-permissions \
   2>&1) || true
 
@@ -180,6 +179,12 @@ OUTPUT=$(claude -p "$PROMPT" \
 if echo "$OUTPUT" | grep -qiE "^\*{0,2}REMOVE"; then
   REASON=$(echo "$OUTPUT" | grep -oiE "REMOVE:?\*{0,2} .*" | tail -1 | sed 's/^[*]*REMOVE:*[*]* *//')
   echo "  ✗ REMOVE $ISSUE_KEY - $REASON"
+
+  # Script handles YAML modification (not agent — agent has no tool access)
+  yq eval -i "del(.spec.data.releaseNotes.issues.fixed[] | select(.id == \"$ISSUE_KEY\"))" "$STAGE_YAML"
+  git add "$STAGE_YAML"
+  git commit -s -m "Remove $ISSUE_KEY from release notes: $REASON" || true
+
 elif echo "$OUTPUT" | grep -qiE "KEEP:"; then
   REASON=$(echo "$OUTPUT" | grep -oiE "KEEP:?\*{0,2} .*" | tail -1 | sed 's/^[*]*KEEP:*[*]* *//')
   echo "  ✓ KEEP  $ISSUE_KEY - ${REASON:-issue passes review}"
