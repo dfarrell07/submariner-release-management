@@ -1,18 +1,17 @@
 #!/bin/bash
 # Review a single Jira issue for release notes inclusion
 # Uses Claude Code to look up the issue and evaluate it
-# Args: ISSUE_KEY VERSION STAGE_YAML ACM_VERSION
+# Args: ISSUE_KEY VERSION STAGE_YAML
 set -euo pipefail
 
-if [[ $# -lt 4 ]]; then
-  echo "Usage: $0 ISSUE_KEY VERSION STAGE_YAML ACM_VERSION" >&2
+if [[ $# -lt 3 ]]; then
+  echo "Usage: $0 ISSUE_KEY VERSION STAGE_YAML" >&2
   exit 1
 fi
 
 export ISSUE_KEY="$1"
 export VERSION="$2"
 export STAGE_YAML="$3"
-# $4 (ACM_VERSION) reserved for future use
 export VERSION_MAJOR_MINOR="${VERSION%.*}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

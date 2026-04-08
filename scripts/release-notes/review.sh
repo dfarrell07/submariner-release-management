@@ -118,7 +118,7 @@ for KEY in "${REVIEW_KEYS[@]}"; do
   CURRENT=$((CURRENT + 1))
   echo "[$CURRENT/$TOTAL] Reviewing $KEY..."
 
-  "$SCRIPT_DIR/review-issue.sh" "$KEY" "$VERSION" "$STAGE_YAML" "$ACM_VERSION"
+  "$SCRIPT_DIR/review-issue.sh" "$KEY" "$VERSION" "$STAGE_YAML"
 
   # Check if issue was removed (no longer in YAML)
   if ! yq eval ".spec.data.releaseNotes.issues.fixed[] | select(.id == \"$KEY\")" "$STAGE_YAML" 2>/dev/null | grep -q "$KEY"; then
