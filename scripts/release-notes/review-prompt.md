@@ -11,35 +11,21 @@ or doc changes belong here.
 acli jira workitem view ${ISSUE_KEY} --fields "summary,status,resolution,components,labels,fixVersions,issuelinks,description" --json </dev/null
 ```
 
-## Step 2: Check the component field
+## Step 2: Check the component
 
-The Jira "components" field tells you which team owns the issue.
-This is the fastest and most reliable check.
+Non-Submariner components (Console, CNV, PICS, etc.) were already
+filtered out during collection. This issue has component "Multicluster
+Networking" or "Documentation".
 
-**Submariner — continue to Step 3:**
+- If "Documentation" → skip to Step 3 (Documentation).
+- If "Multicluster Networking" → continue below.
 
-- "Multicluster Networking"
+## Step 2a: Verify Multicluster Networking issues
 
-**Documentation — skip to Step 4:**
+Not all Multicluster Networking issues are code fixes. Check the
+following in order.
 
-- "Documentation" (only if summary is about Submariner)
-
-**NOT Submariner — REMOVE immediately:**
-
-- "Console", "Container Native Virtualization", "PICS", "Installer",
-  "Observability", "Release Management", "QE", or any other component
-
-Even issues whose titles mention Submariner heavily (e.g., "Configure
-Submariner networking and deploy Submariner via subctl") are NOT
-Submariner code changes when the component is Console or CNV — they
-are QE test setup or CI pipeline tasks owned by other ACM teams.
-
-## Step 3: Verify Multicluster Networking issues
-
-The component is correct, but not all Multicluster Networking issues
-are code fixes. Check the following in order.
-
-### 3a. Quick removes — process tasks
+### 2b. Quick removes — process tasks
 
 REMOVE if the summary indicates a process/tracking task:
 
@@ -47,7 +33,7 @@ REMOVE if the summary indicates a process/tracking task:
 - "Doc audit" or "REMOVE old known issues" — doc cleanup
 - "CLONE -" prefix with no evidence of work done on this clone
 
-### 3b. Check issue links
+### 2c. Check issue links
 
 **DFBUGS links:** A linked DFBUGS issue is strong evidence of a real
 downstream fix. Check its status:
@@ -74,7 +60,7 @@ gh search prs "<keywords>" --repo stolostron/submariner-addon --json title,url -
 If the only PR is in stolostron/submariner-addon, REMOVE — addon is
 built separately. If PRs also exist in submariner-io repos, KEEP.
 
-### 3c. Search for the actual fix
+### 2d. Search for the actual fix
 
 Most ACM Jiras have no linked PRs and upstream commits don't reference
 ACM issue keys. You need to search by keywords.
@@ -126,7 +112,7 @@ matching commit, read its full message to confirm it relates:
 git log --format="%B" <commit-hash> | head -15
 ```
 
-### 3d. Status "New" with no evidence
+### 2e. Status "New" with no evidence
 
 If status is "New", resolution is "Unresolved", there are no issue
 links, AND you found no matching commits or PRs, then no work has
@@ -135,7 +121,7 @@ been done yet. REMOVE.
 But if you found matching code despite "New"/"Unresolved" status,
 KEEP — the Jira just hasn't been updated.
 
-### 3e. Make the call
+### 2f. Make the call
 
 - DFBUGS tracker with MODIFIED/ON_QA: **KEEP**
 - Matching commits or PRs in submariner-io repos: **KEEP**
@@ -146,7 +132,7 @@ KEEP — the Jira just hasn't been updated.
 - Fix only in stolostron/submariner-addon: **REMOVE**
 - Uncertain: **KEEP** — err on inclusion
 
-## Step 4: Verify Documentation issues
+## Step 3: Verify Documentation issues
 
 For issues with component "Documentation", check if a doc PR exists:
 
@@ -158,7 +144,7 @@ gh search prs "${ISSUE_KEY}" --repo stolostron/rhacm-docs --json title,url --lim
 - Status "New", Unresolved, no PRs: **REMOVE** — doc not written yet
 - Doc audit/cleanup (not new content): **REMOVE**
 
-## Step 5: Decision
+## Step 4: Decision
 
 Do NOT evaluate "importance" or "notability." A minor Submariner fix
 belongs just as much as a major feature.
