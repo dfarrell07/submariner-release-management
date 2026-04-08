@@ -11,7 +11,30 @@ spec:
   snapshot: submariner-0-23-20260331-195748-000
   data:
     releaseNotes:
-      type: RHBA  # Change to RHSA if adding CVEs, RHEA for enhancements
+      type: RHSA
       issues:
-        fixed: []  # Fill with Step 9 workflow
-      cves: []     # Fill with Step 9 workflow (required if type=RHSA)
+        fixed:
+          # CVE Issues (2):
+          - id: ACM-12345
+            source: issues.redhat.com
+          - id: ACM-12346
+            source: issues.redhat.com
+          # Non-CVE Issues (6):
+          - id: ACM-17874
+            source: issues.redhat.com
+          - id: ACM-29865
+            source: issues.redhat.com
+          - id: ACM-30202
+            source: issues.redhat.com
+          - id: ACM-30240
+            source: issues.redhat.com
+          - id: ACM-30970
+            source: issues.redhat.com
+          - id: ACM-31480
+            source: issues.redhat.com
+      cves:
+        # CVE-2024-99999 (2 issues)
+        - key: CVE-2024-99999
+          component: lighthouse-agent-0-23
+        - key: CVE-2024-99999
+          component: submariner-operator-0-23
