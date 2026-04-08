@@ -5,9 +5,8 @@ Submariner ${VERSION} release notes. These are Submariner component
 releases — only issues with actual Submariner code or doc changes
 belong here.
 
-**Version mapping:** Submariner 0.X maps to ACM 2.(X-7). So
-Submariner ${VERSION_MAJOR_MINOR} = ACM 2.${VERSION_MAJOR_MINOR##*.}
-minus 7. Issues with fixVersion matching this ACM version are in scope.
+**Version mapping:** Submariner ${VERSION_MAJOR_MINOR} = ${ACM_VERSION}.
+Issues with fixVersion matching this ACM version are in scope.
 
 All evidence has been pre-fetched and is appended below. Your job
 is to evaluate the evidence and decide KEEP or REMOVE. You should

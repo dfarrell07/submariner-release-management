@@ -13,6 +13,8 @@ ISSUE_KEY="$1"
 VERSION="$2"
 STAGE_YAML="$3"
 VERSION_MAJOR_MINOR="${VERSION%.*}"
+MINOR_VERSION="${VERSION_MAJOR_MINOR##*.}"
+ACM_VERSION="ACM 2.$((MINOR_VERSION - 7)).0"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_TEMPLATE="$SCRIPT_DIR/review-prompt.md"
@@ -34,10 +36,10 @@ JIRA_JSON=$(acli jira workitem view "$ISSUE_KEY" \
 SUMMARY=$(jq -r '.fields.summary // ""' <<< "$JIRA_JSON")
 COMPONENTS=$(jq -r '[.fields.components[]?.name] | join(", ")' <<< "$JIRA_JSON")
 
-# Extract keywords from summary (remove common words, keep distinctive ones)
+# Extract keywords from summary (remove stopwords, keep distinctive ones including short ones like cpe/ovn/ha)
 KEYWORDS=$(echo "$SUMMARY" | tr '[:upper:]' '[:lower:]' | \
   sed 's/[^a-z0-9 ]/ /g' | tr ' ' '\n' | \
-  grep -vxE '.{0,3}|the|and|for|not|with|from|that|this|are|was|has|have|been|after|between|all|old|new|add|update|remove|review|ensure|create|issues|known|support' | \
+  grep -vxE '.{0,2}|the|and|for|not|with|from|that|this|are|was|has|have|been|able|after|between|all|old|new|add|update|remove|review|ensure|create|issues|known|support|submariner' | \
   sort -u | head -8)
 
 # GitHub PR search
@@ -94,7 +96,7 @@ fi
 # ============================================================================
 
 # Export variables for envsubst
-export ISSUE_KEY VERSION STAGE_YAML VERSION_MAJOR_MINOR
+export ISSUE_KEY VERSION STAGE_YAML VERSION_MAJOR_MINOR ACM_VERSION
 
 # Build the evidence block
 EVIDENCE="## Pre-fetched Evidence for ${ISSUE_KEY}
