@@ -47,17 +47,12 @@ REMOVE if the summary indicates a process/tracking task:
 - "Doc audit" or "REMOVE old known issues" — doc cleanup
 - "CLONE -" prefix with no evidence of work done on this clone
 
-### 3b. Check status and issue links
-
-**Status "New" with no links:** If status is "New", resolution is
-"Unresolved", and there are no issue links (no DFBUGS tracker, no
-related issues), then no work has been done. REMOVE.
+### 3b. Check issue links
 
 **DFBUGS links:** A linked DFBUGS issue is strong evidence of a real
 downstream fix. Check its status:
 
 ```bash
-# Replace DFBUGS-XXXX with the actual linked issue key
 acli jira workitem view DFBUGS-XXXX --fields "status" --json </dev/null
 ```
 
@@ -65,20 +60,28 @@ DFBUGS status "MODIFIED" or "ON_QA" = fix exists. KEEP.
 
 **Cross-squad issues:** If the issue has multiple components (e.g.,
 "Multicluster Networking" + "Observability" + "QE"), check if the
-fix is in the addon repo only:
+fix is only in the addon repo (built separately). Search by keywords
+from the summary since issue keys are usually not in PR titles:
 
 ```bash
+# Search by issue key first (sometimes works)
 gh search prs "${ISSUE_KEY}" --repo stolostron/submariner-addon --json title,url --limit 3
+
+# If nothing, search by keywords from the summary
+gh search prs "<keywords>" --repo stolostron/submariner-addon --json title,url --limit 3
 ```
 
-If the only PR is in stolostron/submariner-addon (built separately),
-REMOVE — it does not belong in Submariner core release notes. If
-there are also PRs in submariner-io repos, KEEP.
+If the only PR is in stolostron/submariner-addon, REMOVE — addon is
+built separately. If PRs also exist in submariner-io repos, KEEP.
 
 ### 3c. Search for the actual fix
 
 Most ACM Jiras have no linked PRs and upstream commits don't reference
-ACM issue keys. Search by keywords extracted from the summary.
+ACM issue keys. You need to search by keywords.
+
+**Important:** Jira status is unreliable. An issue may show "In
+Progress" or "Unresolved" even when a fix has already been committed.
+Always search the code — trust code evidence over Jira status.
 
 **GitHub PRs (by issue key — sometimes works):**
 
@@ -87,9 +90,9 @@ gh search prs "${ISSUE_KEY}" --owner submariner-io --json title,url,repository -
 gh search prs "${ISSUE_KEY}" --owner stolostron --json title,url,repository --limit 5
 ```
 
-**Git history (by keywords — most reliable method).** Pick 1-2
-distinctive words from the summary and search the release branch.
-Use `-i` for case-insensitive matching:
+**Git history (by keywords — most reliable method).** Pick keywords
+from the summary, but think about what the CODE fix would be called,
+not just the bug report wording. Use `-i` for case-insensitive:
 
 ```bash
 # Submariner core (gateway, globalnet, route-agent):
@@ -107,15 +110,37 @@ git log origin/release-${VERSION_MAJOR_MINOR} --oneline -i --grep="<keyword>" | 
 # Other repos if relevant: shipyard, subctl, cloud-prepare, admiral
 ```
 
-Examples: "connection degraded" → `--grep="connect"`,
-"cpe labels" → `--grep="cpe"`, "HA status" → `--grep="HA"`.
+**Keyword examples** (think about what the fix touches, not the bug
+report title):
 
-### 3d. Make the call
+- "HCP Ingress fails after gateway reboot" → grep "OVN", "route",
+  "reconcil" (the fix is about OVN route reconciliation)
+- "connection degraded (status=connecting)" → grep "HA", "passive",
+  "graceful", "cable" (the fix is about HA gateway status)
+- "Update cpe labels" → grep "cpe", "CPE", "label"
 
-- DFBUGS tracker found with MODIFIED/ON_QA: **KEEP**
+**Read commit messages for context.** When you find a potentially
+matching commit, read its full message to confirm it relates:
+
+```bash
+git log --format="%B" <commit-hash> | head -15
+```
+
+### 3d. Status "New" with no evidence
+
+If status is "New", resolution is "Unresolved", there are no issue
+links, AND you found no matching commits or PRs, then no work has
+been done yet. REMOVE.
+
+But if you found matching code despite "New"/"Unresolved" status,
+KEEP — the Jira just hasn't been updated.
+
+### 3e. Make the call
+
+- DFBUGS tracker with MODIFIED/ON_QA: **KEEP**
 - Matching commits or PRs in submariner-io repos: **KEEP**
-- Issue clearly describes a Submariner bug even without linked
-  evidence (the fix may use different wording): **KEEP**
+- Issue describes a Submariner bug even without linked evidence
+  (fix may use different wording): **KEEP**
 - Status "New" with no links and no matching code: **REMOVE**
 - Process/tracking task with no code change: **REMOVE**
 - Fix only in stolostron/submariner-addon: **REMOVE**
