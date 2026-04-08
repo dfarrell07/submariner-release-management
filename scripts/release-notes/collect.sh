@@ -265,10 +265,19 @@ else
   for KEY in $NON_CVE_KEYS; do
     [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
-    ISSUE_JSON=$(view_jira "$KEY" --fields "summary,resolutiondate,resolution,labels") || {
+    ISSUE_JSON=$(view_jira "$KEY" --fields "summary,resolutiondate,resolution,labels,components") || {
       echo "⚠️  $KEY: Failed to fetch details, skipping" >&2
       continue
     }
+
+    # Only include issues owned by Submariner (Multicluster Networking) or Documentation.
+    # The JQL text filter catches many false positives from other ACM teams (Console, CNV,
+    # PICS, Installer, QE) whose issues mention "submariner" in passing.
+    COMPONENTS=$(jq -r '[.fields.components[]?.name] | join(", ")' <<< "$ISSUE_JSON")
+    if ! echo "$COMPONENTS" | grep -qE "Multicluster Networking|Documentation"; then
+      echo "  $KEY: Skipping (component: $COMPONENTS)"
+      continue
+    fi
 
     # Skip submariner-addon issues (addon is built separately in ACM/MCE)
     if jq -e '[.fields.labels[]? | select(startswith("component:submariner-addon"))] | length > 0' <<< "$ISSUE_JSON" >/dev/null 2>&1; then
