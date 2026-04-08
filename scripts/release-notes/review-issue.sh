@@ -12,7 +12,7 @@ fi
 export ISSUE_KEY="$1"
 export VERSION="$2"
 export STAGE_YAML="$3"
-export ACM_VERSION="$4"
+# $4 (ACM_VERSION) reserved for future use
 export VERSION_MAJOR_MINOR="${VERSION%.*}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

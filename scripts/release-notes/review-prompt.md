@@ -27,8 +27,9 @@ REMOVE if the summary indicates a process/tracking task:
 
 ## Step 3: Check issue links
 
-**DFBUGS links:** A linked DFBUGS issue is strong evidence of a real
-downstream fix. Check its status:
+**DFBUGS links:** Look at the issuelinks from Step 1 for any key
+starting with "DFBUGS-". A linked DFBUGS issue is strong evidence
+of a real downstream fix. Check its status:
 
 ```bash
 acli jira workitem view DFBUGS-XXXX --fields "status" --json </dev/null
@@ -67,9 +68,13 @@ git log origin/release-${VERSION_MAJOR_MINOR} --oneline -i --grep="<keyword>" | 
 
 cd ~/go/src/submariner-io/lighthouse
 git log origin/release-${VERSION_MAJOR_MINOR} --oneline -i --grep="<keyword>" | head -5
-```
 
-Also search shipyard, subctl, cloud-prepare, or admiral if relevant.
+# Other repos if relevant:
+cd ~/go/src/submariner-io/shipyard      # nettest
+cd ~/go/src/submariner-io/subctl
+cd ~/go/src/submariner-io/cloud-prepare
+cd ~/go/src/submariner-io/admiral
+```
 
 **Keyword examples** (think about what the fix touches, not the bug
 report title):
