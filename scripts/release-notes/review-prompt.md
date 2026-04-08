@@ -13,6 +13,12 @@ is to evaluate the evidence and decide KEEP or REMOVE. You should
 NOT need to run any commands — the evidence section has everything.
 If you need to dig deeper on a specific commit, you may run bash.
 
+**Important:** Jira status typically lags reality. The team is not
+good at updating status to Testing/QE, and the release process
+itself is often what moves issues to Done. Do NOT use Jira status
+as evidence against an issue. Focus on code evidence (commits, PRs,
+DFBUGS trackers) and the issue description.
+
 ## Evaluation criteria
 
 ### For Multicluster Networking issues
@@ -24,9 +30,10 @@ If you need to dig deeper on a specific commit, you may run bash.
 - Cross-squad issue where the fix is ONLY in stolostron/submariner-addon
   (addon is built separately, not part of these releases) and there
   are no matching commits in submariner-io repos
-- No evidence of any fix AND status is not "In Progress" or
-  "Testing" (those statuses mean active work — keep them even
-  without fix evidence, the fix may use different terminology)
+- No evidence of any fix in code (no DFBUGS, no PRs, no commits)
+  AND the issue description does not clearly describe a Submariner
+  bug or feature (remember: Jira status lags, so don't weight
+  status — focus on whether the description is about Submariner)
 
 **KEEP if:**
 
