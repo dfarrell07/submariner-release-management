@@ -1,4 +1,4 @@
-.PHONY: help test test-remote validate-yaml validate-fields validate-data validate-references validate-bundle-images validate-cve-fixes validate-markdown gitlint shellcheck apply watch configure-downstream create-fbc-releases create-component-release rpm-lockfile-update add-release-notes review-release-notes verify-cve-fixes konflux-component-setup konflux-bundle-setup bundle-image-update
+.PHONY: help test test-remote validate-yaml validate-fields validate-data validate-references validate-bundle-images validate-cve-fixes validate-markdown gitlint shellcheck apply watch configure-downstream create-fbc-releases create-component-release rpm-lockfile-update add-release-notes review-release-notes verify-cve-fixes konflux-component-setup konflux-bundle-setup bundle-image-update get-fbc-urls
 
 .DEFAULT_GOAL := help
 
@@ -74,6 +74,12 @@ help:
 	@echo "Release Operations:"
 	@echo "  make apply FILE=...    - Validate and apply release YAML to cluster (requires oc login)"
 	@echo "  make watch NAME=...    - Watch release status (requires oc login)"
+	@echo "  make get-fbc-urls VERSION=... [OCP=4.XX] [RAW_URL=1]"
+	@echo "                         - Get FBC catalog URLs from Release objects for QE sharing"
+	@echo "                           Extracts snapshot, pipeline run, and quay.io URLs"
+	@echo "                           Example: make get-fbc-urls VERSION=0.24.0"
+	@echo "                           Example: make get-fbc-urls VERSION=0.24.0 OCP=4.21"
+	@echo "                           Example: make get-fbc-urls VERSION=0.24.0 OCP=4.21 RAW_URL=1"
 
 configure-downstream:
 	@test -n "$(VERSION)" || (echo "ERROR: VERSION parameter required. Usage: make configure-downstream VERSION=0.24" && exit 1)
@@ -116,6 +122,10 @@ konflux-bundle-setup:
 
 bundle-image-update:
 	./scripts/bundle-image-update.sh $(VERSION) $(if $(SNAPSHOT),--snapshot $(SNAPSHOT),)
+
+get-fbc-urls:
+	@test -n "$(VERSION)" || (echo "ERROR: VERSION parameter required. Usage: make get-fbc-urls VERSION=0.24.0 [OCP=4.21] [RAW_URL=1]" && exit 1)
+	./scripts/get-fbc-urls.sh $(VERSION) $(if $(OCP),--ocp $(OCP),) $(if $(RAW_URL),--raw-url,)
 
 test: validate-yaml validate-fields validate-data validate-markdown gitlint shellcheck
 
