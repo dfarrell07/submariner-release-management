@@ -15,7 +15,8 @@
 #
 # Exit codes:
 #   0: Success (URLs extracted for at least one OCP version)
-#   1: Failure (prerequisites, no releases found)
+#   1: Failure (bad arguments, no releases found)
+#   2: Not authenticated to OpenShift cluster
 
 set -euo pipefail
 
@@ -50,8 +51,15 @@ check_prerequisites() {
     die "Missing required tools: ${MISSING_TOOLS[*]}"
   fi
 
-  oc whoami &>/dev/null || die "Not logged into OpenShift cluster" \
-    "Run: oc login --web https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443/"
+  if ! oc whoami &>/dev/null; then
+    echo "❌ ERROR: Not logged into OpenShift cluster" >&2
+    echo "Run: oc login --web https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443/" >&2
+    exit 2
+  fi
+
+  if ! $RAW_URL; then
+    echo "✓ Authenticated as: $(oc whoami)"
+  fi
 }
 
 # ━━━ ARGUMENT PARSING ━━━
@@ -197,8 +205,8 @@ get_urls() {
 # ━━━ MAIN ━━━
 
 main() {
-  check_prerequisites
   parse_arguments "$@"
+  check_prerequisites
   get_urls
 }
 
