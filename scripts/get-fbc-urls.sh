@@ -283,14 +283,9 @@ get_urls_from_snapshots() {
   local -A CATALOG_MAP
 
   for V in "${VERSIONS[@]}"; do
+    # Pick newest YAML across both stage and prod (filenames sort by date)
     local YAML_FILE=""
-    # Check prod first (more authoritative), then stage
-    for TYPE in prod stage; do
-      local DIR="$GIT_ROOT/releases/fbc/4-${V}/${TYPE}"
-      [ -d "$DIR" ] || continue
-      YAML_FILE=$(ls "$DIR"/*.yaml 2>/dev/null | tail -1)
-      [ -n "$YAML_FILE" ] && break
-    done
+    YAML_FILE=$(ls "$GIT_ROOT/releases/fbc/4-${V}"/{stage,prod}/*.yaml 2>/dev/null | sort | tail -1)
 
     if [ -z "$YAML_FILE" ]; then
       MISSING+=("4.$V")
