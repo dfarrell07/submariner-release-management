@@ -270,7 +270,8 @@ get_urls_from_snapshots() {
   fi
 
   if ! $RAW_URL; then
-    echo "No Release CRs found, checking snapshots from local YAML files..."
+    echo "No Release CRs on Konflux cluster (normal — CRs are garbage-collected after completion)."
+    echo "Falling back to snapshot lookup from local release YAML files..."
     echo ""
   fi
 
