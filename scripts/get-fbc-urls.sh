@@ -385,11 +385,6 @@ get_urls() {
     VERSIONS=("$OCP_FILTER")
   fi
 
-  if ! $RAW_URL; then
-    echo "=== FBC Release URLs for Submariner $VERSION ==="
-    echo ""
-  fi
-
   for V in "${VERSIONS[@]}"; do
     # Get all succeeded releases for this OCP version (newest last)
     local RELEASES
@@ -436,16 +431,15 @@ get_urls() {
     FOUND=$((FOUND + 1))
   done
 
-  if ! $RAW_URL; then
-    if [ ${#MISSING[@]} -gt 0 ]; then
-      echo "---"
-      echo "⚠ No $VERSION release found for: ${MISSING[*]}"
-      echo ""
-    fi
-    echo "Found $FOUND/${#VERSIONS[@]} OCP versions"
-  fi
-
   if [ "$FOUND" -gt 0 ]; then
+    if ! $RAW_URL; then
+      if [ ${#MISSING[@]} -gt 0 ]; then
+        echo "---"
+        echo "⚠ No $VERSION release found for: ${MISSING[*]}"
+        echo ""
+      fi
+      echo "Found $FOUND/${#VERSIONS[@]} OCP versions"
+    fi
     return 0
   fi
 
