@@ -92,8 +92,6 @@ spec:
           # Non-CVE Issues (7):
           - id: ACM-30970
             source: issues.redhat.com
-          - id: ACM-34578
-            source: issues.redhat.com
       cves:
         # CVE-2024-25621
         - key: CVE-2024-25621
