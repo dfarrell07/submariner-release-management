@@ -105,6 +105,35 @@ find_next_step "0.99.1" "z-stream" "FAKE-123" 2>/dev/null
 assert_eq "fbcCatalogUpdate after releaseNotes" "$NEXT_STEP" "fbcCatalogUpdate"
 
 echo ""
+echo "=== handle_step_override Tests ==="
+
+# Track update_step calls for verification
+_UPDATE_STEP_CALLS=()
+update_step() {
+  _UPDATE_STEP_CALLS+=("$1|$2|$3|$4|$5")
+}
+
+# 15: Valid step key accepted
+_UPDATE_STEP_CALLS=()
+handle_step_override "0.99.1" "cveFixes" "complete" "FAKE-123" 2>/dev/null
+assert_eq "valid step accepted (exit 0)" "$?" "0"
+assert_eq "update_step called once" "${#_UPDATE_STEP_CALLS[@]}" "1"
+assert_eq "update_step args" "${_UPDATE_STEP_CALLS[0]}" "0.99.1|cveFixes|complete|{}|FAKE-123"
+
+# 16: Invalid step key rejected
+_UPDATE_STEP_CALLS=()
+override_exit=0
+handle_step_override "0.99.1" "bogusStep" "complete" "FAKE-123" 2>/dev/null || override_exit=$?
+assert_eq "invalid step rejected (exit 1)" "$override_exit" "1"
+assert_eq "update_step not called" "${#_UPDATE_STEP_CALLS[@]}" "0"
+
+# 17: Refresh action passes in_progress to update_step
+_UPDATE_STEP_CALLS=()
+handle_step_override "0.99.1" "bundleShas" "in_progress" "FAKE-123" 2>/dev/null
+assert_eq "refresh action accepted" "$?" "0"
+assert_eq "update_step refresh args" "${_UPDATE_STEP_CALLS[0]}" "0.99.1|bundleShas|in_progress|{}|FAKE-123"
+
+echo ""
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 if [ "$FAIL" -eq 0 ]; then echo "All $PASS tests passed"
 else echo "$FAIL FAILED, $PASS passed"; fi

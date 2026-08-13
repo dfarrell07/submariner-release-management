@@ -1,7 +1,7 @@
 #!/bin/bash
 # Autorelease conductor: find the next ready release step and run it
 #
-# Usage: autorelease.sh <version>
+# Usage: autorelease.sh <version> [--complete STEP | --refresh STEP]
 #
 # Walks the release dependency graph, finds the first step that is ready
 # (all deps complete, step not done), and either runs it or prints guidance.
@@ -13,12 +13,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/jira-tracker.sh"
 
 usage() {
-  echo "Usage: $0 <version>"
+  echo "Usage: $0 <version> [--complete STEP | --refresh STEP]"
   echo "  Run ready release steps, chaining consecutive auto steps"
   echo "  Stops at gate, review, or manual steps"
   echo ""
+  echo "Options:"
+  echo "  --complete STEP   Mark STEP as complete (skip the conductor loop)"
+  echo "  --refresh STEP    Reset STEP to in_progress (re-run on next invocation)"
+  echo ""
   echo "Example: $0 0.25.1"
   echo "         $0 0.25     # auto-expands to 0.25.0 (Y-stream)"
+  echo "         $0 0.25.1 --complete cveFixes"
+  echo "         $0 0.25.1 --refresh bundleShas"
 }
 
 # --- Core logic: find_next_step ---
@@ -105,15 +111,55 @@ find_next_step() {
   return 0
 }
 
+# --- Step override: --complete / --refresh ---
+# Callable from tests (outside the _AUTORELEASE_TESTING guard).
+handle_step_override() {
+  local version="$1"
+  local step_key="$2"
+  local action="$3"   # "complete" or "in_progress"
+  local tracker="$4"
+
+  # Validate step_key exists in STEP_TITLES
+  if [ -z "${STEP_TITLES[$step_key]+_}" ]; then
+    echo "ERROR: Unknown step key '$step_key'" >&2
+    echo "Valid step keys:" >&2
+    for k in "${STEP_ORDER[@]}"; do
+      echo "  $k  (${STEP_TITLES[$k]})" >&2
+    done
+    return 1
+  fi
+
+  update_step "$version" "$step_key" "$action" "{}" "$tracker"
+  echo "Step '$step_key' marked as $action for $version (tracker: $tracker)" >&2
+  return 0
+}
+
 # --- Main execution (guarded for testability) ---
 
 if [ "${_AUTORELEASE_TESTING:-}" != "true" ]; then
 
   # Arg handling
-  case "${1:-}" in --help|-h) usage; exit 0 ;; esac
-  [ $# -gt 1 ] && { echo "ERROR: Too many arguments" >&2; usage >&2; exit 1; }
+  COMPLETE_STEP=""
+  REFRESH_STEP=""
+  VERSION=""
 
-  VERSION="${1:-}"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --help|-h) usage; exit 0 ;;
+      --complete)
+        [ $# -lt 2 ] && { echo "ERROR: --complete requires a STEP argument" >&2; exit 1; }
+        COMPLETE_STEP="$2"; shift 2 ;;
+      --refresh)
+        [ $# -lt 2 ] && { echo "ERROR: --refresh requires a STEP argument" >&2; exit 1; }
+        REFRESH_STEP="$2"; shift 2 ;;
+      -*)
+        echo "ERROR: Unknown flag '$1'" >&2; usage >&2; exit 1 ;;
+      *)
+        [ -n "$VERSION" ] && { echo "ERROR: Too many arguments" >&2; usage >&2; exit 1; }
+        VERSION="$1"; shift ;;
+    esac
+  done
+
   if [ -z "$VERSION" ]; then
     usage >&2
     exit 1
@@ -131,6 +177,16 @@ if [ "${_AUTORELEASE_TESTING:-}" != "true" ]; then
     echo "❌ No release tracker found for $VERSION" >&2
     echo "   Create one first: /create-release-tracker $VERSION" >&2
     exit 1
+  fi
+
+  # Handle step overrides (--complete / --refresh) before entering the loop
+  if [ -n "$COMPLETE_STEP" ]; then
+    handle_step_override "$VERSION" "$COMPLETE_STEP" "complete" "$TRACKER"
+    exit 0
+  fi
+  if [ -n "$REFRESH_STEP" ]; then
+    handle_step_override "$VERSION" "$REFRESH_STEP" "in_progress" "$TRACKER"
+    exit 0
   fi
 
   echo "Submariner $VERSION ($RELEASE_TYPE)" >&2
@@ -157,6 +213,7 @@ if [ "${_AUTORELEASE_TESTING:-}" != "true" ]; then
         local_hint="${STEP_SKILL_HINT[$NEXT_STEP]:-Complete this step manually}"
         echo "  $local_hint" >&2
         echo "  Re-run: /autorelease $VERSION" >&2
+        echo "  Or: /autorelease $VERSION --complete $NEXT_STEP" >&2
         break
         ;;
 
@@ -165,6 +222,7 @@ if [ "${_AUTORELEASE_TESTING:-}" != "true" ]; then
         echo "→ ${STEP_TITLES[$NEXT_STEP]:-$NEXT_STEP}" >&2
         echo "  ${STEP_SKILL_HINT[$NEXT_STEP]:-Complete this step manually}" >&2
         echo "  Re-run: /autorelease $VERSION" >&2
+        echo "  Or: /autorelease $VERSION --complete $NEXT_STEP" >&2
         break
         ;;
 
