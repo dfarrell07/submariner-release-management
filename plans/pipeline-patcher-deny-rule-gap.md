@@ -85,6 +85,14 @@ if git diff --cached --quiet; then ...
 - The data-acceptable-bundles digest used for the trusted SHA lookup should be
   the same one already fetched by pipeline-patcher (or re-fetch latest)
 
+## Current Fix (0.24)
+
+PR opened to add Submariner 0.24 to the exception list:
+https://github.com/release-engineering/rhtap-ec-policy/pull/268
+
+PR #4222 on submariner-operator (adding NetworkPolicy RBAC) should be closed —
+adding RBAC for something the operator doesn't do is the wrong fix.
+
 ## Files to Change
 
 - `scripts/tekton-task-refs-update.sh` — post-patcher deny check in `update_repo()`
