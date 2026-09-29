@@ -1,0 +1,61 @@
+---
+- name: Setup Red Hat Entitlements for RPM Lockfiles
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: Verify vault variables are defined
+      ansible.builtin.assert:
+        that:
+          - vault_rh_org is defined
+          - vault_rh_org | length > 0
+          - vault_rh_org != 'REPLACE_WITH_ORG'
+          - vault_rh_activation_key is defined
+          - vault_rh_activation_key | length > 0
+          - vault_rh_activation_key != 'REPLACE_WITH_KEY'
+        fail_msg: >-
+          Vault variables vault_rh_org and vault_rh_activation_key
+          must be set to real values (run: make vault-edit).
+        quiet: true
+
+    - name: Check Red Hat subscription status
+      ansible.builtin.command: subscription-manager status
+      register: sub_status
+      changed_when: false
+      failed_when: false
+
+    # argv (not a shell string) so a quote in a value cannot alter the
+    # arguments. The activation key is visible to local users in `ps` for
+    # the duration of the call; subscription-manager has no stdin option.
+    - name: Register system with Red Hat Subscription Manager
+      ansible.builtin.command:
+        argv:
+          - subscription-manager
+          - register
+          - "--org={{ vault_rh_org }}"
+          - "--activationkey={{ vault_rh_activation_key }}"
+          - --force
+      no_log: true
+      changed_when: true
+      when: sub_status.rc != 0
+
+    - name: Ensure Red Hat registry auth
+      ansible.builtin.command:
+        argv:
+          - podman
+          - login
+          - registry.redhat.io
+          - --username
+          - "{{ vault_registry_redhat_io_user }}"
+          - --password-stdin
+        stdin: "{{ vault_registry_redhat_io_password }}"
+      become: false
+      no_log: true
+      changed_when: true
+      when:
+        - vault_registry_redhat_io_user is defined
+        - vault_registry_redhat_io_user | length > 0
+        - vault_registry_redhat_io_password is defined
+        - vault_registry_redhat_io_password | length > 0

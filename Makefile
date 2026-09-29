@@ -1,4 +1,4 @@
-.PHONY: help test test-remote validate-yaml validate-fields validate-data validate-references validate-bundle-images validate-cve-fixes validate-markdown gitlint shellcheck apply watch configure-downstream add-fbc-ocp-version create-fbc-releases create-component-release update-version-labels rpm-lockfile-update tekton-task-refs-update cve-fixes-update add-release-notes review-release-notes verify-cve-fixes konflux-component-setup konflux-bundle-setup bundle-image-update get-fbc-urls create-release-tracker test-tracker test-autorelease test-conductor test-component test-tekton test-cve test-bundle test-drift test-prod-bundle test-fbc-scope test-parallel test-parse-ec-log test-deny-rules test-version-bump
+.PHONY: help test test-remote validate-yaml validate-fields validate-data validate-references validate-bundle-images validate-cve-fixes validate-markdown gitlint shellcheck apply watch configure-downstream add-fbc-ocp-version create-fbc-releases create-component-release update-version-labels rpm-lockfile-update setup-entitlements vault-edit tekton-task-refs-update cve-fixes-update add-release-notes review-release-notes verify-cve-fixes konflux-component-setup konflux-bundle-setup bundle-image-update get-fbc-urls create-release-tracker test-tracker test-autorelease test-conductor test-component test-tekton test-cve test-bundle test-drift test-prod-bundle test-fbc-scope test-parallel test-parse-ec-log test-deny-rules test-version-bump
 
 .DEFAULT_GOAL := help
 
@@ -38,6 +38,8 @@ help:
 	@echo "                           Example: make rpm-lockfile-update"
 	@echo "                           Example: make rpm-lockfile-update COMPONENT=gateway"
 	@echo "                           Example: make rpm-lockfile-update BRANCH=0.21 COMPONENT=gateway"
+	@echo "  make setup-entitlements - Register for RPM entitlements from the local Ansible vault"
+	@echo "  make vault-edit        - Create/edit the local encrypted Ansible vault"
 	@echo "  make tekton-task-refs-update VERSION=... [REPO=...]"
 	@echo "                         - Bump .tekton task references across component + FBC repos"
 	@echo "                           REPO optional (defaults to all: 5 components + fbc)"
@@ -136,6 +138,23 @@ update-version-labels:
 
 rpm-lockfile-update:
 	./scripts/rpm-lockfile-update.sh $(BRANCH) $(if $(REPO),$(REPO),$(COMPONENT))
+
+VAULT_PASS := scripts/vault-pass.sh
+VAULT_FILE := ansible/group_vars/all/vault.yml
+ANSIBLE_ENV := ANSIBLE_CONFIG=ansible/ansible.cfg
+
+.PHONY: check-vault-pass
+check-vault-pass:
+	@test -x $(VAULT_PASS) || { echo "ERROR: $(VAULT_PASS) missing. Create a private password script (it is gitignored), e.g.:" >&2; \
+	  echo "  printf '#!/bin/bash\\necho %q\\n' \"\$$(openssl rand -base64 32)\" > $(VAULT_PASS) && chmod 700 $(VAULT_PASS)" >&2; exit 1; }
+
+vault-edit: check-vault-pass
+	@test -f $(VAULT_FILE) || { cp $(VAULT_FILE).example $(VAULT_FILE) && $(ANSIBLE_ENV) ansible-vault encrypt $(VAULT_FILE); }
+	$(ANSIBLE_ENV) ansible-vault edit $(VAULT_FILE)
+
+setup-entitlements: check-vault-pass
+	@test -f $(VAULT_FILE) || { echo "ERROR: $(VAULT_FILE) missing. Run: make vault-edit" >&2; exit 1; }
+	$(ANSIBLE_ENV) ansible-playbook -K ansible/playbooks/setup-entitlements.yml
 
 tekton-task-refs-update:
 	@test -n "$(VERSION)" || (echo "ERROR: VERSION required. Usage: make tekton-task-refs-update VERSION=0.23.1 [REPO=fbc]" && exit 1)

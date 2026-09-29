@@ -1,3 +1,7 @@
 
 # Python helper/test bytecode
 __pycache__/
+
+# Ansible Vault: the password script and the encrypted secrets stay local
+scripts/vault-pass.sh
+ansible/group_vars/all/vault.yml

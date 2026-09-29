@@ -1,0 +1,12 @@
+---
+# Template for the local, encrypted ansible/group_vars/all/vault.yml.
+# Never put real values in this file: it is committed. `make vault-edit`
+# copies it to vault.yml, encrypts it, and opens it for editing.
+
+# Red Hat org ID and activation key used to register for RPM entitlements.
+vault_rh_org: REPLACE_WITH_ORG
+vault_rh_activation_key: REPLACE_WITH_KEY
+
+# Optional: podman login for registry.redhat.io (leave empty to skip).
+vault_registry_redhat_io_user: ""
+vault_registry_redhat_io_password: ""

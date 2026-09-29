@@ -34,6 +34,13 @@ make bundle-image-update                              # Auto-detect from branch
 make bundle-image-update VERSION=0.21.2               # Version bump
 make bundle-image-update VERSION=0.21.2 SNAPSHOT=submariner-0-21-xxxxx
 
+# Set up RPM entitlements from a local, encrypted Ansible vault. Secrets and the
+# vault password never enter git (both files are gitignored). Once:
+#   printf '#!/bin/bash\necho %q\n' "$(openssl rand -base64 32)" > scripts/vault-pass.sh
+#   chmod 700 scripts/vault-pass.sh
+make vault-edit                                  # Enter org ID + activation key
+make setup-entitlements                          # Register (uses sudo)
+
 # Update RPM lockfiles (requires entitlements, registry auth)
 make rpm-lockfile-update                         # Auto-detect branch
 make rpm-lockfile-update BRANCH=0.21             # Specify branch
