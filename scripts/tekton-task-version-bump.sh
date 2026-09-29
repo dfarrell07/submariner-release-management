@@ -21,9 +21,17 @@
 #   --repo   — Optional: limit to one repo (operator|submariner|lighthouse|
 #              shipyard|subctl|fbc). Default: all 6 repos.
 #
+# Also checks the result against the EC trusted-task DENY rules
+# (scripts/lib/deny-rules.sh) — pipeline-patcher only checks the trusted list, so
+# a ref can be trusted yet denied. A denial whose message names a replacement
+# catalog is rewritten before the patcher re-pins it; any other active denial is
+# reported for a manual fix and makes the run fail, so the conductor never treats
+# a still-denied repo as fixed. Future-dated denials only warn.
+#
 # Exit codes:
 #   0 — one or more repos committed updates (user must push PRs)
-#   1 — hard failure (prereq, repo, patcher, or parse error)
+#   1 — hard failure (prereq, repo, patcher, parse error) or an EC deny rule that
+#       needs a manual fix (commits for other changes are still kept)
 #   2 — no updates found; EC log diagnostic emitted (or no log present yet)
 #
 # Branch naming: fix-tekton-tasks-<major.minor>[-vN]
@@ -43,6 +51,8 @@ source "$_LIB_DIR/jira-tracker.sh" 2>/dev/null || true
 source "$_LIB_DIR/git-utils.sh" 2>/dev/null || true
 # shellcheck source=lib/pipeline-patcher.sh
 source "$_LIB_DIR/pipeline-patcher.sh"
+# shellcheck source=lib/deny-rules.sh
+source "$_LIB_DIR/deny-rules.sh"
 
 # ── Prerequisites ──────────────────────────────────────────────────────────────
 
@@ -53,8 +63,9 @@ check_prerequisites() {
   command -v jq   &>/dev/null || missing+=("jq")
   command -v oras &>/dev/null || missing+=("oras")
   command -v yq   &>/dev/null || missing+=("yq")
+  command -v flock &>/dev/null || missing+=("flock")
   [ "${#missing[@]}" -gt 0 ] && die "Missing required tools: ${missing[*]}"
-  echo "✓ Prerequisites verified: git, curl, jq, oras, yq"
+  echo "✓ Prerequisites verified: git, curl, jq, oras, yq, flock"
 }
 
 # ── Globals ────────────────────────────────────────────────────────────────────
@@ -65,6 +76,9 @@ REPO_FILTER=""
 declare -a REPOS_UPDATED=()
 declare -a REPOS_SKIPPED=()
 declare -a REPOS_FAILED=()
+declare -a REPOS_DENIED=()      # repo:N-active-denials — needs a manual fix
+declare -a DENY_REPORTS=()      # "repo\nreport" blocks for the summary
+DENY_RULES_CHECKED=0            # 1 once policy-data was loaded (else: unchecked)
 
 SUBMARINER_BASE="$HOME/go/src/submariner-io"
 readonly FBC_REPO_PATH="${FBC_REPO:-${FBC_REPO_DEFAULT:-$HOME/konflux/submariner-operator-fbc}}"
@@ -90,28 +104,27 @@ repo_base_branch() {
   esac
 }
 
-# Fetch and cache the merged data-acceptable-bundles content (same sources
-# pipeline-patcher uses). Called once; subsequent calls return from cache.
+# Fetch and cache the data-acceptable-bundles content from the same source
+# pipeline-patcher uses (tekton-catalog only: the konflux-vanguard catalog is
+# denied by EC, so its refs must not be offered as "latest"). Called once;
+# subsequent calls return from cache.
 _load_acceptable_bundles() {
   [ -n "$_ACCEPTABLE_BUNDLES_DATA" ] && return 0
 
-  local catalog blob_digest page merged=""
-  for catalog in \
-      "quay.io/konflux-ci/konflux-vanguard/data-acceptable-bundles" \
-      "quay.io/konflux-ci/tekton-catalog/data-acceptable-bundles"; do
-    blob_digest=$(oras manifest fetch "${catalog}:latest" 2>/dev/null \
-      | jq -r '.layers[0].digest' 2>/dev/null) || continue
-    [ -z "$blob_digest" ] || [ "$blob_digest" = "null" ] && continue
-    page=$(oras blob fetch "${catalog}@${blob_digest}" --output - 2>/dev/null) || continue
-    merged="${merged}"$'\n'"${page}"
-  done
+  local catalog="quay.io/konflux-ci/tekton-catalog/data-acceptable-bundles"
+  local blob_digest data
+  blob_digest=$(oras manifest fetch "${catalog}:latest" 2>/dev/null \
+    | jq -r '.layers[0].digest' 2>/dev/null) || blob_digest=""
+  if [ -n "$blob_digest" ] && [ "$blob_digest" != "null" ]; then
+    data=$(oras blob fetch "${catalog}@${blob_digest}" --output - 2>/dev/null) || data=""
+  fi
 
-  if [ -z "$merged" ]; then
+  if [ -z "${data:-}" ]; then
     echo "  ⚠ Could not fetch data-acceptable-bundles (check oras/network)" >&2
     return 1
   fi
 
-  _ACCEPTABLE_BUNDLES_DATA="$merged"
+  _ACCEPTABLE_BUNDLES_DATA="$data"
 }
 
 # Return the latest acceptable version for a task by querying the
@@ -218,6 +231,29 @@ update_repo() {
 
   cd "$REPO_PATH" || { REPOS_FAILED+=("$REPO:cd-failed"); echo ""; return; }
 
+  # This script switches branches and edits the repository worktree. Serialize
+  # concurrent invocations for this repository so a second run cannot commit an
+  # intermediate state between the version bump and pipeline-patcher steps.
+  # The descriptor stays open until process exit; flock releases it even if the
+  # process is terminated, so no stale lock cleanup is needed.
+  local GIT_COMMON_DIR LOCK_FILE LOCK_FD
+  if ! GIT_COMMON_DIR=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+    echo "  ✗ Could not locate the Git common directory" >&2
+    REPOS_FAILED+=("$REPO:git-dir-failed")
+    echo ""; return
+  fi
+  LOCK_FILE="$GIT_COMMON_DIR/tekton-task-version-bump.lock"
+  if ! exec {LOCK_FD}>"$LOCK_FILE"; then
+    echo "  ✗ Could not open task-version-bump lock" >&2
+    REPOS_FAILED+=("$REPO:lock-open-failed")
+    echo ""; return
+  fi
+  if ! flock -n "$LOCK_FD"; then
+    echo "  ✗ Another task-version bump is already updating this repository" >&2
+    REPOS_FAILED+=("$REPO:busy")
+    echo ""; return
+  fi
+
   if ! git diff --quiet || ! git diff --cached --quiet; then
     echo "  ✗ Working tree not clean (commit/stash first)" >&2
     REPOS_FAILED+=("$REPO:dirty-tree")
@@ -259,6 +295,22 @@ update_repo() {
     REPOS_FAILED+=("$REPO:no-tekton")
     _restore_repo "$ORIGINAL_REF" "$FIX_BRANCH"
     echo ""; return
+  fi
+
+  # ── Step 0: Follow denial messages that name a replacement catalog ──────────
+  # Runs first so the version bump and the patcher below see the replacement
+  # catalog's refs (the patcher cannot re-pin a ref from a catalog it no longer
+  # knows, and aborts the whole run on it).
+  local moved_out="" moved_summary=""
+  if [ "$DENY_RULES_CHECKED" -eq 1 ]; then
+    moved_out=$(deny_rules_rewrite_moved ".")
+    [ -n "$moved_out" ] && printf '%s\n' "$moved_out"
+    # Commit-message form of the same lines. Two short lines per move, without
+    # the common quay.io/konflux-ci/ prefix: gitlint (which the component repos
+    # enforce in CI) rejects body lines over 80 characters, and a single
+    # "old -> new" line easily reaches 128.
+    moved_summary=$(printf '%s\n' "$moved_out" \
+      | sed -E '/^$/d; s#quay\.io/konflux-ci/##g; s/^ *↻ ([^ ]+) -> ([^ ]+) \(.*$/- \1\n  -> \2/')
   fi
 
   # ── Step 1: Version bump ────────────────────────────────────────────────────
@@ -312,17 +364,39 @@ update_repo() {
   if ! patcher_out=$(printf '%s' "$PATCHER_SCRIPT" | bash -s bump-task-refs 2>&1); then
     echo "  ✗ pipeline-patcher failed:" >&2
     printf '%s\n' "$patcher_out" | sed 's/^/      /' >&2
+    if printf '%s' "$patcher_out" | grep -q "Can't find"; then
+      echo "    Hint: a task ref is missing from the trusted list — often a denied or" >&2
+      echo "    moved catalog. Check EC deny rules (scripts/lib/deny-rules.sh)." >&2
+    fi
     REPOS_FAILED+=("$REPO:patcher-failed")
     _restore_repo "$ORIGINAL_REF" "$FIX_BRANCH"
     echo ""; return
   fi
 
+  # ── EC deny-rule check on the patched tree ──────────────────────────────────
+  # The patcher only knows the trusted list; EC also applies deny rules. ACTIVE
+  # denials that survive the steps above need a manual fix. FUTURE ones warn.
+  local deny_scan="" deny_active=0
+  if [ "$DENY_RULES_CHECKED" -eq 1 ]; then
+    deny_scan=$(deny_rules_scan "." 2>/dev/null || true)
+    deny_active=$(deny_rules_count_active "$deny_scan")
+    if [ -n "$deny_scan" ]; then
+      deny_rules_report "$deny_scan" "  "
+      DENY_REPORTS+=("$REPO"$'\n'"$(deny_rules_report "$deny_scan" "    ")")
+    fi
+  fi
+
   # ── Commit if changed ──────────────────────────────────────────────────────
   git add .tekton/
   if git diff --cached --quiet; then
-    echo "  - Already current (no version or SHA changes)"
+    if [ "$deny_active" -gt 0 ]; then
+      echo "  ✗ No automatic fix for the EC deny rule(s) above — manual change needed"
+      REPOS_DENIED+=("$REPO:$deny_active")
+    else
+      echo "  - Already current (no version or SHA changes)"
+      REPOS_SKIPPED+=("$REPO:no-changes")
+    fi
     _restore_repo "$ORIGINAL_REF" "$FIX_BRANCH"
-    REPOS_SKIPPED+=("$REPO:no-changes")
     echo ""; return
   fi
 
@@ -333,10 +407,21 @@ update_repo() {
 Updates task version strings and SHA references in .tekton/ pipelines
 so Konflux builds pass Enterprise Contract validation."
   fi
+  if [ -n "$moved_summary" ]; then
+    msg="${msg}
+
+Replaces task refs that EC denies because their catalog moved (the deny
+rule's message names the replacement); the patcher re-pinned the digest:
+${moved_summary}"
+  fi
 
   if git commit -s -m "$msg" >/dev/null 2>&1; then
     echo "  ✓ Committed ($FIX_BRANCH)"
     REPOS_UPDATED+=("$REPO#$FIX_BRANCH#$BASE_BRANCH")
+    if [ "$deny_active" -gt 0 ]; then
+      echo "  ⚠ Committed refresh does NOT clear the EC deny rule(s) above"
+      REPOS_DENIED+=("$REPO:$deny_active")
+    fi
     _restore_repo "$ORIGINAL_REF"
   else
     echo "  ✗ Commit failed" >&2
@@ -430,6 +515,17 @@ ec_log_diagnosis() {
           parse_out=$("$parse_script" "$log_file" 2>/dev/null) || parse_rc=$?
           if [ "$parse_rc" -eq 0 ] || [ "$parse_rc" -eq 2 ]; then
             printf '%s\n' "$parse_out" | sed 's/^/  /' >&2
+            # A deny rule is not a stale-ref problem: the ref can be current and
+            # trusted yet still denied. Say so instead of blaming a stale log.
+            if printf '%s' "$parse_out" | grep -q "^DENY_REASONS:"; then
+              echo "" >&2
+              echo "  ⚠  The EC log reports deny rule(s) — a refresh cannot fix these:" >&2
+              printf '%s\n' "$parse_out" | sed -n '/^DENY_REASONS:/,/^$/p' | grep -v '^$' \
+                | sed 's/^/    /' >&2
+              echo "     This script checks deny rules per repo (see above). If it did not" >&2
+              echo "     flag them, policy-data may be unreachable or the ref is outside" >&2
+              echo "     .tekton/ bundle params — fix the ref manually." >&2
+            fi
             # If fixable and tasks named, there's a mismatch between "already
             # current" and what the log says. Surface that contradiction.
             if printf '%s' "$parse_out" | grep -q "FIXABLE_BY_VERSION_BUMP: yes"; then
@@ -495,8 +591,20 @@ print_summary() {
       head_ref="$fix_branch"
       [ -n "$gh_user" ] && head_ref="${gh_user}:${fix_branch}"
 
+      local _deny_note=""
+      if [ "${#REPOS_DENIED[@]}" -gt 0 ]; then
+        local _d
+        for _d in "${REPOS_DENIED[@]}"; do
+          [ "${_d%%:*}" = "$repo" ] && _deny_note="  ⚠ still denied by EC — manual fix needed before merging"
+        done
+      fi
+      # Component PRs need the ready-to-test label for Konflux to build them (as in
+      # tekton-task-refs-update.sh); the FBC repo has no such label.
+      local label_flag="--label ready-to-test"
+      [ "$repo" = "fbc" ] && label_flag=""
+
       echo ""
-      echo "  ✓ $repo ($fix_branch)"
+      echo "  ✓ $repo ($fix_branch)${_deny_note}"
       echo "  # $repo"
       echo "  cd $path"
       echo "  git show"
@@ -504,12 +612,12 @@ print_summary() {
       echo "  gh pr create --base $base_branch --head $head_ref \\"
       echo "    --title \"Bump Tekton task versions and SHAs\" \\"
       echo "    --body \"Updates task versions and SHA references to pass Enterprise Contract.\" \\"
-      echo "    --assignee @me"
+      echo "    --assignee @me${label_flag:+ $label_flag}"
       echo "  gh pr merge --auto --rebase $fix_branch"
 
       if [ -n "${AUTORELEASE_PUSH_LOG:-}" ]; then
-        printf '\n  cd %s\n  git push %s %s\n  gh pr create --base %s --head %s --title "Bump Tekton task versions and SHAs" --body "Updates task versions and SHA references to pass Enterprise Contract." --assignee @me\n  gh pr merge --auto --rebase %s\n' \
-          "$path" "$fork" "$fix_branch" "$base_branch" "$head_ref" "$fix_branch" \
+        printf '\n  cd %s\n  git push %s %s\n  gh pr create --base %s --head %s --title "Bump Tekton task versions and SHAs" --body "Updates task versions and SHA references to pass Enterprise Contract." --assignee @me%s\n  gh pr merge --auto --rebase %s\n' \
+          "$path" "$fork" "$fix_branch" "$base_branch" "$head_ref" "${label_flag:+ $label_flag}" "$fix_branch" \
           >> "$AUTORELEASE_PUSH_LOG"
       fi
     done
@@ -521,6 +629,22 @@ print_summary() {
     for entry in "${REPOS_SKIPPED[@]}"; do
       echo "  - ${entry%%:*}"
     done
+  fi
+
+  if [ "${#REPOS_DENIED[@]}" -gt 0 ]; then
+    echo ""
+    echo "EC deny rules need a manual fix (${#REPOS_DENIED[@]}):"
+    for entry in "${REPOS_DENIED[@]}"; do
+      echo "  ✗ ${entry%%:*} (${entry##*:} active denial(s))"
+    done
+    echo "  Details are printed per repo above. Edit the .tekton/ refs, then re-run:"
+    echo "  /autorelease $VERSION"
+  fi
+
+  if [ "$DENY_RULES_CHECKED" -eq 0 ]; then
+    echo ""
+    echo "⚠ EC deny rules were NOT checked (policy-data unavailable): a clean run"
+    echo "  here does not prove EC will pass."
   fi
 
   if [ "${#REPOS_FAILED[@]}" -gt 0 ]; then
@@ -563,6 +687,13 @@ main() {
     die "Failed to download/verify pipeline-patcher" \
       "Check network connectivity and GitHub access"
   echo "✓ Pipeline-patcher checksum verified"
+
+  if deny_rules_load; then
+    DENY_RULES_CHECKED=1
+    echo "✓ EC deny rules loaded"
+  else
+    echo "⚠ EC deny rules NOT loaded — refs will not be checked against them"
+  fi
   echo ""
 
   # Tracker integration (lib/jira-tracker.sh already sourced at top; no re-source needed).
@@ -591,7 +722,7 @@ main() {
   local updated_count=${#REPOS_UPDATED[@]}
   local failed_count=${#REPOS_FAILED[@]}
 
-  if [ "$failed_count" -gt 0 ]; then
+  if [ "$failed_count" -gt 0 ] || [ "${#REPOS_DENIED[@]}" -gt 0 ]; then
     exit 1
   fi
 
