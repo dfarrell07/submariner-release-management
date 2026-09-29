@@ -1,0 +1,9 @@
+---
+entries:
+- schema: olm.package
+  name: submariner
+  defaultChannel: stable-0.24
+- schema: olm.channel
+  name: stable-0.24
+  entries:
+  - name: submariner.v0.24.1
