@@ -1,0 +1,1 @@
+export KUSTOMIZE_VERSION=v5.7.1
