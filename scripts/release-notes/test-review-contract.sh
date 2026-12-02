@@ -163,6 +163,55 @@ issue_count() {
     "$stage"
 }
 
+echo "=== Bundle CVE trackers ==="
+assert_eq 'bundle tracker maps to the bundle component' \
+  "$(source "$SCRIPT_DIR/../lib/release-notes-common.sh" && map_component_name rhacm2/submariner-operator-bundle 0-23)" \
+  submariner-bundle-0-23
+
+echo "=== CVE fix verification ==="
+# Stubs for oc, skopeo and oras: a multi-arch gateway image and a single-arch
+# bundle image, each with a Clair report that does not list the CVE, listed the
+# way oras 1.3 ("referrers") and older ("manifests") print it.
+verify_dir="$TEST_ROOT/verify"
+mkdir -p "$verify_dir/bin"
+cat > "$verify_dir/bin/oc" <<'EOF'
+#!/bin/bash
+[[ " $* " == *" -o json "* ]] || exit 0
+cat <<JSON
+{"spec": {"components": [
+  {"name": "submariner-gateway-0-23", "containerImage": "quay.io/test/gateway@sha256:1111"},
+  {"name": "submariner-bundle-0-23", "containerImage": "quay.io/test/bundle@sha256:2222"}]}}
+JSON
+EOF
+cat > "$verify_dir/bin/skopeo" <<'EOF'
+#!/bin/bash
+case "$*" in
+  *gateway*) echo '{"manifests": [{"digest": "sha256:3333", "platform": {"architecture": "amd64"}}]}' ;;
+  *bundle*) echo '{"mediaType": "application/vnd.docker.distribution.manifest.v2+json", "layers": []}' ;;
+esac
+EOF
+cat > "$verify_dir/bin/oras" <<'EOF'
+#!/bin/bash
+case "$1" in
+  discover)
+    printf '{"%s": [{"digest": "sha256:4444"}]}\n' "${ORAS_REFERRERS_KEY:-referrers}" ;;
+  pull)
+    while [[ $# -gt 0 && "$1" != --output ]]; do shift; done
+    echo '{"vulnerabilities": {}}' > "$2/clair-report-amd64.json" ;;
+esac
+EOF
+chmod +x "$verify_dir/bin/oc" "$verify_dir/bin/skopeo" "$verify_dir/bin/oras"
+printf '%s\n' 'spec:' '  snapshot: submariner-0-23-test' '  data:' '    releaseNotes:' '      cves:' \
+  '        - key: CVE-2026-10001' '          component: submariner-gateway-0-23' \
+  '        - key: CVE-2026-10001' '          component: submariner-bundle-0-23' > "$verify_dir/release.yaml"
+for key in referrers manifests; do
+  verify_rc=0
+  verify_output=$(PATH="$verify_dir/bin:$PATH" ORAS_REFERRERS_KEY=$key \
+    "$SCRIPT_DIR/verify-cve-fixes.sh" "$verify_dir/release.yaml" 2>&1) || verify_rc=$?
+  assert_eq "CVE on a gateway and the bundle verifies (oras $key)" "$verify_rc" 0
+  assert_contains "bundle Clair report is used (oras $key)" "$verify_output" 'submariner-bundle-0-23: ✓ CVE absent'
+done
+
 echo "=== Prepare contract ==="
 IFS=$'\t' read -r repo stage data tools tmp < <(
   new_fixture 'mixed path' ACM-100 ACM-200 ACM-300 ACM-400 ACM-500 ACM-600

@@ -49,6 +49,7 @@ calculate_acm_version() {
 # Args: $1=pscomponent (e.g., rhacm2/submariner-operator-rhel9)
 #       $2=version-dash (e.g., 0-22)
 # Returns: component-name (e.g., submariner-operator-0-22)
+#          submariner-bundle-0-22 for the operator bundle's trackers
 #          "EXCLUDE" for submariner-addon (built separately)
 #          "UNKNOWN" for unrecognized components
 map_component_name() {
@@ -64,6 +65,9 @@ map_component_name() {
       ;;
     "rhacm2/submariner-addon-rhel9")
       echo "EXCLUDE"  # Built separately in ACM/MCE - don't include
+      ;;
+    "rhacm2/submariner-operator-bundle")
+      echo "submariner-bundle-${VERSION_DASH}"
       ;;
     "rhacm2/submariner-rhel9-operator")
       # Alternative label format for operator (rhel9 in middle)
