@@ -447,6 +447,42 @@ assert_eq 'missing evidence bundle rejects apply' "$missing_rc" 1
 assert_contains 'missing evidence has explicit error' "$missing_output" \
   'Evidence bundle missing or unsafe for ACM-950'
 
+echo "=== Last published date with BSD date ==="
+IFS=$'\t' read -r collect_repo collect_stage collect_data collect_tools _ < <(
+  new_fixture bsd-date
+)
+mkdir -p "$collect_repo/releases/0.23/prod"
+cp "$collect_stage" "$collect_repo/releases/0.23/prod/submariner-0-23-0-prod-test.yaml"
+cat > "$collect_tools/skopeo" <<'EOF'
+#!/bin/bash
+[[ "$*" == 'inspect docker://registry.redhat.io/rhacm2/submariner-rhel9-operator:v0.23' ]] || exit 1
+jq -n --arg label "$TEST_BUILD_DATE" '{Labels: {"build-date": $label}}'
+EOF
+cat > "$collect_tools/date" <<'EOF'
+#!/bin/bash
+for arg; do
+  [[ "$arg" == -d* ]] && exit 1
+done
+exec /bin/date "$@"
+EOF
+chmod +x "$collect_tools/skopeo" "$collect_tools/date"
+while read -r build_date expected; do
+  if collect_output=$(cd "$collect_repo" && \
+    PATH="$collect_tools:$PATH" TZ=America/New_York TEST_BUILD_DATE="$build_date" \
+    RELEASE_NOTES_DATA="$collect_data" \
+    "$SCRIPT_DIR/collect.sh" 0.23.1 --stage-yaml "$collect_stage" 2>&1); then
+    assert_eq "last published date for $build_date" \
+      "$(jq -r '.metadata.last_published_date' "$collect_data")" "$expected"
+  else
+    fail "collect failed for $build_date ($collect_output)"
+  fi
+done <<'EOF'
+2026-12-02T03:05:33Z 2026-12-01
+2026-12-02T03:05:33 2026-12-02
+2026-12-02 2026-12-02
+2026-02-30T00:00:00Z
+EOF
+
 echo
 echo "Results: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

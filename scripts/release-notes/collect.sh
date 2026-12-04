@@ -201,7 +201,17 @@ else
     jq -r '.Labels["build-date"] // empty' || true)
 
   if [[ -n "$BUILD_DATE" ]]; then
-    LAST_PUBLISHED_DATE=$(date -d "$BUILD_DATE" +%Y-%m-%d 2>/dev/null || echo "")
+    LAST_PUBLISHED_DATE=$(date -d "$BUILD_DATE" +%Y-%m-%d 2>/dev/null ||
+      jq -nr --arg label "$BUILD_DATE" '
+        # Validate local labels as UTC, then keep their original calendar date.
+        ($label | if length == 10 then . + "T00:00:00Z"
+                  elif endswith("Z") then .
+                  else . + "Z" end) as $utc
+        | ($utc | fromdateiso8601) as $epoch
+        | select(($epoch | todateiso8601) == $utc)
+        | if ($label | endswith("Z")) then $epoch | strflocaltime("%Y-%m-%d")
+          else $label[:10] end
+      ' 2>/dev/null || true)
     if [[ -n "$LAST_PUBLISHED_DATE" ]]; then
       echo "✓ Found last published version: $LAST_TAG (built $BUILD_DATE)"
       echo "  Last published date: $LAST_PUBLISHED_DATE (for filtering old issues)"
