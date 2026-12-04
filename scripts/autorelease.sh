@@ -377,7 +377,7 @@ handle_step_override() {
 
   # Release-YAML steps (componentStage, componentProd) need releaseName stored so
   # downstream steps (fbcCatalogUpdate) can verify the release Succeeded. When
-  # completing by hand, auto-detect the newest YAML for the right type.
+  # completing by hand, auto-detect the latest YAML for the full version and type.
   if [ "$action" = "complete" ]; then
     local _rel_type=""
     case "$step_key" in
@@ -386,10 +386,11 @@ handle_step_override() {
     esac
     if [ -n "$_rel_type" ]; then
       local _ver_stream="${version%.*}"
+      local _ver_full_dash="${version//./-}"
       local _rel_dir="$GIT_ROOT/releases/$_ver_stream/$_rel_type"
       local _yaml=""
-      # shellcheck disable=SC2012  # ls -t needed for time-sort; no filenames with spaces
-      _yaml=$(ls -t "$_rel_dir"/submariner-*.yaml 2>/dev/null | head -1 || true)
+      # Match create-component-release.sh's filename order; checkout mtimes are arbitrary.
+      _yaml=$(find "$_rel_dir" -name "submariner-${_ver_full_dash}-${_rel_type}-*.yaml" -type f 2>/dev/null | sort | tail -1 || true)
       if [ -n "$_yaml" ]; then
         local _rel_name
         _rel_name=$(basename "$_yaml" .yaml)
