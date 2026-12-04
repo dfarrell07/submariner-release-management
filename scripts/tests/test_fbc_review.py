@@ -176,26 +176,40 @@ class PipelineContract(unittest.TestCase):
 
 
 class TenantContract(unittest.TestCase):
-    def test_retest_of_a_pr_snapshot_is_not_releasable(self):
+    def test_push_snapshot_wins_over_newer_passing_pr_retest(self):
         app = "submariner-fbc-5-0"
+        revision = "a" * 40
+        digest = "b" * 64
         snapshot = {
             "metadata": {
-                "name": app + "-fixture",
+                "name": app + "-pr-retest",
                 "creationTimestamp": "2026-09-24T00:00:00Z",
                 "labels": {
                     "pac.test.appstudio.openshift.io/event-type": "retest-all-comment",
                     "pac.test.appstudio.openshift.io/original-prname": app
                     + "-on-pull-request",
                 },
+                "annotations": {
+                    "test.appstudio.openshift.io/status": json.dumps([
+                        {"scenario": f"submariner-fbc-{kind}-5-0", "status": "TestPassed",
+                         "completionTime": "2026-09-24T01:00:00Z"}
+                        for kind in ("standard", "operator")
+                    ])
+                },
             },
+            "status": {"conditions": [
+                {"type": "AppStudioIntegrationStatus", "status": "True", "reason": "Finished"},
+                {"type": "AppStudioTestSucceeded", "status": "True", "reason": "Passed"},
+            ]},
             "spec": {
                 "application": app,
                 "components": [
                     {
                         "name": app,
+                        "containerImage": f"quay.io/redhat-user-workloads/submariner-tenant/{app}@sha256:{digest}",
                         "source": {
                             "git": {
-                                "revision": "a" * 40,
+                                "revision": revision,
                                 "url": "https://github.com/stolostron/submariner-operator-fbc",
                             }
                         },
@@ -203,15 +217,44 @@ class TenantContract(unittest.TestCase):
                 ],
             },
         }
+        push = copy.deepcopy(snapshot)
+        push["metadata"].update(name=app + "-push", creationTimestamp="2026-09-23T00:00:00Z")
+        push["metadata"]["labels"] = {
+            "pac.test.appstudio.openshift.io/event-type": "push",
+            "pac.test.appstudio.openshift.io/original-prname": app + "-on-push",
+        }
+        bundle = f"image: quay.io/example/bundle@sha256:{digest}\nrelatedImages:\n" + "".join(
+            f"- image: quay.io/example/{name}@sha256:{digest}\n  name: {name}\n"
+            for name in ("submariner-operator", "submariner-gateway", "submariner-globalnet",
+                         "submariner-routeagent", "submariner-lighthouse-agent",
+                         "submariner-lighthouse-coredns", "nettest-rhel9")
+        )
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "curl").write_text(
-                '#!/bin/bash\nwhile [ "$#" -gt 0 ]; do\n'
-                'case "$1" in -o) file=$2; shift 2 ;; *) shift ;; esac\ndone\n'
-                'printf "image: quay.io/example@sha256:%064d\\n" 0 > "$file"\nprintf 200\n'
+            (root / "curl").write_text(r'''#!/bin/bash
+case "${!#}" in
+  */commits/main) cat >/dev/null; printf '{"sha":"%s"}\n' "$INPUT_COMMIT" ;;
+  */"commits?sha=$INPUT_COMMIT&path="*) cat >/dev/null; printf '[{"sha":"%s"}]\n' "$INPUT_COMMIT" ;;
+  */compare/*)
+    cat >/dev/null
+    base=${!#}; base=${base##*/}; base=${base%%...*}
+    printf '{"base_commit":{"sha":"%s"},"merge_base_commit":{"sha":"%s"},"status":"ahead"}\n' "$base" "$base" ;;
+  */catalog-5-0/bundles/bundle-v0.24.1.yaml) printf '%s' "$BUNDLE" > "$3"; printf 200 ;;
+  */submariner.clusterserviceversion.yaml) printf '%s' "$BUNDLE" ;;
+  *) exit 22 ;;
+esac
+''')
+            (root / "oc").write_text(r'''#!/bin/bash
+case "$1 $2" in
+  'get snapshots') printf '%s\n' "$SNAPSHOT_JSON" ;;
+  'image extract') printf '%s' "$BUNDLE" > "${5#*:}bundle-v0.24.1.yaml" ;;
+  *) exit 1 ;;
+esac
+''')
+            (root / "skopeo").write_text(
+                f'#!/bin/bash\nprintf \'%s\\n\' \'{{"Labels":{{"org.opencontainers.image.revision":"{revision}"}}}}\'\n'
             )
-            (root / "oc").write_text('#!/bin/bash\nprintf "%s\\n" "$SNAPSHOT_JSON"\n')
-            for tool in ("oc", "curl"):
+            for tool in ("oc", "curl", "skopeo"):
                 (root / tool).chmod(0o755)
             result = subprocess.run(
                 [str(ROOT / "scripts/verify-fbc-release.sh"), "0.24.1"],
@@ -219,13 +262,18 @@ class TenantContract(unittest.TestCase):
                     os.environ,
                     PATH=temporary + ":" + os.environ["PATH"],
                     FBC_OCP_VERSIONS="5-0",
-                    SNAPSHOT_JSON=json.dumps({"items": [snapshot]}),
+                    FBC_EXPECTED_COMMIT="",
+                    FBC_EXPECTED_SNAPSHOTS="",
+                    GITHUB_TOKEN="fixture",
+                    SNAPSHOT_JSON=json.dumps({"items": [snapshot, push]}),
+                    BUNDLE=bundle,
+                    INPUT_COMMIT="c" * 40,
                 ),
                 capture_output=True,
                 text=True,
             )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("not the push pipeline", result.stderr)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["snapshots"]["5-0"], push["metadata"]["name"])
 
     def test_stale_catalog_cannot_bypass_build_map(self):
         with tempfile.TemporaryDirectory() as temporary:

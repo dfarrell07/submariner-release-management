@@ -51,25 +51,86 @@ _fbc_github_get() {
     curl --config - -fsS --connect-timeout 10 --max-time 30 "$1"
 }
 
-# Event names alone cannot establish main-branch provenance: retests can be PRs.
-declare -A _FBC_MERGED_REVISIONS=()
-fbc_revision_on_main() {
-  local revision="$1" comparison
-  [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || return 1
-  [ "${_FBC_MERGED_REVISIONS[$revision]:-}" != yes ] || return 0
+_fbc_github_get_with_retry() {
   # Authenticate when possible to avoid the anonymous rate limit. The header goes
   # through curl's stdin config so the token stays out of the process list.
-  local token="${GITHUB_TOKEN:-}"
+  local token="${GITHUB_TOKEN:-}" response
   if [ -z "$token" ] && command -v gh >/dev/null 2>&1; then
     token=$(gh auth token 2>/dev/null || true)
   fi
-  local url="https://api.github.com/repos/stolostron/submariner-operator-fbc/compare/${revision}...main?per_page=1"
   # A stale or revoked token gets a 401 even for public data, so retry anonymously once.
-  comparison=$(_fbc_github_get "$url" "$token") ||
-    { [ -n "$token" ] && comparison=$(_fbc_github_get "$url" ""); } || return 1
-  jq -e --arg revision "$revision" '
-    .base_commit.sha == $revision and .merge_base_commit.sha == $revision and
-    (.status == "ahead" or .status == "identical")
-  ' <<< "$comparison" >/dev/null || return 1
-  _FBC_MERGED_REVISIONS[$revision]=yes
+  response=$(_fbc_github_get "$1" "$token") ||
+    { [ -n "$token" ] && response=$(_fbc_github_get "$1" ""); } || return 1
+  printf '%s\n' "$response"
+}
+
+# Resolve main to a commit SHA for catalog reads and path history.
+fbc_main_commit() {
+  local repo_url="https://api.github.com/repos/stolostron/submariner-operator-fbc"
+  local response
+  response=$(_fbc_github_get_with_retry "$repo_url/commits/main") || return 1
+  jq -ers '
+    select(length == 1) | .[0].sha | strings | select(test("\\A[0-9a-f]{40}\\z"))
+  ' <<< "$response" 2>/dev/null
+}
+
+# Return the latest commit for each push trigger path at the supplied main SHA.
+declare -A _FBC_BUILD_INPUT_COMMITS=()
+fbc_latest_build_input_commits() {
+  local ocp="$1" main_sha="$3" path key response sha
+  local repo_url="https://api.github.com/repos/stolostron/submariner-operator-fbc"
+  local -a revisions=()
+  [[ "$ocp" =~ ^[0-9]+-[0-9]+$ && "$main_sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+  # Keep these paths in sync with the FBC push PipelineRun's pathChanged filters.
+  for path in "catalog-$ocp" "catalog.Dockerfile" ".tekton/images-mirror-set.yaml" \
+    ".tekton/submariner-fbc-$ocp-push.yaml" ".tekton/submariner-fbc-$ocp-pull-request.yaml"; do
+    key="$main_sha:$path"
+    if [ -z "${_FBC_BUILD_INPUT_COMMITS[$key]+x}" ]; then
+      response=$(_fbc_github_get_with_retry \
+        "$repo_url/commits?sha=$main_sha&path=$path&per_page=1") || return 1
+      sha=$(jq -ers '
+        select(length == 1 and (.[0] | type == "array")) | .[0] |
+        if length == 0 then "" else .[0].sha | strings | select(test("\\A[0-9a-f]{40}\\z")) end
+      ' <<< "$response" 2>/dev/null) || return 1
+      _FBC_BUILD_INPUT_COMMITS[$key]="$sha"
+    fi
+    sha="${_FBC_BUILD_INPUT_COMMITS[$key]}"
+    [ -z "$sha" ] || revisions+=("$sha")
+  done
+  read -r -a "$2" <<< "${revisions[*]-}"
+}
+
+# Return 0 for ancestry, 1 for non-ancestry, and 2 if the comparison is unavailable.
+declare -A _FBC_COMPARISONS=()
+_fbc_compare_ancestry() {
+  local commit="$1" candidate="$2" key="$1...$2" comparison contains
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || return 2
+  case "${_FBC_COMPARISONS[$key]:-}" in
+    yes) return 0 ;;
+    no) return 1 ;;
+  esac
+  comparison=$(_fbc_github_get_with_retry \
+    "https://api.github.com/repos/stolostron/submariner-operator-fbc/compare/$key?per_page=1") || return 2
+  contains=$(jq -ers --arg commit "$commit" '
+    select(length == 1) | .[0] |
+    select(.base_commit.sha == $commit and (.merge_base_commit.sha | test("\\A[0-9a-f]{40}\\z"))) |
+    select(.status == "ahead" or .status == "identical" or .status == "behind" or .status == "diverged") |
+    if .merge_base_commit.sha == $commit and (.status == "ahead" or .status == "identical")
+    then "yes" else "no" end
+  ' <<< "$comparison" 2>/dev/null) || return 2
+  # An unmerged revision can reach main later. Two fixed SHAs cannot change ancestry.
+  if [ "$contains" = yes ] || [ "$candidate" != main ]; then
+    _FBC_COMPARISONS[$key]="$contains"
+  fi
+  [ "$contains" = yes ]
+}
+
+fbc_revision_contains_commit() {
+  [[ "$1" =~ ^[0-9a-f]{40}$ ]] || return 2
+  _fbc_compare_ancestry "$2" "$1"
+}
+
+# Event names alone cannot establish main-branch provenance: retests can be PRs.
+fbc_revision_on_main() {
+  _fbc_compare_ancestry "$1" main || return 1
 }
