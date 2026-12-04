@@ -103,9 +103,35 @@ other=$(jq '.spec.application="submariner-0-98"' <<< "$pr")
 list=$(jq -cn --argjson old "$fixture" --argjson pr "$pr" --argjson retest "$retest" --argjson other "$other" --argjson newer "$newer" '{items:[$pr,$newer,$retest,$other,$old]}')
 assert_eq 'selector sorts and rejects PR builds, retests and other applications' \
   "$(latest_component_snapshot submariner-0-99 <<< "$list" | jq -r '.metadata.name')" submariner-0-99-newer
-bad=$(jq '.metadata.labels["pac.test.appstudio.openshift.io/pull-request"]="123"' <<< "$newer")
-assert_eq 'push-like event with a PR label is excluded' \
-  "$(jq -cn --argjson s "$bad" '{items:[$s]}' | latest_component_snapshot submariner-0-99 || true)" ''
+labelled_retest=$(jq '.metadata.name="submariner-0-99-pr-push-retest" | .metadata.labels += {
+  "pac.test.appstudio.openshift.io/pull-request": "123",
+  "pac.test.appstudio.openshift.io/original-prname": "operator-on-push"}' <<< "$retest")
+for event in push incoming; do
+  labelled=$(jq --arg event "$event" '.metadata.labels += {
+    "pac.test.appstudio.openshift.io/event-type": $event,
+    "pac.test.appstudio.openshift.io/pull-request": "123"}' <<< "$newer")
+  candidates=$(jq -cn --argjson merged "$labelled" --argjson labelled_retest "$labelled_retest" \
+    --argjson retest "$retest" '{items:[$retest,$merged,$labelled_retest]}')
+  assert_eq "candidate selector keeps labelled $event and skips both PR retests" \
+    "$(component_snapshot_candidates submariner-0-99 <<< "$candidates" | jq -r '.[].metadata.name')" submariner-0-99-newer
+done
+
+# Label presence identifies manual assembly regardless of its value or copied
+# build event. Both the candidate list and latest lookup must exclude it.
+for event in push incoming retest-all-comment; do
+  for label in true '' false; do
+    manual=$(jq --arg event "$event" --arg label "$label" '
+      .metadata.name="submariner-0-99-manual" |
+      .metadata.labels["pac.test.appstudio.openshift.io/event-type"]=$event |
+      .metadata.labels["pac.test.appstudio.openshift.io/original-prname"]="operator-on-push" |
+      .metadata.labels["submariner.io/manual-assemble"]=$label' <<< "$newer")
+    manual_list=$(jq -cn --argjson manual "$manual" --argjson built "$fixture" '{items:[$manual,$built]}')
+    assert_eq "candidate selector excludes manual $event with label '$label'" \
+      "$(component_snapshot_candidates submariner-0-99 <<< "$manual_list" | jq -r '.[].metadata.name')" submariner-0-99-push
+    assert_eq "latest selector excludes manual $event with label '$label'" \
+      "$(latest_component_snapshot submariner-0-99 <<< "$manual_list" | jq -r '.metadata.name')" submariner-0-99-push
+  done
+done
 
 # Exercise real candidate lookup against controlled transport responses.
 OC_RC=0 OC_CALLS="$TMP/oc-calls" GS_RC=0 GS_DATA='{}'

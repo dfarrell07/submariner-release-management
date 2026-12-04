@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Select the newest branch-build snapshot from a SnapshotList on stdin.
-# PR retests need provenance too: an event name alone does not identify a push.
+# A merged push can carry its PR label. A retest needs a push pipeline and no PR label.
+# Manual assembly is not a Konflux build; only an explicitly named snapshot
+# (optional second argument) may bypass that exclusion.
 component_snapshot_candidates() {
-  jq -ce --arg app "$1" '
+  jq -ce --arg app "$1" --arg snapshot "${2:-}" '
     if (.items | type) != "array" then error("invalid SnapshotList") else
       [.items[] | select(.spec.application == $app) |
-       select(.metadata.labels["pac.test.appstudio.openshift.io/pull-request"] == null) |
+       select(.metadata.name == $snapshot or
+         (.metadata.labels // {} | has("submariner.io/manual-assemble") | not)) |
        select(.metadata.labels["pac.test.appstudio.openshift.io/event-type"] as $event |
          $event == "push" or $event == "incoming" or
          ($event == "retest-all-comment" and
+          (.metadata.labels | has("pac.test.appstudio.openshift.io/pull-request") | not) and
           (.metadata.labels["pac.test.appstudio.openshift.io/original-prname"] // "" | endswith("-on-push"))))] |
       sort_by(.metadata.creationTimestamp) | reverse
     end'
@@ -16,6 +20,24 @@ component_snapshot_candidates() {
 
 latest_component_snapshot() {
   component_snapshot_candidates "$1" | jq -ce '.[0] // empty'
+}
+
+# Empty output means the snapshot or its bundle image could not be read.
+_bundle_digest() {
+  local image
+  image=$(oc get snapshot "$1" -n submariner-tenant \
+    -o jsonpath="{.spec.components[?(@.name==\"$2\")].containerImage}" 2>/dev/null) || return 0
+  grep -oE 'sha256:[a-f0-9]+' <<< "$image" || true
+}
+
+# Kubernetes creationTimestamp is UTC RFC3339. Return 2 if either time is unreadable.
+snapshot_created_after() {
+  local chosen source
+  chosen=$(oc get snapshot "$1" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' |
+    jq -Rer 'fromdateiso8601') && [ -n "$chosen" ] || return 2
+  source=$(oc get snapshot "$2" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' |
+    jq -Rer 'fromdateiso8601') && [ -n "$source" ] || return 2
+  [ "$chosen" -gt "$source" ]
 }
 
 # Validate the complete immutable payload for a component application.

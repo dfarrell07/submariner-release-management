@@ -39,15 +39,16 @@ verify_upstreamRelease() {
 # Stop a step that needs v$VERSION unless the tag exists on all five repos, or the
 # operator chose a pre-tag candidate with ALLOW_PRE_TAG_CANDIDATE=true. A failed
 # check always stops, override or not: it proves nothing about the tag.
-# Args: $1=version $2=step_key
+# Args: $1=version $2=step_key $3=optional variable to receive tag availability (true/false)
 # Returns: 0 to continue, 1 to stop. Never 2: the conductor reads a script's exit 2
 # as "nothing to update".
 require_upstream_tag() {
-  local version="$1" step="$2" rc=0
+  local version="$1" step="$2" tag_result="${3:-}" rc=0
   verify_upstreamRelease "$version" >/dev/null || rc=$?
   case "$rc" in
     0)
       echo "✓ v$version is on all five component repos"
+      [ -z "$tag_result" ] || printf -v "$tag_result" '%s' true
       return 0
       ;;
     1) ;;
@@ -67,5 +68,6 @@ require_upstream_tag() {
 
   echo "⚠️  WARNING: continuing without v$version because ALLOW_PRE_TAG_CANDIDATE=true." >&2
   echo "   $step will use a pre-tag candidate. Do not ship it as the $version release." >&2
+  [ -z "$tag_result" ] || printf -v "$tag_result" '%s' false
 }
 

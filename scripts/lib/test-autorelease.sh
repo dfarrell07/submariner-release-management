@@ -395,9 +395,14 @@ echo "=== handle_step_override Tests ==="
 
 # Save original update_step and install mock
 _orig_update_step=$(declare -f update_step)
+_orig_get_step_override=$(declare -f get_step)
+get_step() { :; }
 _UPDATE_STEP_CALLS=()
+_FAIL_OVERRIDE_WRITE=false
 update_step() {
   _UPDATE_STEP_CALLS+=("$1|$2|$3|$4|$5")
+  # Simulate a write failure that is hidden in best-effort mode.
+  [ "$_FAIL_OVERRIDE_WRITE" != true ] || [ "${6:-}" != --strict ]
 }
 
 # 15: Valid step key accepted
@@ -553,11 +558,80 @@ handle_step_override "0.99.1" "bundleShas" "complete" "FAKE-123" 2>/dev/null
 assert_eq "no-cascade: --complete is exactly 1 call" \
   "${#_UPDATE_STEP_CALLS[@]}" "1"
 
+# bundleShas completion preserves the rebuild baseline without changing the
+# shipping snapshot used by snapshot_step_data and the staleness rules.
+_completion_log=$(mktemp)
+for _override_data in \
+  '{"sourceSnapshot":"snap-source","version":"0.99.1"}' \
+  '{"sourceSnapshot":"snap-source","snapshot":"snap-shipping","version":"0.99.1"}' \
+  '{"sourceSnapshot":null,"snapshot":"snap-shipping","version":"0.99.1"}' \
+  '{"snapshot":"snap-legacy"}' '{}'; do
+  get_step() { jq -cn --argjson data "$_override_data" '{data:$data}'; }
+  _UPDATE_STEP_CALLS=()
+  handle_step_override "0.99.1" "bundleShas" "complete" "FAKE-123" 2>"$_completion_log"
+  if jq -e '.snapshot' <<< "$_override_data" >/dev/null; then
+    assert_eq "known shipping snapshot needs no stale-results warning" \
+      "$(grep -cF 'will not be flagged stale' "$_completion_log" || true)" 0
+  else
+    assert_contains "missing shipping snapshot warns about earlier results" "$(cat "$_completion_log")" \
+      "earlier stage and QE results will not be flagged stale"
+    assert_contains "missing shipping snapshot explains how to record it" "$(cat "$_completion_log")" \
+      "bundle SHA update after the rebuild"
+  fi
+  _override_result=$(cut -d '|' -f4 <<< "${_UPDATE_STEP_CALLS[0]}")
+  assert_eq "bundleShas --complete explicitly records the source key ($_override_data)" \
+    "$(jq 'has("sourceSnapshot")' <<< "$_override_result")" true
+  assert_eq "bundleShas --complete keeps source or records none ($_override_data)" \
+    "$(jq -c '.sourceSnapshot' <<< "$_override_result")" \
+    "$(jq -c '.sourceSnapshot // null' <<< "$_override_data")"
+  assert_eq "bundleShas --complete keeps shipping snapshot ($_override_data)" \
+    "$(jq -r '.snapshot // empty' <<< "$_override_result")" \
+    "$(jq -r '.snapshot // empty' <<< "$_override_data")"
+  _UPDATE_STEP_CALLS=()
+  handle_step_override "0.99.1" "bundleShas" "in_progress" "FAKE-123" 2>/dev/null
+  assert_eq "bundleShas --refresh clears source ($_override_data)" \
+    "${_UPDATE_STEP_CALLS[0]}" '0.99.1|bundleShas|in_progress|{}|FAKE-123'
+done
+rm -f "$_completion_log"
+
+# get_step runs in a command substitution, so record reads in a file.
+_override_reads=$(mktemp)
+get_step() {
+  local first_read=false
+  [ -s "$_override_reads" ] || first_read=true
+  echo "$2" >> "$_override_reads"
+  [ "$first_read" = false ] || return 1
+  echo '{"data":{"snapshot":"snap-shipping","sourceSnapshot":"snap-source"}}'
+}
+_UPDATE_STEP_CALLS=()
+if handle_step_override "0.99.1" "bundleShas" "complete" "FAKE-123" 2>/dev/null; then
+  assert_eq "bundleShas --complete preserves shipping snapshot after a failed read" \
+    "${_UPDATE_STEP_CALLS[0]:-}" \
+    '0.99.1|bundleShas|complete|{"snapshot":"snap-shipping","sourceSnapshot":"snap-source"}|FAKE-123'
+else
+  assert_eq "bundleShas --complete skips the write on a failed read" "${#_UPDATE_STEP_CALLS[@]}" "0"
+  assert_eq "bundleShas --complete stops after one failed read" "$(cat "$_override_reads")" "bundleShas"
+fi
+rm -f "$_override_reads"
+eval "$_orig_get_step_override"
+
 # 18h: --refresh on a leaf step also produces exactly 1 call.
 _UPDATE_STEP_CALLS=()
 handle_step_override "0.99.1" "fbcProdUrls" "in_progress" "FAKE-123" 2>/dev/null
 assert_eq "no-cascade: fbcProdUrls (leaf) is exactly 1 call" \
   "${#_UPDATE_STEP_CALLS[@]}" "1"
+
+get_step() { echo '{}'; }
+_FAIL_OVERRIDE_WRITE=true
+for _override_action in complete in_progress; do
+  override_exit=0
+  _override_output=$(handle_step_override "0.99.1" "bundleShas" "$_override_action" "FAKE-123" 2>&1) || override_exit=$?
+  assert_eq "bundleShas $_override_action fails on Jira write error" "$override_exit" 1
+  assert_contains "bundleShas $_override_action reports the write failure" "$_override_output" "Could not record bundleShas as $_override_action in Jira"
+  assert_eq "bundleShas $_override_action does not report success on write failure" \
+    "$(grep -cF "Step 'bundleShas' marked as" <<< "$_override_output" || true)" 0
+done
+eval "$_orig_get_step_override"
 
 # Restore original update_step
 eval "$_orig_update_step"

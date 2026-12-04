@@ -159,7 +159,7 @@ make bundle-image-update VERSION=0.21.2 SNAPSHOT=submariner-0-21-xxxxx
 2. Extracts 7 component SHAs (8 total with metrics-proxy duplicate)
 3. Updates `config/manager/patches/related-images.deployment.config.yaml`
 4. Runs `make bundle` to regenerate manifests
-5. Updates Dockerfile labels (version bumps only)
+5. Updates bundle Dockerfile labels on version bumps and SHA-only runs once bundle setup has added the Dockerfile
 6. Verifies all SHAs match snapshot
 7. Creates single commit with all changes
 
@@ -346,7 +346,7 @@ make create-component-release VERSION=0.22.1 TYPE=prod    # Production
 
 **What it does:**
 
-1. Verifies latest component snapshot (push event, tests passed, 9 components)
+1. Verifies the selected branch-build snapshot (tests passed, 9 components)
 2. Generates Release YAML (stage or prod mode)
 3. Validates with make test-remote
 4. Commits automatically
