@@ -170,6 +170,83 @@ if [ -n "$gate_line" ] && [ "$gate_line" -lt "$idem_line" ]; then echo "  ✓ ga
 else echo "  ✗ gate must run before idempotent exit"; FAIL=$((FAIL + 1)); fi
 
 echo ""
+echo "=== Bundle Version Label Tests ==="
+
+assert_eq() {
+  if [ "$2" = "$3" ]; then echo "  ✓ $1"; PASS=$((PASS + 1))
+  else echo "  ✗ $1 (got: '$2', want: '$3')"; FAIL=$((FAIL + 1)); fi
+}
+
+LABEL_FIX=$(mktemp -d)
+trap 'rm -rf "$LABEL_FIX"' EXIT
+printf 'FROM scratch\nLABEL csv-version="0.24.1"\nLABEL version="v0.24.1"\nLABEL release="v0.24.1"\n' >"$LABEL_FIX/stale"
+sed 's/0.24.1/0.24.3/g' "$LABEL_FIX/stale" >"$LABEL_FIX/expected"
+
+# Exercise the real main with current SHAs and only the labels needing repair.
+# Git is a spy: no branches, index or commits in the caller's repo are changed.
+for label_case in sha-only version-bump csv-only version-only release-only unprefixed current missing-version; do
+  cp "$LABEL_FIX/stale" "$LABEL_FIX/bundle.Dockerfile.konflux"
+  [ "$label_case" != current ] || cp "$LABEL_FIX/expected" "$LABEL_FIX/bundle.Dockerfile.konflux"
+  [ "$label_case" != missing-version ] || sed -i '/LABEL version=/d' "$LABEL_FIX/bundle.Dockerfile.konflux"
+  case "$label_case" in
+    csv-only|version-only|release-only)
+      cp "$LABEL_FIX/expected" "$LABEL_FIX/bundle.Dockerfile.konflux"
+      label="${label_case%-only}"
+      [ "$label" != csv ] || label=csv-version
+      sed -i "/^LABEL $label=/s/0.24.3/0.24.1/" "$LABEL_FIX/bundle.Dockerfile.konflux"
+      ;;
+    unprefixed) sed -i 's/="v/="/g' "$LABEL_FIX/bundle.Dockerfile.konflux" ;;
+  esac
+  LABEL_RC=0
+  (
+    cd "$LABEL_FIX"
+    # shellcheck disable=SC2034  # Globals consumed by the sourced main.
+    TRACKER_LIB=/nonexistent VERSION_DOT=0.24 TARGET_VERSION=v0.24.3 UPDATE_TYPE=sha-only PR_BRANCH=bundle-labels
+    # shellcheck disable=SC2034  # Consumed by commit_changes.
+    [ "$label_case" != version-bump ] || UPDATE_TYPE=version-bump
+    # shellcheck disable=SC2034  # Read by check_origin_already_updated.
+    COMPONENT_SHAS[submariner-operator]=sha256:abc
+    check_prerequisites() { :; }; parse_arguments() { :; }
+    find_release_tracker() { :; }; require_upstream_tag() { :; }
+    find_snapshot() { :; }; extract_shas() { :; }; check_component_versions() { :; }
+    update_config() { :; }; generate_bundle() { :; }; verify_shas() { :; }; print_summary() { :; }
+    git() {
+      case "$1" in
+        rev-parse) [ "$3" = origin/release-0.24 ] ;;
+        show)
+          case "$2" in
+            *:bundle/manifests/*) echo sha256:abc ;;
+            *:bundle.Dockerfile.konflux) cat bundle.Dockerfile.konflux ;;
+            *) return 1 ;;
+          esac
+          ;;
+        checkout) : ;;
+        add) printf '%s\n' "${@:2}" >>staged ;;
+        diff) ! { grep -qxF bundle.Dockerfile.konflux staged && ! cmp -s stale bundle.Dockerfile.konflux; } ;;
+        commit) echo commit >>commits ;;
+        *) return 1 ;;
+      esac
+    }
+    main
+  ) >"$LABEL_FIX/output" 2>&1 || LABEL_RC=$?
+  if [ "$label_case" = missing-version ]; then
+    assert_eq "missing version label does not pass as csv-version" "$LABEL_RC" 1
+  else
+    assert_eq "$label_case update succeeds" "$LABEL_RC" 0
+    LABEL_CONTENT=$(cat "$LABEL_FIX/bundle.Dockerfile.konflux")
+    assert_eq "$label_case labels match target" "$LABEL_CONTENT" "$(cat "$LABEL_FIX/expected")"
+    if [ "$label_case" = current ]; then
+      assert_eq "matching origin labels and SHAs skip the commit" "$(cat "$LABEL_FIX/commits" 2>/dev/null || true)" ""
+    else
+      assert_eq "$label_case labels alone produce a commit" "$(cat "$LABEL_FIX/commits" 2>/dev/null || true)" commit
+      (cd "$LABEL_FIX"; TARGET_VERSION=0.24.3 update_dockerfile_labels) >/dev/null
+      assert_eq "$label_case repeated label update is a no-op" "$(cat "$LABEL_FIX/bundle.Dockerfile.konflux")" "$LABEL_CONTENT"
+    fi
+  fi
+  rm -f "$LABEL_FIX/staged" "$LABEL_FIX/commits"
+done
+
+echo ""
 if [ "$FAIL" -eq 0 ]; then
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo "All $PASS tests passed"

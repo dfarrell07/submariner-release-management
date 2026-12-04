@@ -16,7 +16,7 @@
 #   - Extracts 7 component SHAs (8 total with metrics-proxy duplicate)
 #   - Updates config/manager/patches/related-images.deployment.config.yaml
 #   - Runs make bundle to regenerate manifests
-#   - Updates Dockerfile labels (version bumps only)
+#   - Updates Dockerfile labels to the target version
 #   - Verifies all SHAs match snapshot
 #   - Creates single commit with all changes
 #
@@ -449,8 +449,8 @@ check_component_versions() {
 # ━━━ STEP 1b: IDEMPOTENCY CHECK ━━━
 
 # Returns 0 (true) if origin/release-X.Y already has all target SHAs in its
-# bundle CSV — meaning the SHA-bump PR was already merged. Skips the full
-# generate/commit cycle to avoid timestamp-only noise commits on re-runs.
+# bundle CSV and matching version labels — meaning the SHA-bump PR was already
+# merged. Skips the full generate/commit cycle to avoid timestamp-only noise.
 check_origin_already_updated() {
   local ORIGIN_BRANCH="origin/release-${VERSION_DOT}"
 
@@ -459,14 +459,20 @@ check_origin_already_updated() {
     return 1
   fi
 
-  local ORIGIN_CSV
+  local ORIGIN_CSV ORIGIN_DOCKERFILE VERSION_NO_V="${TARGET_VERSION#v}"
   ORIGIN_CSV=$(git show "${ORIGIN_BRANCH}:bundle/manifests/submariner.clusterserviceversion.yaml" 2>/dev/null) || return 1
+
+  # Current SHAs alone do not prove the bundle labels were repaired on a retry.
+  ORIGIN_DOCKERFILE=$(git show "${ORIGIN_BRANCH}:bundle.Dockerfile.konflux" 2>/dev/null) || return 1
+  component_label_matches "$ORIGIN_DOCKERFILE" "$VERSION_NO_V" && \
+    grep -qF "csv-version=\"$VERSION_NO_V\"" <<< "$ORIGIN_DOCKERFILE" && \
+    grep -qF "release=\"v$VERSION_NO_V\"" <<< "$ORIGIN_DOCKERFILE" || return 1
 
   # Check the operator SHA as the representative component — if it matches,
   # all components from the same snapshot build also match.
   local OP_SHA="${COMPONENT_SHAS[submariner-operator]}"
   if echo "$ORIGIN_CSV" | grep -qF "$OP_SHA"; then
-    echo "✓ origin/release-${VERSION_DOT} already has snapshot SHAs — PR already merged and rebuilt"
+    echo "✓ origin/release-${VERSION_DOT} already has snapshot SHAs and version labels — PR already merged and rebuilt"
     COMMIT_CREATED=false
     return 0
   fi
@@ -529,37 +535,32 @@ generate_bundle() {
 # ━━━ STEP 4: UPDATE DOCKERFILE LABELS ━━━
 
 update_dockerfile_labels() {
-  if [ "$UPDATE_TYPE" = "version-bump" ]; then
-    echo ""
-    echo "Updating Dockerfile labels for version bump..."
+  echo ""
+  echo "Updating Dockerfile labels..."
 
-    if [ ! -f "bundle.Dockerfile.konflux" ]; then
-      die "bundle.Dockerfile.konflux not found" \
-        "Run bundle setup first: /konflux-bundle-setup ${VERSION_DOT}"
-    fi
+  if [ ! -f "bundle.Dockerfile.konflux" ]; then
+    die "bundle.Dockerfile.konflux not found" \
+      "Run bundle setup first: /konflux-bundle-setup ${VERSION_DOT}"
+  fi
 
-    local VERSION_NO_V="${TARGET_VERSION#v}"
+  local VERSION_NO_V="${TARGET_VERSION#v}"
 
-    sed -i \
-      -e "s/csv-version=\"[^\"]*\"/csv-version=\"$VERSION_NO_V\"/" \
-      -e "s/release=\"v[^\"]*\"/release=\"v$VERSION_NO_V\"/" \
-      -e "s/version=\"v[^\"]*\"/version=\"v$VERSION_NO_V\"/" \
-      bundle.Dockerfile.konflux
+  sed -E -i \
+    -e "s/csv-version=\"[^\"]*\"/csv-version=\"$VERSION_NO_V\"/" \
+    -e "s/(^|[[:space:]])release=\"[^\"]*\"/\\1release=\"v$VERSION_NO_V\"/" \
+    -e "s/(^|[[:space:]])version=\"[^\"]*\"/\\1version=\"v$VERSION_NO_V\"/" \
+    bundle.Dockerfile.konflux
 
-    # Verify labels updated
-    if grep -q "csv-version=\"$VERSION_NO_V\"" bundle.Dockerfile.konflux && \
-       grep -q "release=\"v$VERSION_NO_V\"" bundle.Dockerfile.konflux && \
-       grep -q "version=\"v$VERSION_NO_V\"" bundle.Dockerfile.konflux; then
-      echo "  csv-version=\"$VERSION_NO_V\""
-      echo "  release=\"v$VERSION_NO_V\""
-      echo "  version=\"v$VERSION_NO_V\""
-      echo "Dockerfile labels updated"
-    else
-      die "Failed to update Dockerfile labels"
-    fi
+  # Verify labels updated
+  if grep -q "csv-version=\"$VERSION_NO_V\"" bundle.Dockerfile.konflux && \
+     grep -q "release=\"v$VERSION_NO_V\"" bundle.Dockerfile.konflux && \
+     component_label_matches "$(cat bundle.Dockerfile.konflux)" "$VERSION_NO_V"; then
+    echo "  csv-version=\"$VERSION_NO_V\""
+    echo "  release=\"v$VERSION_NO_V\""
+    echo "  version=\"v$VERSION_NO_V\""
+    echo "Dockerfile labels updated"
   else
-    echo ""
-    echo "SHA-only update - skipping Dockerfile label update"
+    die "Failed to update Dockerfile labels"
   fi
 }
 
@@ -677,12 +678,8 @@ commit_changes() {
   git add config/manager/patches/related-images.deployment.config.yaml \
           bundle/ \
           config/bundle/kustomization.yaml \
-          config/manifests/kustomization.yaml
-
-  # Stage Dockerfile for version bumps
-  if [ "$UPDATE_TYPE" = "version-bump" ]; then
-    git add bundle.Dockerfile.konflux
-  fi
+          config/manifests/kustomization.yaml \
+          bundle.Dockerfile.konflux
 
   # Generate commit message based on update type
   local COMMIT_MSG
@@ -782,7 +779,7 @@ main() {
   extract_shas
   check_component_versions
 
-  # Idempotency: if origin/release-X.Y already has our target SHAs, the SHA-bump
+  # Idempotency: if origin/release-X.Y already has our target SHAs and labels, the SHA-bump
   # PR is already merged and rebuilt. Mark step complete so the conductor advances
   # to componentStage on the next re-run instead of looping here indefinitely.
   if check_origin_already_updated; then

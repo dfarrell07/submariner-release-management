@@ -145,7 +145,10 @@ case "$1 $2" in
     [ -z "${FAKE_OC_FAIL_GET:-}" ] || exit 1
     snap=$(jq -e --arg n "$3" '.items[] | select(.metadata.name == $n)' "$FAKE_SNAPSHOTS") || exit 1
     case "$*" in
-      *jsonpath*) jq -r '.spec.components[] | select(.name | startswith("submariner-bundle")) | .containerImage' <<<"$snap" ;;
+      *jsonpath*)
+        [ -z "${FAKE_OC_FAIL_BUNDLE_GET:-}" ] || exit 1
+        jq -r '.spec.components[] | select(.name | startswith("submariner-bundle")) | .containerImage' <<<"$snap"
+        ;;
       *) echo "$snap" ;;
     esac
     ;;
@@ -160,6 +163,16 @@ case "$1 $2" in
 esac
 STUB
 chmod +x "$FIX/bin/oc"
+
+export IMAGE_LOG="$FIX/image.log"
+cat >"$FIX/bin/skopeo" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$IMAGE_LOG"
+[ -z "${FAKE_INSPECT_FAIL:-}" ] || exit 1
+printf '%s\n' "${FAKE_IMAGE_INFO:-}"
+STUB
+chmod +x "$FIX/bin/skopeo"
+export FAKE_IMAGE_INFO='{"Labels":{"csv-version":"0.99.0","version":"v0.99.0","release":"v0.99.0"}}'
 
 R=registry.redhat.io/rhacm2
 cat >"$FIX/good.csv" <<CSV
@@ -276,7 +289,7 @@ assert_contains "newest mismatches → skip reported" "$MAIN_OUT" "(skipped 1 ne
 assert_contains "newest mismatches → skip explained" "$MAIN_OUT" \
   "    submariner-0-99-new: component digests don't match its bundle CSV"
 assert_eq "auto pick → digests checked once per candidate, bundle extracted once" \
-  "$(grep -c '^image extract' "$OC_LOG"):$(grep -c 'get snapshot submariner-0-99-mid' "$OC_LOG")" "1:2"
+  "$(grep -c '^image extract' "$OC_LOG"):$(grep -c 'get snapshot submariner-0-99-mid' "$OC_LOG")" "1:3"
 
 snaps new:06:b1:TestPassed mid:07:b1:TestPassed
 run_main stage
@@ -311,14 +324,62 @@ assert_contains "respin before rebuild → stale bundle" "$MAIN_OUT" "Stale bund
 assert_lacks    "respin before rebuild → step not completed" "$MAIN_CALLS" "update_step complete"
 
 echo ""
+echo "=== Bundle Version Label Tests ==="
+
+snaps new:a1:b1:TestPassed old:a1:b1:TestPassed
+for label in csv-version version release; do
+  for value in stale missing prefix; do
+    info=$(jq --arg k "$label" --arg v "$value" \
+      'if $v == "missing" then del(.Labels[$k])
+       elif $v == "prefix" then .Labels[$k] = (if $k == "csv-version" then "v0.99.0" else "0.99.0" end)
+       else .Labels[$k] = "0.99.1" end' <<<"$FAKE_IMAGE_INFO")
+    FAKE_IMAGE_INFO="$info" run_main stage
+    assert_eq "$label $value → stops before YAML or tracker writes" "$MAIN_RC:$MAIN_CALLS" "1:"
+    assert_contains "$label $value → clear error" "$MAIN_OUT" "Bundle version labels do not match 0.99.0"
+    assert_contains "$label $value → expected values" "$MAIN_OUT" "csv-version=0.99.0 version=v0.99.0 release=v0.99.0"
+  done
+done
+info=$(jq '.Labels.release = "v0.99.1"' <<<"$FAKE_IMAGE_INFO")
+FAKE_IMAGE_INFO="$info" ALLOW_UNVERIFIED_BUNDLE_VERSION=true run_main stage --snapshot submariner-0-99-old
+assert_eq "known mismatch cannot be overridden" "$MAIN_RC:$MAIN_CALLS" "1:"
+FAKE_IMAGE_INFO="$info" FAKE_RELEASED=1 run_main stage --snapshot submariner-0-99-old
+assert_eq "Succeeded release still stops on mismatched labels" "$MAIN_RC:$MAIN_CALLS" "1:"
+assert_contains "Succeeded release → mismatch error before idempotent exit" "$MAIN_OUT" "Bundle version labels do not match"
+
+FAKE_INSPECT_FAIL=1 run_main stage
+assert_eq "unreadable image labels → stops" "$MAIN_RC:$MAIN_CALLS" "1:"
+assert_contains "unreadable image labels → explicit override" "$MAIN_OUT" "ALLOW_UNVERIFIED_BUNDLE_VERSION=true"
+FAKE_IMAGE_INFO=invalid run_main stage
+assert_eq "invalid inspection JSON → stops" "$MAIN_RC:$MAIN_CALLS" "1:"
+FAKE_IMAGE_INFO='{"Labels":null}' ALLOW_UNVERIFIED_BUNDLE_VERSION=true run_main stage
+assert_eq "absent labels are a known mismatch, not an unreadable image" "$MAIN_RC:$MAIN_CALLS" "1:"
+FAKE_OC_FAIL_BUNDLE_GET=1 run_main stage
+assert_eq "unreadable bundle image reference → stops" "$MAIN_RC:$MAIN_CALLS" "1:"
+FAKE_INSPECT_FAIL=1 ALLOW_UNVERIFIED_BUNDLE_VERSION=true run_main stage
+assert_eq "unreadable labels with override → succeeds" "$MAIN_RC" 0
+assert_contains "unreadable labels with override → warns" "$MAIN_OUT" "WARNING: continuing with unverified bundle version"
+
+: >"$IMAGE_LOG"
+snaps new:a1:b2:TestPassed old:a1:b1:TestPassed
+run_main stage --snapshot submariner-0-99-old
+assert_contains "matching labels → explicit snapshot released" "$MAIN_CALLS" "generate_yaml submariner-0-99-old"
+bundle_image=$(jq -r '.items[1].spec.components[] | select(.name == "submariner-bundle-0-99") | .containerImage' "$FAKE_SNAPSHOTS")
+assert_contains "inspects selected bundle by digest" "$(cat "$IMAGE_LOG")" "docker://$bundle_image"
+FAKE_RELEASED=1 run_main stage --snapshot submariner-0-99-old
+assert_contains "matching labels → Succeeded release remains idempotent" "$MAIN_CALLS" "update_step complete"
+
+echo ""
 echo "=== Prod Tests ==="
 
+: >"$IMAGE_LOG"
+snaps new:06:b1:TestPassed old:a1:b1:TestPassed
 run_main prod
 assert_eq       "prod, empty stage notes → stops" "$MAIN_RC:$MAIN_CALLS" "1:"
 assert_contains "prod, empty stage notes → names the override" "$MAIN_OUT" "ALLOW_EMPTY_RELEASE_NOTES=true"
 ALLOW_EMPTY_RELEASE_NOTES=true run_main prod
 assert_contains "prod, notes override → warns" "$MAIN_OUT" "WARNING: continuing with no release notes"
 assert_contains "prod, notes override → stage snapshot released" "$MAIN_CALLS" "generate_yaml submariner-0-99-old"
+assert_eq "prod → no bundle label inspection" "$(cat "$IMAGE_LOG")" ""
 stage_yaml submariner-0-99-new '[{id: ACM-1, source: issues.redhat.com}]'
 run_main prod
 assert_eq       "prod, digest mismatch → stops" "$MAIN_RC:$MAIN_CALLS" "1:"

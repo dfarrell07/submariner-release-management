@@ -14,6 +14,8 @@
 #     component repos (warns)
 #   ALLOW_EMPTY_RELEASE_NOTES=true: let prod continue when the stage YAML has no
 #     issues or CVEs (warns)
+#   ALLOW_UNVERIFIED_BUNDLE_VERSION=true: let stage continue when bundle image
+#     labels cannot be read (warns; never bypasses a known mismatch)
 #
 # Exit codes:
 #   0: Success (release created and committed)
@@ -470,6 +472,47 @@ assert_bundle_rebuilt() {
 }
 
 # ============================================================================
+# Bundle version gate (stage only)
+# ============================================================================
+
+assert_bundle_version() {
+  [ "$RELEASE_TYPE" = "stage" ] || return 0
+
+  local mm_dash="${VERSION%.*}" image labels
+  mm_dash="${mm_dash//./-}"
+  image=$(oc get snapshot "$SNAPSHOT_NAME" -n submariner-tenant \
+    -o jsonpath="{.spec.components[?(@.name==\"submariner-bundle-$mm_dash\")].containerImage}" 2>/dev/null) || image=""
+  if [ -z "$image" ] || [ "$image" = null ] || \
+     ! labels=$(skopeo inspect --no-tags "docker://$image" 2>/dev/null | \
+       jq -ce 'select(type == "object") | .Labels // {} | select(type == "object")' 2>/dev/null); then
+    if [ "${ALLOW_UNVERIFIED_BUNDLE_VERSION:-}" != true ]; then
+      echo "❌ ERROR: Could not read bundle version labels for snapshot $SNAPSHOT_NAME." >&2
+      echo "   Check skopeo, oc login and registry access, then retry, or set" >&2
+      echo "   ALLOW_UNVERIFIED_BUNDLE_VERSION=true to continue unverified." >&2
+      exit 1
+    fi
+    echo "⚠️  WARNING: continuing with unverified bundle version because ALLOW_UNVERIFIED_BUNDLE_VERSION=true." >&2
+    return 0
+  fi
+
+  # A correct CSV and matching digests do not prove the image labels were bumped;
+  # FBC update-bundle rejects stale labels even if stage already Succeeded.
+  local csv_version version release
+  csv_version=$(jq -r '."csv-version" // empty' <<< "$labels")
+  version=$(jq -r '.version // empty' <<< "$labels")
+  release=$(jq -r '.release // empty' <<< "$labels")
+  if [ "$csv_version" != "$VERSION" ] || [ "$version" != "v$VERSION" ] || [ "$release" != "v$VERSION" ]; then
+    echo "❌ ERROR: Bundle version labels do not match $VERSION in snapshot $SNAPSHOT_NAME." >&2
+    echo "   Bundle: $image" >&2
+    echo "   Expected: csv-version=$VERSION version=v$VERSION release=v$VERSION" >&2
+    echo "   Found: csv-version=${csv_version:-<missing>} version=${version:-<missing>} release=${release:-<missing>}" >&2
+    echo "   Re-run bundleShas for $VERSION, merge the label fix and wait for the bundle rebuild, then retry." >&2
+    exit 1
+  fi
+  echo "✓ Bundle version labels match $VERSION" >&2
+}
+
+# ============================================================================
 # Bundle digest gate (stage and prod)
 # ============================================================================
 #
@@ -716,10 +759,11 @@ main() {
   fi
 
   verify_release
-  # Both bundle gates run before the idempotency check: in a respin run before the
+  # Bundle gates run before the idempotency check: in a respin run before the
   # bundle rebuild, selection falls back to the snapshot already released, and
   # that must stop as a stale bundle, not complete the step.
   assert_bundle_rebuilt
+  assert_bundle_version
   # Selection already checked an automatically chosen snapshot's digests.
   if [ "$RELEASE_TYPE" = "prod" ] || [ -n "$SNAPSHOT_ARG" ]; then
     assert_bundle_digests
