@@ -37,15 +37,20 @@ assert_not_contains() {
   else echo "  ✗ $1 (unexpected '$3' in output)"; FAIL=$((FAIL + 1)); fi
 }
 
-# Helper: build acli-compatible comment JSON from "step:status" pairs.
+# Helper: build acli-compatible comment JSON from "step:status[:data]" records.
 # Produces a flat JSON array of {body: "...STEP_DATA..."} objects matching the
 # format that _fetch_tracker_comments normalises before find_next_step parses it.
 _build_it_comments() {
-  local objs=() pair s st
+  local objs=() pair s st data
   for pair in "$@"; do
     s="${pair%%:*}"; st="${pair#*:}"
-    objs+=("$(jq -cn --arg s "$s" --arg st "$st" \
-      '{body: ("---\n```STEP_DATA\n" + ({_t:"STEP_DATA",step:$s,status:$st,data:{}} | tojson) + "\n```")}')")
+    data='{}'
+    if [[ "$st" == *:* ]]; then
+      data="${st#*:}"
+      st="${st%%:*}"
+    fi
+    objs+=("$(jq -cn --arg s "$s" --arg st "$st" --argjson data "$data" \
+      '{body: ("---\n```STEP_DATA\n" + ({_t:"STEP_DATA",step:$s,status:$st,data:$data} | tojson) + "\n```")}')")
   done
   [ ${#objs[@]} -eq 0 ] && echo "[]" && return
   printf '%s\n' "${objs[@]}" | jq -s '.'
@@ -597,7 +602,7 @@ for _it9_case in comment-fails transition-fails success; do
   assert_eq "IT-9 $_it9_case: completion precedes one helper dispatch" "$(cat "$_IT_LOG")" $'completion\ntektonTasks'
 done
 
-echo "IT-10: Real CLI refuses unreliable or completed tracker selection before writes"
+echo "IT-10: Real CLI reports tracker selection and refresh write failures"
 _IT10_BIN="$_IT_TMPDIR/cli-bin"; mkdir -p "$_IT10_BIN"
 export _IT10_RESPONSE="$_IT_TMPDIR/cli-response" _IT10_WRITES="$_IT_TMPDIR/cli-writes"
 export _IT10_FALLBACK="$_IT_TMPDIR/cli-fallback"
@@ -610,6 +615,9 @@ done
 cat > "$_IT10_BIN/acli" <<'MOCK'
 #!/usr/bin/env bash
 case "${0##*/}:$*" in
+  'acli:jira workitem search '*'parent = TEST-CLI AND summary ~ '*)
+    echo '[{"key":"TEST-RPM","fields":{"summary":"RPM lockfile updates"}}]' ;;
+  'acli:jira workitem search '*'key = TEST-RPM '*) echo '[]' ;;
   'acli:jira workitem search '*)
     [ "$_IT10_CASE" != query-fails ] || exit 1
     cat "$_IT10_RESPONSE" ;;
@@ -622,14 +630,14 @@ esac
 MOCK
 chmod +x "$_IT10_BIN/acli"
 for _it10_tool in gh oc skopeo git; do cp "$_IT10_BIN/acli" "$_IT10_BIN/$_it10_tool"; done
-for _it10_case in query-fails malformed empty-summary concatenated abandoned-upstream open-preview; do
+for _it10_case in query-fails malformed empty-summary concatenated abandoned-upstream open-preview refresh-fails; do
   case "$_it10_case" in
     query-fails) printf '[]' > "$_IT10_RESPONSE" ;;
     malformed) printf '{}' > "$_IT10_RESPONSE" ;;
     *)
       _it10_category='done' _it10_status=Closed
       _it10_title='Release Submariner 0.99.1'
-      if [ "$_it10_case" = open-preview ] || [ "$_it10_case" = empty-summary ]; then
+      if [[ "$_it10_case" =~ ^(open-preview|empty-summary|refresh-fails)$ ]]; then
         _it10_category=indeterminate; _it10_status='In Progress'
       fi
       [ "$_it10_case" != empty-summary ] || _it10_title=''
@@ -641,13 +649,23 @@ for _it10_case in query-fails malformed empty-summary concatenated abandoned-ups
   : > "$_IT10_WRITES"
   : > "$_IT10_FALLBACK"
   _it10_args=(0.99)
-  [ "$_it10_case" != open-preview ] || _it10_args+=(--dry-run)
+  case "$_it10_case" in
+    open-preview) _it10_args+=(--dry-run) ;;
+    refresh-fails) _it10_args+=(--refresh rpmLockfiles) ;;
+  esac
   _it10_rc=0
   _it10_out=$(cd "$_IT10_ROOT" && env -u _AUTORELEASE_TESTING _IT10_CASE="$_it10_case" PATH="$_IT10_BIN:$PATH" \
     bash "$_LIB_DIR/../autorelease.sh" "${_it10_args[@]}" 2>&1) || _it10_rc=$?
   _it10_expected=1
   [ "$_it10_case" != open-preview ] || _it10_expected=0
   assert_eq "IT-10 $_it10_case: exit status" "$_it10_rc" "$_it10_expected"
+  if [ "$_it10_case" = refresh-fails ]; then
+    assert_eq 'IT-10: failed strict transition stops before writing the refresh comment' \
+      "$(cat "$_IT10_WRITES")" "acli: jira workitem transition --key TEST-RPM --status $JIRA_STATUS_IN_PROGRESS --yes"
+    assert_contains 'IT-10: failed refresh reports a write error' "$_it10_out" 'Could not record rpmLockfiles as in_progress in Jira'
+    assert_not_contains 'IT-10: failed refresh does not report success' "$_it10_out" 'marked as in_progress'
+    continue
+  fi
   assert_eq "IT-10 $_it10_case: no writes or release dispatch" "$(cat "$_IT10_WRITES")" ''
   if [ "$_it10_case" != abandoned-upstream ]; then
     assert_eq "IT-10 $_it10_case: no upstream fallback" "$(cat "$_IT10_FALLBACK")" ''
@@ -657,6 +675,112 @@ for _it10_case in query-fails malformed empty-summary concatenated abandoned-ups
   else
     assert_not_contains "IT-10 $_it10_case: no tracker creation" "$_it10_out" 'creating one now'
   fi
+done
+
+echo 'IT-11: Refresh forces a fresh RPM check after existing PRs merge'
+cat > "$_IT_TMPDIR/scripts/rpm-lockfile-update.sh" <<'STUB'
+#!/bin/bash
+echo rpmLockfiles >> "$_IT_LOG"
+case "$_IT11_CASE" in
+  post-push) echo '# publication queued' >> "$AUTORELEASE_PUSH_LOG" ;;
+  no-op) echo rpmLockfiles:complete >> "$_IT11_STATE" ;;
+  updater-fails) exit 1 ;;
+esac
+STUB
+chmod +x "$_IT_TMPDIR/scripts/rpm-lockfile-update.sh"
+export _IT_LOG="$_IT_TMPDIR/rpm-runs" _IT11_STATE="$_IT_TMPDIR/rpm-state" _IT11_CASE
+_IT11_PENDING='rpmLockfiles:in_progress:{"refresh":true}'
+_IT11_CLEARED='rpmLockfiles:in_progress:{"refresh":false}'
+for _IT11_CASE in merged open legacy-data completed post-push no-op updater-fails clear-fails cleared requested-again; do
+  : > "$_IT_LOG"
+  _it11_records=(rpmLockfiles:complete "$_IT11_PENDING")
+  case "$_IT11_CASE" in
+    legacy-data) _it11_records+=('rpmLockfiles:in_progress:"legacy"') ;;
+    completed) _it11_records+=(rpmLockfiles:complete rpmLockfiles:in_progress) ;;
+    cleared) _it11_records+=("$_IT11_CLEARED") ;;
+    requested-again) _it11_records=(rpmLockfiles:complete "$_IT11_CLEARED" "$_IT11_PENDING") ;;
+  esac
+  printf '%s\n' "${_it11_records[@]}" > "$_IT11_STATE"
+  _it11_run() (
+    unset _AUTORELEASE_TESTING
+    acli() {
+      local records=()
+      mapfile -t records < "$_IT11_STATE"
+      _build_it_comments "${records[@]}"
+    }
+    verify_rpmLockfiles() {
+      if [ "$_IT11_CASE" = open ]; then
+        echo 'Open https://example.invalid/rpm/1'
+        return 3
+      fi
+      [ "$_IT11_CASE" != post-push ] || echo verify-rpm >> "$_IT_LOG"
+      echo 'Merged https://example.invalid/rpm/1'
+    }
+    verify_versionLabels() { return 2; }  # Stop before any live verification.
+    _add_comment() { :; }
+    update_subtask_description() { :; }
+    _try_auto_push() {
+      [ "$_IT11_CASE" = post-push ] || return 1
+      echo auto-push >> "$_IT_LOG"
+    }
+    update_step() {
+      if [ "$2:$3:$4" = "$_IT11_CLEARED" ]; then
+        [ "${6:-}" = --strict ] && [ "$_IT11_CASE" != clear-fails ] || return 1
+      fi
+      printf '%s:%s\n' "$2" "$3" >> "$_IT_LOG"
+      printf '%s:%s:%s\n' "$2" "$3" "$4" >> "$_IT11_STATE"
+    }
+    VERSION=0.99.1 RELEASE_TYPE=z-stream TRACKER=FAKE-123 GIT_ROOT="$_IT_TMPDIR"
+    AUTORELEASE_PUSH_LOG="$_IT_TMPDIR/rpm-pushes"; : > "$AUTORELEASE_PUSH_LOG"
+    export AUTORELEASE_PUSH_LOG
+    ran_pr_step='' ran_release_yaml_step='' ran_direct_push_step=''
+    declare -A step_statuses=() verified_steps=()
+    _AUTORELEASE_NOFETCH='' _AUTORELEASE_QUIET=''
+    run_conductor 2>&1
+  )
+  _it11_rc=0
+  _it11_out=$(_it11_run) || _it11_rc=$?
+  case "$_IT11_CASE" in
+    merged)
+      assert_eq 'IT-11: successful updater run clears refresh' "$(tail -1 "$_IT11_STATE")" "$_IT11_CLEARED"
+      assert_eq 'IT-11: refresh runs the updater once and records in_progress' \
+        "$(cat "$_IT_LOG")" $'rpmLockfiles\nrpmLockfiles:in_progress'
+      assert_eq 'IT-11: refresh run exits successfully' "$_it11_rc" 0
+      assert_contains 'IT-11: refresh run stops for review' "$_it11_out" 'REVIEW'
+      _it11_out=$(_it11_run)
+      assert_eq 'IT-11: next run verifies RPM without rerunning the updater' \
+        "$(cat "$_IT_LOG")" $'rpmLockfiles\nrpmLockfiles:in_progress\nrpmLockfiles:complete' ;;
+    open)
+      assert_eq 'IT-11: refreshed RPM with open PRs does not dispatch or complete' "$(cat "$_IT_LOG")" ''
+      assert_contains 'IT-11: refreshed RPM waits for open PRs' "$_it11_out" 'waiting for merge' ;;
+    legacy-data)
+      assert_eq 'IT-11: refresh survives a later record with non-object data' \
+        "$(cat "$_IT_LOG")" $'rpmLockfiles\nrpmLockfiles:in_progress' ;;
+    completed)
+      assert_eq 'IT-11: completion clears the refresh for a later ordinary in_progress record' \
+        "$(cat "$_IT_LOG")" 'rpmLockfiles:complete' ;;
+    post-push)
+      assert_eq 'IT-11: post-push RPM recheck does not complete from old merges' \
+        "$(cat "$_IT_LOG")" $'verify-rpm\nrpmLockfiles\nauto-push\nverify-rpm\nrpmLockfiles:in_progress' ;;
+    no-op)
+      assert_eq 'IT-11: no-op updater records completion' "$(tail -1 "$_IT11_STATE")" 'rpmLockfiles:complete'
+      _it11_out=$(_it11_run)
+      assert_contains 'IT-11: next run advances past completed RPM' "$_it11_out" 'Cannot verify Version label updates'
+      assert_eq 'IT-11: next run skips the completed RPM updater' "$(cat "$_IT_LOG")" 'rpmLockfiles' ;;
+    updater-fails)
+      assert_eq 'IT-11: updater failure propagates' "$_it11_rc" 1
+      assert_eq 'IT-11: failed updater runs once' "$(cat "$_IT_LOG")" 'rpmLockfiles'
+      assert_not_contains 'IT-11: failed updater leaves refresh pending' "$(cat "$_IT11_STATE")" "$_IT11_CLEARED" ;;
+    clear-fails)
+      assert_eq 'IT-11: refresh clear write failure propagates' "$_it11_rc" 1
+      assert_contains 'IT-11: refresh clear write error is reported' "$_it11_out" 'Could not clear rpmLockfiles refresh in Jira'
+      assert_not_contains 'IT-11: failed clear leaves refresh pending' "$(cat "$_IT11_STATE")" "$_IT11_CLEARED" ;;
+    cleared)
+      assert_eq 'IT-11: refresh:true followed by refresh:false is cleared' "$(cat "$_IT_LOG")" 'rpmLockfiles:complete' ;;
+    requested-again)
+      assert_eq 'IT-11: refresh:false followed by refresh:true dispatches the updater' \
+        "$(head -1 "$_IT_LOG")" 'rpmLockfiles' ;;
+  esac
 done
 
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
