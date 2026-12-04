@@ -370,9 +370,23 @@ handle_step_override() {
   # Snapshot-staleness steps completed by hand (e.g. qeValidation via --complete)
   # must record the bundleShas snapshot they signed off against, or their
   # STALENESS_RULES entry is dead (an empty .data.snapshot always reads "fresh").
-  local data="{}"
+  local data="{}" strict=""
   if [ "$action" = "complete" ] && [ "${STALENESS_RULES[$step_key]:-}" = "snapshot" ]; then
     data=$(snapshot_step_data "$version" "$tracker")
+  fi
+
+  # A lost bundleShas write would drop or misreport the stage baseline.
+  [ "$step_key" != "bundleShas" ] || strict=true
+
+  # Manual completion must keep the PR's pre-rebuild baseline for componentStage.
+  # Take the shipping snapshot from this strict read too: the read above warns and
+  # returns {} on a Jira failure.
+  if [ "$action" = "complete" ] && [ "$step_key" = "bundleShas" ]; then
+    local bundle_data
+    bundle_data=$(get_step "$version" "$step_key" "$tracker") || return 1
+    data=$(jq -cs '.[0].data |
+      (if ((.snapshot? // null) | type == "string" and length > 0) then {snapshot} else {} end) +
+      {sourceSnapshot: (.sourceSnapshot? // null)}' <<< "$bundle_data") || return 1
   fi
 
   # Release-YAML steps (componentStage, componentProd) need releaseName stored so
@@ -402,7 +416,10 @@ handle_step_override() {
     fi
   fi
 
-  update_step "$version" "$step_key" "$action" "$data" "$tracker"
+  update_step "$version" "$step_key" "$action" "$data" "$tracker" ${strict:+--strict} || {
+    echo "ERROR: Could not record $step_key as $action in Jira for $version (tracker: $tracker)" >&2
+    return 1
+  }
   echo "Step '$step_key' marked as $action for $version (tracker: $tracker)" >&2
 
   return 0

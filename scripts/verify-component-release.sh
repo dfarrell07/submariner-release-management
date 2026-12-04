@@ -84,7 +84,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/integration-tests.sh"
 # - Name matches: submariner-0-X-*
 # - Event type: push (not PR builds)
 # - Sort by creation timestamp, newest first
-CANDIDATES=$(component_snapshot_candidates "submariner-${VERSION_MAJOR_MINOR_DASH}" <<< "$ALL_SNAPSHOTS" | jq -r \
+CANDIDATES=$(component_snapshot_candidates "submariner-${VERSION_MAJOR_MINOR_DASH}" "$SNAPSHOT_ARG" <<< "$ALL_SNAPSHOTS" | jq -r \
   --arg bundle "submariner-bundle-${VERSION_MAJOR_MINOR_DASH}" \
   --argjson n "$SNAPSHOT_WINDOW" '
   .[:$n][] |
@@ -113,6 +113,10 @@ if [ -z "$SNAPSHOT_NAME" ]; then
 fi
 
 SNAPSHOT_JSON=$(jq -c --arg name "$SNAPSHOT_NAME" ' .items[] | select(.metadata.name == $name)' <<< "$ALL_SNAPSHOTS")
+
+if jq -e '.metadata.labels // {} | has("submariner.io/manual-assemble")' <<< "$SNAPSHOT_JSON" >/dev/null; then
+  echo "⚠️  WARNING: snapshot $SNAPSHOT_NAME was assembled by hand (submariner.io/manual-assemble)." >&2
+fi
 
 # Extract creation timestamp for display
 SNAPSHOT_CREATED=$(echo "$ALL_SNAPSHOTS" | jq -r "

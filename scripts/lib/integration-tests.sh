@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Select the newest branch-build snapshot from a SnapshotList on stdin.
 # PR retests need provenance too: an event name alone does not identify a push.
+# Manual assembly is not a Konflux build; only an explicitly named snapshot
+# (optional second argument) may bypass that exclusion.
 component_snapshot_candidates() {
-  jq -ce --arg app "$1" '
+  jq -ce --arg app "$1" --arg snapshot "${2:-}" '
     if (.items | type) != "array" then error("invalid SnapshotList") else
       [.items[] | select(.spec.application == $app) |
+       select(.metadata.name == $snapshot or
+         (.metadata.labels // {} | has("submariner.io/manual-assemble") | not)) |
        select(.metadata.labels["pac.test.appstudio.openshift.io/pull-request"] == null) |
        select(.metadata.labels["pac.test.appstudio.openshift.io/event-type"] as $event |
          $event == "push" or $event == "incoming" or

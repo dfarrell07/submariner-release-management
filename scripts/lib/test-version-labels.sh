@@ -504,25 +504,56 @@ stale_case 'no version flags is not stale' 1 '-X main.gitCommitHash=abc'
 # built revision, so a fixed branch head can't hide an image built before the fix.
 version_check_case() (
   name="$1" want="$2" flags="$3" check="$4"
+  other_component="${5:-}" comparison_status="${6:-}" changed_files="${7:-[]}"
+  unreadable_component="${8:-}" unreadable_revision="${9-unreadable}"
   # shellcheck source=dockerfile-version.sh
   source "$(dirname "$LABEL_SCRIPT")/lib/dockerfile-version.sh"
   gh() {
     [ "$flags" != unreadable ] || return 1
     case "$*" in
+      *commits/v0.25.0*)
+        [ "$comparison_status" != missing-tag ] || return 1
+        echo good ;;
+      *compare/good...) touch "$TEST_ROOT/empty-revision-compare"; return 1 ;;
+      *compare/good...unreadable) return 1 ;;
+      *compare/good...other)
+        [ "$comparison_status" != unavailable ] || return 1
+        jq -cn --arg status "$comparison_status" '{status: $status}' ;;
+      *compare/other...good)
+        printf '{"files":%s}\n' "$changed_files" ;;
+      *contents/.tekton/submariner-gateway-0-25-push.yaml\?ref=good)
+        cat <<'YAML'
+metadata:
+  annotations:
+    pipelinesascode.tekton.dev/on-cel-expression: >-
+      event == "push" && target_branch == "release-0.25" &&
+      ("pkg/gateway/***".pathChanged() || "go.mod".pathChanged())
+YAML
+        ;;
+      *contents/.tekton/submariner-operator-0-25-push.yaml\?ref=good)
+        printf 'metadata:\n  annotations:\n    pipelinesascode.tekton.dev/on-cel-expression: event == "push" && "pkg/***".pathChanged()\n' ;;
+      *contents/.tekton/nettest-0-25-push.yaml\?ref=good)
+        printf 'metadata:\n  annotations:\n    pipelinesascode.tekton.dev/on-cel-expression: event == "push"\n' ;;
+      *contents/package/Dockerfile.*\?ref=unreadable-dockerfile) return 1 ;;
       *ref=stale-*) printf 'RUN go build -ldflags "-X main.version=v0.24.2"\nLABEL version="v0.25.0"\n' ;;
-      *) if [ "$flags" = LABEL-ONLY ]; then
+      *contents/package/Dockerfile.*) if [ "$flags" = LABEL-ONLY ]; then
            printf 'RUN go build -ldflags "-X main.version=v0.25.0"\nLABEL version="v0.24.2"\n'
          else
            printf 'RUN go build -ldflags "%s"\nLABEL version="v0.25.0"\n' "$flags"
          fi ;;
+      *) return 1 ;;
     esac
   }
   snapshot() {
-    local revision="$1" repo file name
+    local revision="$1" repo file component source_revision
     for repo in $COMPONENT_VERSION_REPOS; do
       for file in ${COMPONENT_DOCKERFILES[$repo]}; do
-        name="${file##*Dockerfile.}"
-        jq -n --arg name "${name%.konflux}-0-25" --arg revision "$revision" \
+        component="${file##*Dockerfile.}"
+        component="${component%.konflux}-0-25"
+        source_revision="$revision"
+        [ "$component" != "$other_component" ] || source_revision=other
+        [ "$component" != "$unreadable_component" ] || source_revision="$unreadable_revision"
+        jq -n --arg name "$component" --arg revision "$source_revision" \
           '{name: $name, source: {git: {revision: $revision}}}'
       done
     done | jq -s '{spec: {components: .}}'
@@ -538,10 +569,15 @@ version_check_case() (
       stale=$(stale_release_component_repos 0.25.0 2>/dev/null | tr '\n' ' ')
       [ "$stale" = 'submariner-operator submariner lighthouse subctl ' ] || rc=1 ;;
     snapshot) verify_snapshot_component_versions 0.25.0 "$(snapshot good)" 2>/dev/null || rc=$? ;;
+    pre-tag) verify_snapshot_component_versions 0.25.0 "$(snapshot good)" false 2>/dev/null || rc=$? ;;
     prefix-build) verify_snapshot_component_versions 0.25.0 "$(snapshot stale-before-fix)" 2>/dev/null || rc=$? ;;
     missing) verify_snapshot_component_versions 0.25.0 '{"spec":{"components":[]}}' 2>/dev/null || rc=$? ;;
   esac
   assert_eq "$name" "$rc" "$want"
+  if [ -e "$TEST_ROOT/empty-revision-compare" ]; then
+    echo "FAIL: compared a missing source revision" >&2
+    exit 1
+  fi
   echo "  ✓ $name"
 )
 version_check_case 'matching versions pass' 0 '-X main.version=v0.25.0' release
@@ -550,7 +586,39 @@ version_check_case 'only repos with stale versions are listed' 0 '-X main.versio
 version_check_case 'older branch version passes' 0 '-X main.version=${BASE_BRANCH}' release
 version_check_case 'unreadable Dockerfile is reported' 2 unreadable release
 version_check_case 'wrong label fails' 1 'LABEL-ONLY' release
-version_check_case 'snapshot revisions pass' 0 '-X main.version=v0.25.0' snapshot
+version_check_case 'snapshot revisions at the tag pass' 0 '-X main.version=v0.25.0' snapshot
 version_check_case 'image built before the fix fails' 1 '-X main.version=v0.25.0' prefix-build
 version_check_case 'snapshot without revisions cannot pass' 2 '-X main.version=v0.25.0' missing
+
+flags='-X main.version=v0.25.0'
+gateway=submariner-gateway-0-25 operator=submariner-operator-0-25
+version_check_case 'gateway missing a tagged build input fails' 1 "$flags" snapshot "$gateway" behind \
+  '[{"filename":"pkg/gateway/tunnel.go"}]'
+version_check_case 'operator behind only by bundle changes passes' 0 "$flags" snapshot "$operator" behind \
+  '[{"filename":"bundle/manifests/submariner.clusterserviceversion.yaml"}]'
+version_check_case 'snapshot revision ahead of the tag passes' 0 "$flags" snapshot "$gateway" ahead
+version_check_case 'snapshot revision diverged from the tag fails' 1 "$flags" snapshot "$operator" diverged \
+  '[{"filename":"bundle/manifests/submariner.clusterserviceversion.yaml"}]'
+version_check_case 'unavailable compare is unreadable' 2 "$flags" snapshot "$gateway" unavailable
+version_check_case 'stale gateway fails after an unreadable operator compare' 1 "$flags" snapshot "$gateway" behind \
+  '[{"filename":"pkg/gateway/tunnel.go"}]' "$operator"
+version_check_case 'stale gateway fails after a missing operator revision' 1 "$flags" snapshot "$gateway" behind \
+  '[{"filename":"pkg/gateway/tunnel.go"}]' "$operator" ""
+version_check_case 'stale gateway fails after an unreadable operator Dockerfile' 1 "$flags" snapshot "$gateway" behind \
+  '[{"filename":"pkg/gateway/tunnel.go"}]' "$operator" unreadable-dockerfile
+version_check_case 'unreadable snapshot Dockerfile is reported' 2 "$flags" snapshot "" "" '[]' "$operator" unreadable-dockerfile
+version_check_case 'missing compare files are unreadable' 2 "$flags" snapshot "$gateway" behind null
+version_check_case 'missing tag is unreadable' 2 "$flags" snapshot "" missing-tag
+version_check_case 'pre-tag candidate checks labels without the tag' 0 "$flags" pre-tag "" missing-tag
+version_check_case 'pre-tag candidate rejects mismatched labels' 1 LABEL-ONLY pre-tag "" missing-tag
+version_check_case 'renamed build input still makes the image stale' 1 "$flags" snapshot "$gateway" behind \
+  '[{"filename":"tools/go.mod","previous_filename":"go.mod"}]'
+version_check_case 'any change makes an unfiltered image stale' 1 "$flags" snapshot nettest-0-25 behind \
+  '[{"filename":"README.md"}]'
+changed_files=$(jq -cn '[range(299) | {filename: "bundle/manifest-\(.)"}]')
+version_check_case '299 non-matching files are enough to pass' 0 "$flags" snapshot "$operator" behind "$changed_files"
+changed_files=$(jq -c '. + [{filename: "bundle/manifest-299"}]' <<< "$changed_files")
+version_check_case '300 non-matching files are unreadable' 2 "$flags" snapshot "$operator" behind "$changed_files"
+changed_files=$(jq -c '.[299].filename = "pkg/gateway/tunnel.go"' <<< "$changed_files")
+version_check_case 'matching change at the file cap still fails' 1 "$flags" snapshot "$gateway" behind "$changed_files"
 echo "All tests passed"
