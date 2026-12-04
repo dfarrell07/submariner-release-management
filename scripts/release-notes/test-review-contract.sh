@@ -194,10 +194,19 @@ cat > "$verify_dir/bin/oras" <<'EOF'
 #!/bin/bash
 case "$1" in
   discover)
+    if [[ ${CLAIR_TEST_MODE:-} == missing-report && "$2" == *bundle* ]]; then
+      echo '{"referrers": []}'
+      exit 0
+    fi
     printf '{"%s": [{"digest": "sha256:4444"}]}\n' "${ORAS_REFERRERS_KEY:-referrers}" ;;
   pull)
+    [[ ${CLAIR_TEST_MODE:-} != pull-failure || "$2" != *bundle* ]] || exit 1
     while [[ $# -gt 0 && "$1" != --output ]]; do shift; done
-    echo '{"vulnerabilities": {}}' > "$2/clair-report-amd64.json" ;;
+    if [[ -n ${CLAIR_TEST_MODE:-} ]]; then
+      echo '{"vulnerabilities": {"hash": {"name": "CVE-2026-10001", "updater": "rhel-vex"}}}' > "$2/clair-report-amd64.json"
+    else
+      echo '{"vulnerabilities": {}}' > "$2/clair-report-amd64.json"
+    fi ;;
 esac
 EOF
 chmod +x "$verify_dir/bin/oc" "$verify_dir/bin/skopeo" "$verify_dir/bin/oras"
@@ -210,6 +219,25 @@ for key in referrers manifests; do
     "$SCRIPT_DIR/verify-cve-fixes.sh" "$verify_dir/release.yaml" 2>&1) || verify_rc=$?
   assert_eq "CVE on a gateway and the bundle verifies (oras $key)" "$verify_rc" 0
   assert_contains "bundle Clair report is used (oras $key)" "$verify_output" 'submariner-bundle-0-23: ✓ CVE absent'
+done
+
+# A VEX match cannot waive missing evidence for another affected component.
+# When every report is available, pure VEX matches still only warn.
+for mode in vex-only missing-report pull-failure; do
+  verify_rc=0
+  verify_output=$(PATH="$verify_dir/bin:$PATH" CLAIR_TEST_MODE=$mode \
+    "$SCRIPT_DIR/verify-cve-fixes.sh" "$verify_dir/release.yaml" 2>&1) || verify_rc=$?
+  if [[ "$mode" == vex-only ]]; then
+    assert_eq 'VEX alone exits successfully' "$verify_rc" 0
+    assert_contains 'VEX alone counts as VEX lag' "$verify_output" 'VEX-lag (source inspection required): 1'
+    assert_contains 'VEX alone is not unverified' "$verify_output" 'Unverified (missing Clair reports): 0'
+    assert_contains 'VEX alone warns' "$verify_output" 'WARNING: 1 CVE(s) present in Clair via VEX product matching.'
+  else
+    assert_eq "VEX with $mode exits incomplete" "$verify_rc" 1
+    assert_contains "VEX with $mode counts as unverified" "$verify_output" 'Unverified (missing Clair reports): 1'
+    assert_contains "VEX with $mode is not VEX lag" "$verify_output" 'VEX-lag (source inspection required): 0'
+    assert_contains "VEX with $mode reports incomplete verification" "$verify_output" 'VERIFICATION INCOMPLETE: 1 CVE(s) could not be verified.'
+  fi
 done
 
 echo "=== Prepare contract ==="
