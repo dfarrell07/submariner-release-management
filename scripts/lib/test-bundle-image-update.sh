@@ -170,6 +170,67 @@ if [ -n "$gate_line" ] && [ "$gate_line" -lt "$idem_line" ]; then echo "  ✓ ga
 else echo "  ✗ gate must run before idempotent exit"; FAIL=$((FAIL + 1)); fi
 
 echo ""
+echo "=== check_origin_already_updated Tests ==="
+
+assert_origin_updated() {  # <desc> <want-rc>
+  local rc=0 out
+  out=$(check_origin_already_updated) || rc=$?
+  if [ "$rc" = "$2" ] && { [ "$rc" = 0 ] || [ -z "$out" ]; }; then
+    echo "  ✓ $1"; PASS=$((PASS + 1))
+  else
+    echo "  ✗ $1 (got rc $rc, want $2; output: $out)"; FAIL=$((FAIL + 1))
+  fi
+}
+
+# Stub only the remote-ref reads; these tests need no repository or network.
+git() {
+  case "$*" in
+    "rev-parse --verify origin/release-0.25") return 0 ;;
+    "show origin/release-0.25:bundle/manifests/submariner.clusterserviceversion.yaml")
+      printf '%s\n' "$_origin_csv" ;;
+    *) return 1 ;;
+  esac
+}
+# shellcheck disable=SC2034  # consumed by check_origin_already_updated
+VERSION_DOT=0.25
+TARGET_VERSION=0.25.0
+COMPONENT_SHAS=()
+_origin_csv="  version: $TARGET_VERSION"
+_pin_index=0
+for _image in submariner-operator submariner-gateway submariner-routeagent submariner-globalnet \
+              submariner-lighthouse-agent submariner-lighthouse-coredns submariner-nettest \
+              submariner-metrics-proxy; do
+  _pin_index=$((_pin_index + 1))
+  printf -v _sha 'sha256:%064d' "$_pin_index"
+  if [ "$_image" = submariner-metrics-proxy ]; then
+    _sha="${COMPONENT_SHAS[submariner-nettest]}"
+  fi
+  COMPONENT_SHAS["$_image"]="$_sha"
+  _origin_csv+=$'\n'"          - name: RELATED_IMAGE_$_image"
+  _origin_csv+=$'\n'"            value: registry.redhat.io/submariner/$_image@$_sha"
+done
+_matching_csv="$_origin_csv"
+assert_origin_updated "all pins and CSV version match" 0
+
+# Each operand can rebuild independently while the operator stays unchanged.
+for _image in "${!COMPONENT_SHAS[@]}"; do
+  _saved_sha="${COMPONENT_SHAS[$_image]}"
+  printf -v COMPONENT_SHAS["$_image"] 'sha256:%064d' 99
+  assert_origin_updated "changed $_image pin requires an update" 1
+  COMPONENT_SHAS["$_image"]="$_saved_sha"
+done
+
+# All selected digests still occur, but at the wrong image references.
+_origin_csv="${_matching_csv//RELATED_IMAGE_submariner-gateway/RELATED_IMAGE_swapped}"
+_origin_csv="${_origin_csv//RELATED_IMAGE_submariner-globalnet/RELATED_IMAGE_submariner-gateway}"
+_origin_csv="${_origin_csv//RELATED_IMAGE_swapped/RELATED_IMAGE_submariner-globalnet}"
+assert_origin_updated "digests under other image names do not match" 1
+
+_origin_csv="${_matching_csv/  version: 0.25.0/  version: 0.24.0}"
+assert_origin_updated "matching pins with a different CSV version require an update" 1
+unset -f git
+
+echo ""
 if [ "$FAIL" -eq 0 ]; then
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo "All $PASS tests passed"

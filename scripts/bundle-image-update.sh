@@ -462,15 +462,22 @@ check_origin_already_updated() {
   local ORIGIN_CSV
   ORIGIN_CSV=$(git show "${ORIGIN_BRANCH}:bundle/manifests/submariner.clusterserviceversion.yaml" 2>/dev/null) || return 1
 
-  # Check the operator SHA as the representative component — if it matches,
-  # all components from the same snapshot build also match.
-  local OP_SHA="${COMPONENT_SHAS[submariner-operator]}"
-  if echo "$ORIGIN_CSV" | grep -qF "$OP_SHA"; then
-    echo "✓ origin/release-${VERSION_DOT} already has snapshot SHAs — PR already merged and rebuilt"
-    COMMIT_CREATED=false
-    return 0
-  fi
-  return 1
+  local ORIGIN_VERSION
+  ORIGIN_VERSION=$(echo "$ORIGIN_CSV" | grep "^  version:" | head -1 | awk '{print $2}') || return 1
+  [ "$ORIGIN_VERSION" = "${TARGET_VERSION#v}" ] || return 1
+
+  # Components can rebuild independently, so compare every pin at its own
+  # RELATED_IMAGE name, including metrics-proxy's shared nettest digest.
+  local VAR_NAME BUNDLE_SHA
+  for VAR_NAME in "${!COMPONENT_SHAS[@]}"; do
+    BUNDLE_SHA=$(echo "$ORIGIN_CSV" | grep -A1 "name: RELATED_IMAGE_${VAR_NAME}$" \
+      | grep "value:" | grep -o 'sha256:[a-f0-9]*' || true)
+    [ "$BUNDLE_SHA" = "${COMPONENT_SHAS[$VAR_NAME]}" ] || return 1
+  done
+
+  echo "✓ origin/release-${VERSION_DOT} already has snapshot SHAs — PR already merged and rebuilt"
+  COMMIT_CREATED=false
+  return 0
 }
 
 # ━━━ STEP 2: UPDATE RELATED IMAGES CONFIG ━━━
