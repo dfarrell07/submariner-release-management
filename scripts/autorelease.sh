@@ -375,6 +375,17 @@ handle_step_override() {
     data=$(snapshot_step_data "$version" "$tracker")
   fi
 
+  # Manual completion must keep the PR's pre-rebuild baseline for componentStage.
+  if [ "$action" = "complete" ] && [ "$step_key" = "bundleShas" ]; then
+    local bundle_data source_snapshot
+    bundle_data=$(get_step "$version" "$step_key" "$tracker") || return 1
+    source_snapshot=$(printf '%s' "$bundle_data" | jq -r '.data.sourceSnapshot // empty') || return 1
+    if [ -n "$source_snapshot" ]; then
+      data=$(jq -cn --argjson data "$data" --arg source "$source_snapshot" \
+        '$data + {sourceSnapshot:$source}') || return 1
+    fi
+  fi
+
   # Release-YAML steps (componentStage, componentProd) need releaseName stored so
   # downstream steps (fbcCatalogUpdate) can verify the release Succeeded. When
   # completing by hand, auto-detect the newest YAML for the right type.

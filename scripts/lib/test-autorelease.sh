@@ -395,6 +395,8 @@ echo "=== handle_step_override Tests ==="
 
 # Save original update_step and install mock
 _orig_update_step=$(declare -f update_step)
+_orig_get_step_override=$(declare -f get_step)
+get_step() { :; }
 _UPDATE_STEP_CALLS=()
 update_step() {
   _UPDATE_STEP_CALLS+=("$1|$2|$3|$4|$5")
@@ -473,6 +475,29 @@ _UPDATE_STEP_CALLS=()
 handle_step_override "0.99.1" "bundleShas" "complete" "FAKE-123" 2>/dev/null
 assert_eq "no-cascade: --complete is exactly 1 call" \
   "${#_UPDATE_STEP_CALLS[@]}" "1"
+
+# bundleShas completion preserves the rebuild baseline without changing the
+# shipping snapshot used by snapshot_step_data and the staleness rules.
+for _override_data in \
+  '{"sourceSnapshot":"snap-source","version":"0.99.1"}' \
+  '{"sourceSnapshot":"snap-source","snapshot":"snap-shipping","version":"0.99.1"}' \
+  '{"snapshot":"snap-legacy"}' '{}'; do
+  get_step() { jq -cn --argjson data "$_override_data" '{data:$data}'; }
+  _UPDATE_STEP_CALLS=()
+  handle_step_override "0.99.1" "bundleShas" "complete" "FAKE-123" 2>/dev/null
+  _override_result=$(cut -d '|' -f4 <<< "${_UPDATE_STEP_CALLS[0]}")
+  assert_eq "bundleShas --complete keeps source ($_override_data)" \
+    "$(jq -r '.sourceSnapshot // empty' <<< "$_override_result")" \
+    "$(jq -r '.sourceSnapshot // empty' <<< "$_override_data")"
+  assert_eq "bundleShas --complete keeps shipping snapshot ($_override_data)" \
+    "$(jq -r '.snapshot // empty' <<< "$_override_result")" \
+    "$(jq -r '.snapshot // empty' <<< "$_override_data")"
+  _UPDATE_STEP_CALLS=()
+  handle_step_override "0.99.1" "bundleShas" "in_progress" "FAKE-123" 2>/dev/null
+  assert_eq "bundleShas --refresh clears source ($_override_data)" \
+    "${_UPDATE_STEP_CALLS[0]}" '0.99.1|bundleShas|in_progress|{}|FAKE-123'
+done
+eval "$_orig_get_step_override"
 
 # 18h: --refresh on a leaf step also produces exactly 1 call.
 _UPDATE_STEP_CALLS=()

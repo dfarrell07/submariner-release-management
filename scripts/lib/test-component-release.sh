@@ -71,6 +71,29 @@ run_gate
 assert_eq       "rebuilt bundle → rc 0" "$GATE_RC" "0"
 assert_contains "rebuilt bundle → freshness line" "$GATE_OUT" "Bundle freshness: submariner-bundle rebuilt"
 
+# Reruns record the rebuilt shipping snapshot separately from the PR's source.
+_GS_OUT='{"data":{"sourceSnapshot":"snap-stale","snapshot":"snap-rebuilt"}}'
+run_gate
+assert_eq "source snapshot takes precedence over shipping snapshot" "$GATE_RC" "0"
+assert_contains "source snapshot → rebuild verified" "$GATE_OUT" "Bundle freshness: submariner-bundle rebuilt"
+SNAPSHOT_NAME="snap-unrelated"
+run_gate
+assert_eq "source snapshot still catches an unchanged bundle" "$GATE_RC" "1"
+
+# Manual completion can retain only the source; it must still enforce the gate.
+_GS_OUT='{"data":{"sourceSnapshot":"snap-stale"}}'
+run_gate
+assert_eq "source without shipping snapshot still gates" "$GATE_RC" "1"
+SNAPSHOT_NAME="snap-rebuilt"
+run_gate
+assert_contains "source without shipping snapshot verifies rebuild" "$GATE_OUT" "Bundle freshness: submariner-bundle rebuilt"
+
+# Legacy records (including a null source) still use data.snapshot.
+_GS_OUT='{"data":{"sourceSnapshot":null,"snapshot":"snap-stale"}}'
+SNAPSHOT_NAME="snap-stale"
+run_gate
+assert_eq "null source falls back to legacy snapshot" "$GATE_RC" "1"
+
 # 2: Stale, same snapshot chosen and recorded → STOP.
 _GS_OUT='{"data":{"snapshot":"snap-stale"}}'; _GS_RC=0
 SNAPSHOT_NAME="snap-stale"

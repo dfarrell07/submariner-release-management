@@ -769,7 +769,19 @@ main() {
   [ -f "$TRACKER_LIB" ] && source "$TRACKER_LIB" 2>/dev/null || true
   TRACKER=$(find_release_tracker "${TARGET_VERSION:-}" 2>/dev/null || true)
   require_upstream_tag "$TARGET_VERSION" "bundleShas" || exit 1
-  [ -n "${TRACKER:-}" ] && update_step "$TARGET_VERSION" "bundleShas" "in_progress" '{}' "$TRACKER"
+  # Keep the pre-rebuild baseline across reruns; data.snapshot remains the
+  # shipping snapshot for staleness checks. An explicit --refresh clears it.
+  local source_snapshot="" data="{}"
+  if [ -n "${TRACKER:-}" ]; then
+    local previous_data
+    previous_data=$(get_step "$TARGET_VERSION" "bundleShas" "$TRACKER") || return 1
+    source_snapshot=$(printf '%s' "$previous_data" | jq -r '.data.sourceSnapshot // empty') || return 1
+    if [ -n "$source_snapshot" ]; then
+      data=$(jq -cn --arg source "$source_snapshot" --arg ver "$TARGET_VERSION" \
+        '{sourceSnapshot:$source,version:$ver}') || return 1
+    fi
+    update_step "$TARGET_VERSION" "bundleShas" "in_progress" "$data" "$TRACKER" --strict || return 1
+  fi
 
   # CVE recheck gate
   if [ -n "${TRACKER:-}" ]; then
@@ -789,8 +801,9 @@ main() {
     if [ -n "${TRACKER:-}" ]; then
       local idem_data
       idem_data=$(jq -n --arg snap "${SNAPSHOT:-}" --arg ver "$TARGET_VERSION" \
-        '{snapshot:$snap,version:$ver}' | jq -c .) || idem_data="{}"
-      update_step "$TARGET_VERSION" "bundleShas" "complete" "$idem_data" "$TRACKER" || true
+        --arg source "$source_snapshot" \
+        '{snapshot:$snap,version:$ver} + (if $source != "" then {sourceSnapshot:$source} else {} end)' | jq -c .) || return 1
+      update_step "$TARGET_VERSION" "bundleShas" "complete" "$idem_data" "$TRACKER" --strict || return 1
     fi
     print_summary
     return 0
@@ -807,10 +820,9 @@ main() {
   # wait for bundle rebuild, then explicitly mark complete. This prevents chaining
   # to componentStage before the bundle rebuild has created a new snapshot.
   if [ -n "${TRACKER:-}" ]; then
-    local data
-    # shellcheck disable=SC2034
     data=$(jq -n --arg snap "${SNAPSHOT:-}" --arg ver "$TARGET_VERSION" \
-      '{snapshot:$snap,version:$ver}' | jq -c .) || data="{}"
+      '{sourceSnapshot:$snap,version:$ver}' | jq -c .) || return 1
+    update_step "$TARGET_VERSION" "bundleShas" "in_progress" "$data" "$TRACKER" --strict || return 1
   fi
 }
 

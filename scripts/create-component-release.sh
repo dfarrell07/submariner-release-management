@@ -395,7 +395,7 @@ select_snapshot() {
 #
 # Signal: a submariner-bundle image digest changes ONLY when the bundle is
 # rebuilt (a bundle/ push), so if the chosen snapshot's bundle digest still
-# equals the bundleShas-recorded snapshot's bundle digest, no rebuild has landed
+# equals the bundleShas source snapshot's bundle digest, no rebuild has landed
 # → STOP. An unrelated component push produces a new snapshot but does not
 # rebuild the bundle, so this never false-passes on an intervening snapshot.
 # Read-only: two `oc get snapshot` reads, no image pull, no writes.
@@ -425,13 +425,14 @@ assert_bundle_rebuilt() {
   mm_dash="${mm_dash//./-}"       # 0.22   → 0-22
   local bundle_comp="submariner-bundle-${mm_dash}"
 
-  # bundleShas-recorded (pre-rebuild) snapshot. get_step returns non-zero on a
-  # tracker READ failure and empty when the step is genuinely absent; treat both
-  # as "can't compare" (fail open), never conflating a Jira blip with staleness.
+  # Prefer the pre-rebuild source; older trackers stored it in data.snapshot.
+  # get_step returns non-zero on a tracker READ failure and empty when the step
+  # is genuinely absent; treat both as "can't compare" (fail open), never
+  # conflating a Jira blip with staleness.
   local bs_data bs_rc=0
   bs_data=$(get_step "$VERSION" "bundleShas" "$TRACKER") || bs_rc=$?
   local bs_snap=""
-  [ "$bs_rc" -eq 0 ] && bs_snap=$(printf '%s' "$bs_data" | jq -r '.data.snapshot // empty' 2>/dev/null || true)
+  [ "$bs_rc" -eq 0 ] && bs_snap=$(printf '%s' "$bs_data" | jq -r '.data.sourceSnapshot // .data.snapshot // empty' 2>/dev/null || true)
   if [ -z "$bs_snap" ]; then
     echo "⚠️  Bundle-freshness gate skipped: no bundleShas snapshot recorded in the tracker." >&2
     echo "    Confirm the bundle SHA-bump PR is merged and rebuilt before applying (Step 10)." >&2
