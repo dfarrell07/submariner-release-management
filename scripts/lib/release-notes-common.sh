@@ -7,6 +7,18 @@ set -euo pipefail
 # UI Helpers
 # ============================================================================
 
+# Epoch seconds for an ISO-8601 time such as 2026-12-03T12:00:00Z or Jira's
+# 2026-12-03T07:00:00.000-0500; no zone means UTC. jq works where date -d does
+# not (macOS). Fails on impossible times instead of normalizing them.
+iso_epoch() {
+  jq -ner --arg t "$1" '
+    $t | capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|[+-][0-9]{2}:?[0-9]{2})?$") |
+    (.d + "Z" | fromdateiso8601) as $utc | select(($utc | todate) == .d + "Z") |
+    (.z // "Z") as $z | if $z == "Z" then $utc else
+      ($z[1:3] | tonumber) as $h | ($z[-2:] | tonumber) as $m | select($h < 24 and $m < 60) |
+      $utc - (if ($z | startswith("-")) then -1 else 1 end) * ($h * 3600 + $m * 60) end'
+}
+
 # Print section banner
 banner() {
   echo ""
