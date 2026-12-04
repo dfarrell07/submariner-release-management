@@ -148,19 +148,20 @@ fi
 echo ""
 
 # Phase 4: Verify CVE fixes in Clair reports (if CVEs present)
-CVE_COUNT=$(jq -r '.cve_topics | length' "$RELEASE_NOTES_TOPICS" 2>/dev/null || echo "0")
+STAGE_YAML=$(jq -r '.metadata.stage_yaml' "$RELEASE_NOTES_DATA")
+CVE_COUNT=$(yq eval '.spec.data.releaseNotes.cves | length' "$STAGE_YAML" 2>/dev/null || echo "0")
 if [[ "$CVE_COUNT" -gt 0 ]]; then
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo "Phase 4: Verify CVE fixes in snapshot images"
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-  STAGE_YAML=$(jq -r '.metadata.stage_yaml' "$RELEASE_NOTES_DATA")
   if ! "$ADD_RELEASE_NOTES_DIR/release-notes/verify-cve-fixes.sh" "$STAGE_YAML"; then
+    _verification_warning="CVE verification did not pass. Read the verifier output above before pushing."
     echo ""
-    echo "⚠️  Some CVEs are NOT actually fixed - see verification output above"
-    echo "Remove unfixed CVEs from commit: git commit --amend"
+    echo "⚠️  $_verification_warning"
+    echo "Remove unfixed CVEs. Restore missing Clair reports and rerun verification."
     [ -n "${AUTORELEASE_PUSH_LOG:-}" ] && \
-      printf '  # WARNING: CVE verification failed — amend before pushing: git commit --amend\n' \
+      printf '  # WARNING: %s\n' "$_verification_warning" \
         >> "$AUTORELEASE_PUSH_LOG"
   fi
   echo ""

@@ -49,7 +49,11 @@ make_tools() {
   cat > "$bin/acli" <<'EOF'
 #!/bin/bash
 if [[ " $* " == *" workitem search "* ]]; then
-  echo '[]'
+  if [[ -n ${COLLECT_NON_CVE_KEY:-} && "$*" == *'labels not in (Security, SecurityTracking)'* ]]; then
+    printf '[{"key":"%s"}]\n' "$COLLECT_NON_CVE_KEY"
+  else
+    echo '[]'
+  fi
   exit 0
 fi
 cat <<JSON
@@ -58,6 +62,7 @@ cat <<JSON
     "summary": "Fix gateway reconnect handling",
     "status": {"name": "Resolved"},
     "resolution": {"name": "Done"},
+    "resolutiondate": "2026-01-15",
     "components": [{"name": "Multicluster Networking"}],
     "labels": [],
     "fixVersions": [],
@@ -163,10 +168,91 @@ issue_count() {
     "$stage"
 }
 
+echo "=== Collection detail reads ==="
+IFS=$'\t' read -r repo_collect stage_collect data_collect tools_collect tmp_collect < <(
+  new_fixture collect
+)
+rm "$data_collect"
+cat > "$tools_collect/acli" <<'EOF'
+#!/bin/bash
+if [[ "$3" == search ]]; then
+  case "$*" in
+    *'labels in (Security)'*)
+      if [[ ${COLLECT_NO_CVES:-} == true ]]; then
+        echo '[]'
+      else
+        echo '[{"key":"ACM-101"},{"key":"ACM-102"}]'
+      fi ;;
+    *'labels not in (Security, SecurityTracking)'*) echo '[{"key":"ACM-201"},{"key":"ACM-202"}]' ;;
+    *) echo '[]' ;;
+  esac
+  exit 0
+fi
+[[ "$4" != "${COLLECT_FAIL_KEY:-}" ]] || exit 1
+labels='[]'
+if [[ "$4" == ACM-10* ]]; then
+  labels='["Security","CVE-2026-10001","pscomponent:rhacm2/submariner-operator-bundle"]'
+fi
+cat <<JSON
+{"fields": {
+  "summary": "Fix gateway reconnect handling",
+  "status": {"name": "Resolved"},
+  "resolution": {"name": "Done"},
+  "resolutiondate": "2026-01-15",
+  "created": "2026-01-01",
+  "components": [{"name": "Multicluster Networking"}],
+  "labels": $labels,
+  "issuelinks": []
+}}
+JSON
+EOF
+
+# Fail after an eligible issue in each loop to catch partial output writes.
+for failed_key in ACM-102 ACM-202; do
+  collect_rc=0
+  collect_output=$(cd "$repo_collect" && \
+    PATH="$tools_collect:$PATH" TMPDIR="$tmp_collect" RELEASE_NOTES_DATA="$data_collect" \
+    COLLECT_FAIL_KEY="$failed_key" \
+    "$SCRIPT_DIR/collect.sh" 0.23.1 --stage-yaml "$stage_collect" 2>&1) || collect_rc=$?
+  assert_eq "$failed_key detail failure aborts collection" "$collect_rc" 1
+  assert_contains "$failed_key detail failure has an explicit error" "$collect_output" \
+    "ERROR: $failed_key: Failed to fetch details"
+  if [[ ! -e "$data_collect" ]]; then
+    pass "$failed_key detail failure writes no output"
+  else
+    fail "$failed_key detail failure writes no output"
+    rm "$data_collect"
+  fi
+done
+
+collect_rc=0
+collect_output=$(cd "$repo_collect" && \
+  PATH="$tools_collect:$PATH" TMPDIR="$tmp_collect" RELEASE_NOTES_DATA="$data_collect" \
+  "$SCRIPT_DIR/collect.sh" 0.23.1 --stage-yaml "$stage_collect" 2>&1) || collect_rc=$?
+assert_eq 'successful detail reads complete collection' "$collect_rc" 0
+assert_eq 'successful detail reads retain every eligible CVE issue' \
+  "$(jq -r '[.cve_issues[].issue_key] | join(",")' "$data_collect")" 'ACM-101,ACM-102'
+assert_eq 'successful detail reads retain every eligible ordinary issue' \
+  "$(jq -r '[.non_cve_issues[].issue_key] | join(",")' "$data_collect")" 'ACM-201,ACM-202'
+
 echo "=== Bundle CVE trackers ==="
 assert_eq 'bundle tracker maps to the bundle component' \
   "$(source "$SCRIPT_DIR/../lib/release-notes-common.sh" && map_component_name rhacm2/submariner-operator-bundle 0-23)" \
   submariner-bundle-0-23
+
+echo "=== Portable timestamps ==="
+# Same answers as GNU date -u -d for build-date labels and Jira created times.
+for case in 2026-12-03T12:00:00=1796299200 2026-11-30T12:00:00Z=1796040000 \
+  2026-12-03T07:00:00.000-0500=1796299200 2026-12-03T07:00:00+05:30=1796261400; do
+  assert_eq "iso_epoch ${case%%=*}" \
+    "$(source "$SCRIPT_DIR/../lib/release-notes-common.sh" && iso_epoch "${case%%=*}")" "${case#*=}"
+done
+for bad in '' 2026-12-03 2026-12-99T12:00:00Z 2026-02-30T12:00:00Z 2026-12-03T24:00:00Z \
+  2026-12-03T12:00:00-2500 2026-12-03T12:00:00+0960 not-a-time; do
+  rc=0
+  (source "$SCRIPT_DIR/../lib/release-notes-common.sh" && iso_epoch "$bad") >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then pass "iso_epoch rejects '$bad'"; else fail "iso_epoch rejects '$bad'"; fi
+done
 
 echo "=== CVE fix verification ==="
 # Stubs for oc, skopeo and oras: a multi-arch gateway image and a single-arch
@@ -186,6 +272,7 @@ EOF
 cat > "$verify_dir/bin/skopeo" <<'EOF'
 #!/bin/bash
 case "$*" in
+  'inspect --override-os linux --override-arch amd64 '*bundle*) echo '{"Labels":{"build-date":"2026-01-15"}}' ;;
   *gateway*) echo '{"manifests": [{"digest": "sha256:3333", "platform": {"architecture": "amd64"}}]}' ;;
   *bundle*) echo '{"mediaType": "application/vnd.docker.distribution.manifest.v2+json", "layers": []}' ;;
 esac
@@ -194,10 +281,19 @@ cat > "$verify_dir/bin/oras" <<'EOF'
 #!/bin/bash
 case "$1" in
   discover)
+    if [[ ${CLAIR_TEST_MODE:-} == missing-report && "$2" == *bundle* ]]; then
+      echo '{"referrers": []}'
+      exit 0
+    fi
     printf '{"%s": [{"digest": "sha256:4444"}]}\n' "${ORAS_REFERRERS_KEY:-referrers}" ;;
   pull)
+    [[ ${CLAIR_TEST_MODE:-} != pull-failure || "$2" != *bundle* ]] || exit 1
     while [[ $# -gt 0 && "$1" != --output ]]; do shift; done
-    echo '{"vulnerabilities": {}}' > "$2/clair-report-amd64.json" ;;
+    if [[ -n ${CLAIR_TEST_MODE:-} ]]; then
+      echo '{"vulnerabilities": {"hash": {"name": "CVE-2026-10001", "updater": "rhel-vex"}}}' > "$2/clair-report-amd64.json"
+    else
+      echo '{"vulnerabilities": {}}' > "$2/clair-report-amd64.json"
+    fi ;;
 esac
 EOF
 chmod +x "$verify_dir/bin/oc" "$verify_dir/bin/skopeo" "$verify_dir/bin/oras"
@@ -211,6 +307,235 @@ for key in referrers manifests; do
   assert_eq "CVE on a gateway and the bundle verifies (oras $key)" "$verify_rc" 0
   assert_contains "bundle Clair report is used (oras $key)" "$verify_output" 'submariner-bundle-0-23: ✓ CVE absent'
 done
+
+# A VEX match cannot waive missing evidence for another affected component.
+# When every report is available, pure VEX matches still only warn.
+for mode in vex-only missing-report pull-failure; do
+  verify_rc=0
+  verify_output=$(PATH="$verify_dir/bin:$PATH" CLAIR_TEST_MODE=$mode \
+    "$SCRIPT_DIR/verify-cve-fixes.sh" "$verify_dir/release.yaml" 2>&1) || verify_rc=$?
+  if [[ "$mode" == vex-only ]]; then
+    assert_eq 'VEX alone exits successfully' "$verify_rc" 0
+    assert_contains 'VEX alone counts as VEX lag' "$verify_output" 'VEX-lag (source inspection required): 1'
+    assert_contains 'VEX alone is not unverified' "$verify_output" 'Unverified (missing Clair reports): 0'
+    assert_contains 'VEX alone warns' "$verify_output" 'WARNING: 1 CVE(s) present in Clair via VEX product matching.'
+  else
+    assert_eq "VEX with $mode exits incomplete" "$verify_rc" 1
+    assert_contains "VEX with $mode counts as unverified" "$verify_output" 'Unverified (missing Clair reports): 1'
+    assert_contains "VEX with $mode is not VEX lag" "$verify_output" 'VEX-lag (source inspection required): 0'
+    assert_contains "VEX with $mode reports incomplete verification" "$verify_output" 'VERIFICATION INCOMPLETE: 1 CVE(s) could not be verified.'
+  fi
+done
+
+echo "=== Post-apply CVE verification warning ==="
+yq eval '.spec.data.releaseNotes.issues.fixed = [{"id": "ACM-101"}]' \
+  "$verify_dir/release.yaml" > "$stage_collect"
+verify_rc=0
+verify_output=$(cd "$repo_collect" && \
+  PATH="$verify_dir/bin:$tools_collect:$PATH" TMPDIR="$tmp_collect" FORCE=false \
+  TRACKER_LIB="$tmp_collect/no-tracker" COLLECT_NO_CVES=true CLAIR_TEST_MODE=missing-report \
+  RELEASE_NOTES_DATA="$data_collect" RELEASE_NOTES_TOPICS="$tmp_collect/topics.json" \
+  AUTORELEASE_PUSH_LOG="$tmp_collect/push.log" \
+  "$SCRIPT_DIR/../add-release-notes.sh" 0.23.1 --stage-yaml "$stage_collect" 2>&1) || verify_rc=$?
+assert_eq 'release note workflow still succeeds after incomplete verification' "$verify_rc" 0
+assert_eq 'rerun prepares no CVE topics' "$(jq '.cve_topics | length' "$tmp_collect/topics.json")" 0
+assert_contains 'rerun verifies CVEs already in the stage YAML' "$verify_output" \
+  'VERIFICATION INCOMPLETE: 1 CVE(s) could not be verified.'
+assert_contains 'release note workflow points to verifier output before pushing' "$verify_output" \
+  'CVE verification did not pass. Read the verifier output above before pushing.'
+assert_contains 'release note workflow explains how to handle each verification failure' "$verify_output" \
+  'Remove unfixed CVEs. Restore missing Clair reports and rerun verification.'
+assert_contains 'push log points to verifier output before pushing' "$(cat "$tmp_collect/push.log")" \
+  'CVE verification did not pass. Read the verifier output above before pushing.'
+
+echo "=== CVE collection by component build date ==="
+IFS=$'\t' read -r collect_repo collect_stage collect_data collect_tools collect_tmp < <(
+  new_fixture cve-collection
+)
+yq eval -i '.spec.snapshot = "submariner-0-23-20261203-test"' "$collect_stage"
+cat > "$collect_tools/acli" <<'EOF'
+#!/bin/bash
+case " $* " in
+  *' labels in (Security) '*)
+    echo '[{"key":"ACM-101"},{"key":"ACM-102"},{"key":"ACM-103"},{"key":"ACM-104"},{"key":"ACM-105"},{"key":"ACM-106"}]'
+    exit ;;
+  *' workitem search '*) echo '[]'; exit ;;
+esac
+created=2026-12-01T12:00:00.000+0000
+component=rhacm2/submariner-operator-bundle
+case "$4" in
+  ACM-101) ;;
+  ACM-102) component=rhacm2/submariner-gateway-rhel9 ;;
+  ACM-103) created=2026-12-03T07:00:00.000-0500 ;;
+  ACM-104) created=2026-12-03T17:00:00.000+0000 ;;
+  ACM-105) created=2026-12-99T12:00:00.000+0000 ;;
+  ACM-106) created= ;;
+  *) exit 1 ;;
+esac
+printf '{"fields":{"created":"%s","labels":["CVE-2026-10001","pscomponent:%s"],"resolution":{"name":"%s"},"resolutiondate":"%s"}}\n' \
+  "$created" "$component" "${COLLECT_RESOLUTION:-Unresolved}" "${COLLECT_RESOLVED:-}"
+EOF
+cat > "$collect_tools/oc" <<'EOF'
+#!/bin/bash
+[[ "$*" == 'get snapshot submariner-0-23-20261203-test -n submariner-tenant -o json' ]] || exit 1
+echo snapshot >> "$COLLECT_CALLS"
+[[ ${FAIL_SNAPSHOT_READ:-} != true ]] || exit 1
+gateway='{"name": "submariner-gateway-0-23", "containerImage": "quay.io/test/gateway@sha256:1111"},'
+[[ ${OMIT_GATEWAY:-} != true ]] || gateway=
+cat <<JSON
+{"spec": {"components": [
+  $gateway
+  {"name": "submariner-bundle-0-23", "containerImage": "quay.io/test/bundle@sha256:2222"}]}}
+JSON
+EOF
+cat > "$collect_tools/skopeo" <<'EOF'
+#!/bin/bash
+[[ "$1" == inspect ]] || exit 1
+printf '%s\n' "$*" >> "$COLLECT_CALLS"
+case "${!#}" in
+  docker://quay.io/test/gateway@sha256:1111)
+    [[ ${FAIL_GATEWAY_INSPECT:-} != true ]] || exit 1
+    printf '{"Labels":{"build-date":"%s"}}\n' "${GATEWAY_BUILD_DATE:-2026-11-30T12:00:00Z}" ;;
+  docker://quay.io/test/bundle@sha256:2222)
+    echo '{"Labels":{"build-date":"2026-12-03T12:00:00"}}' ;;
+  docker://registry.redhat.io/rhacm2/submariner-rhel9-operator:v0.23)
+    echo '{"Labels":{"build-date":"2026-12-02"}}' ;;
+  *) exit 1 ;;
+esac
+EOF
+# BSD date (macOS) has no -d; build and creation times must not need it.
+cat > "$collect_tools/date" <<'EOF'
+#!/bin/bash
+for arg; do [[ "$arg" != -d* ]] || exit 1; done
+exec /bin/date "$@"
+EOF
+chmod +x "$collect_tools/oc" "$collect_tools/skopeo" "$collect_tools/date"
+
+collect_cves() (
+  cd "$collect_repo"
+  PATH="$collect_tools:$PATH" TMPDIR="$collect_tmp" TZ=America/New_York \
+    COLLECT_CALLS="$collect_tmp/calls" RELEASE_NOTES_DATA="$1" \
+    "$SCRIPT_DIR/collect.sh" 0.23.1 --stage-yaml "$collect_stage"
+)
+
+# The Thursday snapshot still pins Monday's gateway image. Its bundle was built
+# Thursday at noon UTC, even though the label has no time zone.
+collect_rc=0
+collect_output=$(collect_cves "$collect_data" 2>&1) || collect_rc=$?
+assert_eq 'CVE collection succeeds' "$collect_rc" 0
+assert_eq 'trackers created at or before the build or without a valid creation time are included' \
+  "$(jq -r '[.cve_issues[].issue_key] | join(",")' "$collect_data")" 'ACM-101,ACM-103,ACM-105,ACM-106'
+assert_contains 'exclusion names the component and its build date' "$collect_output" \
+  'ACM-102: Skipping (created 2026-12-01T12:00:00.000+0000, after the submariner-gateway-0-23 image was built 2026-11-30T12:00:00Z)'
+assert_contains 'same-day tracker created after the UTC build time is skipped' "$collect_output" \
+  'ACM-104: Skipping (created 2026-12-03T17:00:00.000+0000, after the submariner-bundle-0-23 image was built 2026-12-03T12:00:00)'
+assert_eq 'snapshot and each linux/amd64 component image are read once' \
+  "$(cat "$collect_tmp/calls")" \
+  "$(printf '%s\n' snapshot \
+    'inspect --override-os linux --override-arch amd64 docker://quay.io/test/bundle@sha256:2222' \
+    'inspect --override-os linux --override-arch amd64 docker://quay.io/test/gateway@sha256:1111')"
+
+collect_rc=0
+collect_output=$(OMIT_GATEWAY=true collect_cves "$collect_data.missing" 2>&1) || collect_rc=$?
+assert_eq 'CVE collection succeeds with a component missing' "$collect_rc" 0
+assert_contains 'missing component tracker is skipped' "$collect_output" \
+  'ACM-102: Skipping (submariner-gateway-0-23 is not in snapshot submariner-0-23-20261203-test)'
+assert_eq 'CVE collection retains trackers for components in the snapshot' \
+  "$(jq -r '[.cve_issues[].issue_key] | join(",")' "$collect_data.missing" 2>/dev/null)" 'ACM-101,ACM-103,ACM-105,ACM-106'
+
+collect_rc=0
+collect_output=$(FAIL_SNAPSHOT_READ=true collect_cves "$collect_data.failed" 2>&1) || collect_rc=$?
+assert_eq 'failed snapshot read aborts collection' "$collect_rc" 1
+assert_contains 'snapshot read error identifies the snapshot' "$collect_output" \
+  'Could not read snapshot submariner-0-23-20261203-test'
+
+collect_rc=0
+collect_output=$(GATEWAY_BUILD_DATE=2026-11-30T99:00:00Z collect_cves "$collect_data.invalid" 2>&1) || collect_rc=$?
+assert_eq 'unparsable build-date aborts collection' "$collect_rc" 1
+assert_contains 'unparsable build-date error identifies the component' "$collect_output" \
+  'Could not read build-date for submariner-gateway-0-23'
+
+collect_rc=0
+collect_output=$(FAIL_GATEWAY_INSPECT=true collect_cves "$collect_data.failed" 2>&1) || collect_rc=$?
+assert_eq 'failed image inspection aborts collection' "$collect_rc" 1
+assert_contains 'image inspection error identifies the component' "$collect_output" \
+  'Could not read build-date for submariner-gateway-0-23'
+if [[ -e "$collect_data.failed" ]]; then
+  fail 'failed image inspection leaves no partial output'
+else
+  pass 'failed image inspection leaves no partial output'
+fi
+
+: > "$collect_tmp/calls"
+collect_rc=0
+COLLECT_RESOLUTION='Not a Bug' FAIL_SNAPSHOT_READ=true collect_cves "$collect_data.inapplicable" >/dev/null 2>&1 || collect_rc=$?
+assert_eq 'collection succeeds with only Not a Bug CVE trackers and a failing oc stub' "$collect_rc" 0
+assert_eq 'collection retains Not a Bug CVE trackers in the raw data' \
+  "$(jq '[.cve_issues[] | select(.resolution == "Not a Bug")] | length' "$collect_data.inapplicable" 2>/dev/null)" 6
+assert_eq 'Not a Bug CVE trackers trigger no snapshot or image reads' "$(cat "$collect_tmp/calls")" ''
+
+# The last published date is still parsed with date -d.
+rm "$collect_tools/date"
+collect_prod="$collect_repo/releases/0.23/prod"
+mkdir -p "$collect_prod"
+cp "$collect_stage" "$collect_prod/release.yaml"
+collect_rc=0
+COLLECT_RESOLUTION=Done COLLECT_RESOLVED=2026-12-01 FAIL_SNAPSHOT_READ=true \
+  collect_cves "$collect_data.old" >/dev/null 2>&1 || collect_rc=$?
+assert_eq 'collection succeeds with only CVE trackers resolved before publication and a failing oc stub' "$collect_rc" 0
+assert_eq 'collection retains CVE trackers resolved before publication in the raw data' \
+  "$(jq '[.cve_issues[] | select(.resolved == "2026-12-01")] | length' "$collect_data.old" 2>/dev/null)" 6
+
+yq eval '.spec.data.releaseNotes.issues.fixed = (["ACM-101", "ACM-102", "ACM-103", "ACM-104", "ACM-105", "ACM-106"] | map({"id": .}))' \
+  "$collect_stage" > "$collect_prod/release.yaml"
+: > "$collect_tmp/calls"
+collect_rc=0
+FAIL_SNAPSHOT_READ=true collect_cves "$collect_data.published" >/dev/null 2>&1 || collect_rc=$?
+assert_eq 'collection succeeds with only published CVE trackers and a failing oc stub' "$collect_rc" 0
+assert_eq 'collection retains published CVE trackers in the raw data' \
+  "$(jq -r '[.cve_issues[].issue_key] | join(",")' "$collect_data.published" 2>/dev/null)" \
+  'ACM-101,ACM-102,ACM-103,ACM-104,ACM-105,ACM-106'
+assert_eq 'published CVE trackers trigger no stage snapshot or component image reads' \
+  "$(cat "$collect_tmp/calls")" \
+  'inspect docker://registry.redhat.io/rhacm2/submariner-rhel9-operator:v0.23'
+echo "=== Published issue collection ==="
+IFS=$'\t' read -r repo stage data tools tmp < <(new_fixture 'production attempts')
+prod_dir="$repo/releases/0.23/prod"
+mkdir -p "$prod_dir"
+for release in 0:ACM-100 1:ACM-200 10:ACM-300; do
+  ISSUE_KEY=${release#*:} yq eval \
+    '.spec.data.releaseNotes.issues.fixed = [{"id": strenv(ISSUE_KEY)}]' "$stage" \
+    > "$prod_dir/submariner-0-23-${release%:*}-prod-20260401-01.yaml"
+done
+cat > "$tools/skopeo" <<'EOF'
+#!/bin/bash
+echo '{"Labels":{"build-date":"2026-03-01"}}'
+EOF
+chmod +x "$tools/skopeo"
+collect_output=$(cd "$repo" && PATH="$tools:$PATH" TMPDIR="$tmp" RELEASE_NOTES_DATA="$data" \
+  "$SCRIPT_DIR/collect.sh" 0.23.1 --stage-yaml "$stage")
+assert_eq 'collect counts issues from an earlier version' \
+  "$(jq '.existing_issues | index("ACM-100") != null' "$data")" true
+assert_eq 'collect skips issues from a production attempt of the target version' \
+  "$(jq '.existing_issues | index("ACM-200") == null' "$data")" true
+assert_eq 'collect counts issues from a version sharing the target version prefix' \
+  "$(jq '.existing_issues | index("ACM-300") != null' "$data")" true
+assert_contains 'collect reports skipped production attempts' "$collect_output" \
+  'Ignoring 1 earlier production attempt(s) of 0.23.1 (not published)'
+
+mv "$prod_dir"/submariner-0-23-{0,10}-prod-20260401-01.yaml "$tmp/"
+(cd "$repo" && PATH="$tools:$PATH" TMPDIR="$tmp" RELEASE_NOTES_DATA="$data" \
+  COLLECT_NON_CVE_KEY=ACM-200 \
+  "$SCRIPT_DIR/collect.sh" 0.23.1 --stage-yaml "$stage" >/dev/null)
+assert_eq 'collect returns no existing issues when only the target version has a production attempt' \
+  "$(jq '.existing_issues == []' "$data")" true
+assert_eq 'only a same-version production attempt is treated as the first release' \
+  "$(jq -r '.metadata.release_type' "$data")" first-in-series
+assert_eq 'only a same-version production attempt leaves no published date' \
+  "$(jq -r '.metadata.last_published_date' "$data")" ''
+RELEASE_NOTES_DATA="$data" RELEASE_NOTES_TOPICS="$tmp/topics.json" "$SCRIPT_DIR/prepare.sh" >/dev/null
+assert_eq 'prepare retains an ordinary fix from the same-version production attempt' \
+  "$(jq -r '.non_cve_topics[].issues[].issue_key' "$tmp/topics.json")" ACM-200
 
 echo "=== Prepare contract ==="
 IFS=$'\t' read -r repo stage data tools tmp < <(
