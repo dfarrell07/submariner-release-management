@@ -107,6 +107,23 @@ bad=$(jq '.metadata.labels["pac.test.appstudio.openshift.io/pull-request"]="123"
 assert_eq 'push-like event with a PR label is excluded' \
   "$(jq -cn --argjson s "$bad" '{items:[$s]}' | latest_component_snapshot submariner-0-99 || true)" ''
 
+# Label presence identifies manual assembly regardless of its value or copied
+# build event. Both the candidate list and latest lookup must exclude it.
+for event in push incoming retest-all-comment; do
+  for label in true '' false; do
+    manual=$(jq --arg event "$event" --arg label "$label" '
+      .metadata.name="submariner-0-99-manual" |
+      .metadata.labels["pac.test.appstudio.openshift.io/event-type"]=$event |
+      .metadata.labels["pac.test.appstudio.openshift.io/original-prname"]="operator-on-push" |
+      .metadata.labels["submariner.io/manual-assemble"]=$label' <<< "$newer")
+    manual_list=$(jq -cn --argjson manual "$manual" --argjson built "$fixture" '{items:[$manual,$built]}')
+    assert_eq "candidate selector excludes manual $event with label '$label'" \
+      "$(component_snapshot_candidates submariner-0-99 <<< "$manual_list" | jq -r '.[].metadata.name')" submariner-0-99-push
+    assert_eq "latest selector excludes manual $event with label '$label'" \
+      "$(latest_component_snapshot submariner-0-99 <<< "$manual_list" | jq -r '.metadata.name')" submariner-0-99-push
+  done
+done
+
 # Exercise real candidate lookup against controlled transport responses.
 OC_RC=0 OC_CALLS="$TMP/oc-calls" GS_RC=0 GS_DATA='{}'
 oc() {

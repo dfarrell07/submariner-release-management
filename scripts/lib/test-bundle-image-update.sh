@@ -133,6 +133,74 @@ fi
 unset -f oc gh
 
 echo ""
+echo "=== find_snapshot Manual Snapshot Tests ==="
+
+# Model server-side label filtering, including empty and false-looking values.
+oc() {
+  if [[ "$*" == *"-o name"* ]]; then
+    if [ "$_built_available" = true ]; then
+      echo "snapshot.appstudio.redhat.com/submariner-0-25-built"
+    fi
+    if [[ "$*" != *'!submariner.io/manual-assemble'* ]]; then
+      echo "snapshot.appstudio.redhat.com/submariner-0-25-manual"
+    fi
+  elif [[ "$*" == *"AppStudioTestSucceeded"* ]]; then
+    echo "$_test_status"
+  elif [[ "$*" == *"creationTimestamp"* ]]; then
+    echo "2026-01-01T03:00:00+00:00"
+  elif [[ "$*" == *"-o json"* ]]; then
+    if [ "$_manual_label_present" = true ]; then
+      jq -cn --arg value "$_manual_label" '{metadata:{labels:{"submariner.io/manual-assemble":$value}}}'
+    else
+      echo '{"metadata":{}}'
+    fi
+  fi
+}
+gh() { return 1; }
+
+_built_available=true
+for _test_status in True False; do
+  _selection=$(find_snapshot 2>&1)
+  if [[ "$_selection" == *"Using snapshot: submariner-0-25-built "* ]]; then
+    echo "  ✓ auto selection excludes manual snapshot (tests $_test_status)"; PASS=$((PASS + 1))
+  else
+    echo "  ✗ auto selection excludes manual snapshot (tests $_test_status): $_selection"; FAIL=$((FAIL + 1))
+  fi
+done
+_built_available=false
+_selection_rc=0
+_selection=$(find_snapshot 2>&1) || _selection_rc=$?
+if [ "$_selection_rc" = 1 ] && [[ "$_selection" == *"No snapshots found"* ]]; then
+  echo "  ✓ manual-only list has no automatic candidate"; PASS=$((PASS + 1))
+else
+  echo "  ✗ manual-only list has no automatic candidate (rc $_selection_rc): $_selection"; FAIL=$((FAIL + 1))
+fi
+
+# shellcheck disable=SC2034  # consumed by find_snapshot in the sourced script
+SNAPSHOT_ARG=submariner-0-25-manual
+_manual_label_present=true
+for _manual_label in true '' false; do
+  _selection_rc=0
+  _selection=$(find_snapshot 2>&1) || _selection_rc=$?
+  if [ "$_selection_rc" = 0 ] && [[ "$_selection" == *"Using specified snapshot: $SNAPSHOT_ARG "* ]] &&
+     [[ "$_selection" == *"WARNING:"*"$SNAPSHOT_ARG"*"submariner.io/manual-assemble"* ]]; then
+    echo "  ✓ explicit manual snapshot allowed with warning (label '$_manual_label')"; PASS=$((PASS + 1))
+  else
+    echo "  ✗ explicit manual snapshot allowed with warning (label '$_manual_label', rc $_selection_rc): $_selection"; FAIL=$((FAIL + 1))
+  fi
+done
+_manual_label_present=false
+_selection=$(find_snapshot 2>&1)
+if [[ "$_selection" != *"WARNING:"* ]]; then
+  echo "  ✓ explicit built snapshot has no manual warning"; PASS=$((PASS + 1))
+else
+  echo "  ✗ explicit built snapshot has no manual warning: $_selection"; FAIL=$((FAIL + 1))
+fi
+# shellcheck disable=SC2034  # consumed by find_snapshot in the sourced script
+SNAPSHOT_ARG=""
+unset -f oc gh
+
+echo ""
 echo "=== check_component_versions Tests ==="
 
 assert_gate() {  # <desc> <dockerfile version> <want-rc> [allow] [oc rc]

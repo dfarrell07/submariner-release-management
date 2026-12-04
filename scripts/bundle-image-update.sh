@@ -328,6 +328,11 @@ find_snapshot() {
       die "Snapshot not found: $SNAPSHOT"
     fi
     echo "Using specified snapshot: $SNAPSHOT (created $CREATION_TIME)"
+    # Manual assembly is an explicit escape hatch, never a Konflux build.
+    if oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json | \
+       jq -e '.metadata.labels // {} | has("submariner.io/manual-assemble")' >/dev/null; then
+      echo "⚠️  WARNING: snapshot $SNAPSHOT was assembled by hand (submariner.io/manual-assemble)." >&2
+    fi
     # Stale guard applies on the --snapshot path too: an operator may pass a
     # pre-tag snapshot name explicitly (e.g., in conductor-driven automation).
     _check_stale_snapshot "$SNAPSHOT" "$CREATION_TIME"
@@ -337,7 +342,7 @@ find_snapshot() {
     # `|| true`: a no-match grep exits non-zero, which (with pipefail) would abort
     # the whole script before the friendly "No snapshots found" die below.
     SNAPSHOT_NAMES=$(oc get snapshots -n submariner-tenant \
-      -l 'pac.test.appstudio.openshift.io/event-type in (push,retest-all-comment,incoming)' \
+      -l 'pac.test.appstudio.openshift.io/event-type in (push,retest-all-comment,incoming),!submariner.io/manual-assemble' \
       --sort-by=.metadata.creationTimestamp -o name | \
       grep "^snapshot.appstudio.redhat.com/submariner-${VERSION_DASH}" || true)
 

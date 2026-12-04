@@ -268,6 +268,31 @@ run_main stage
 assert_contains "newest matches → released" "$MAIN_CALLS" "generate_yaml submariner-0-99-new"
 assert_contains "newest matches → no skips" "$MAIN_OUT" "Chose snapshot submariner-0-99-new (skipped 0 newer)"
 
+# A hand-assembled snapshot can even carry a newer bundle. It must never set
+# the automatic selection's bundle boundary, but an explicit name stays usable.
+for manual_label in true '' false; do
+  snaps manual:a1:b2:TestPassed built:a1:b1:TestPassed
+  jq --arg value "$manual_label" '.items[0].metadata.labels["submariner.io/manual-assemble"]=$value' \
+    "$FAKE_SNAPSHOTS" >"$FIX/manual.json"
+  mv "$FIX/manual.json" "$FAKE_SNAPSHOTS"
+  run_main stage
+  assert_contains "manual label '$manual_label' → automatic selection uses built snapshot" \
+    "$MAIN_CALLS" "generate_yaml submariner-0-99-built"
+  run_main stage --snapshot submariner-0-99-manual
+  assert_contains "manual label '$manual_label' → explicit snapshot released" \
+    "$MAIN_CALLS" "generate_yaml submariner-0-99-manual"
+  assert_contains "manual label '$manual_label' → explicit snapshot warns" \
+    "$MAIN_OUT" "WARNING: snapshot submariner-0-99-manual was assembled by hand (submariner.io/manual-assemble)"
+done
+jq '.items = [.items[0]]' "$FAKE_SNAPSHOTS" >"$FIX/manual.json"
+mv "$FIX/manual.json" "$FAKE_SNAPSHOTS"
+run_main stage
+assert_eq "manual-only list → stops, nothing generated" "$MAIN_RC:$MAIN_CALLS" "1:"
+jq '.items[0].status.conditions[1].status="False"' "$FAKE_SNAPSHOTS" >"$FIX/manual.json"
+mv "$FIX/manual.json" "$FAKE_SNAPSHOTS"
+run_main stage --snapshot submariner-0-99-manual
+assert_eq "explicit manual snapshot → still requires passing tests" "$MAIN_RC:$MAIN_CALLS" "1:"
+
 snaps new:06:b1:TestPassed mid:a1:b1:TestPassed old:a1:b1:TestPassed
 : >"$OC_LOG"
 run_main stage
@@ -298,6 +323,7 @@ assert_eq       "earlier bundle build → never a fallback" "$MAIN_RC:$MAIN_CALL
 snaps new:06:b1:TestPassed old:a1:b1:TestPassed
 run_main stage --snapshot submariner-0-99-old
 assert_contains "explicit match → released as given" "$MAIN_CALLS" "generate_yaml submariner-0-99-old"
+assert_lacks "explicit built snapshot → no manual warning" "$MAIN_OUT" "submariner.io/manual-assemble"
 run_main stage --snapshot submariner-0-99-new
 assert_eq       "explicit mismatch → stops, never replaced" "$MAIN_RC:$MAIN_CALLS" "1:"
 assert_contains "explicit mismatch → explains" "$MAIN_OUT" "failed the bundle digest check"
