@@ -192,6 +192,7 @@ NEXT_REASON=""
 # under `set -u` a string subscript on an array never declared -A would
 # arithmetic-evaluate an unset key and abort. Tests seed it before every walk.
 declare -A step_statuses=()
+declare -A step_refresh=()
 # Per-step snapshot cache (populated alongside step_statuses from all_comments).
 # Enables inline staleness checks in the complete arm without extra Jira fetches.
 declare -A step_snaps=()
@@ -232,10 +233,13 @@ find_next_step() {
     # MUST stay inside the fetch guard: NOFETCH/dry-run relies on the preserved
     # in-memory array to advance the sim across re-walks.
     step_statuses=()
+    step_refresh=()
     step_snaps=()
-    while IFS=$'\t' read -r skey sstatus ssnap ststamp; do
+    # Keep the nonempty refresh column before snapshot: read collapses empty TSV fields.
+    while IFS=$'\t' read -r skey sstatus srefresh ssnap ststamp; do
       [ -n "$skey" ] || continue
       step_statuses[$skey]="$sstatus"
+      [ "$srefresh" = true ] && step_refresh[$skey]=true
       [ -n "$ssnap" ] && step_snaps[$skey]="$ssnap"
       [ -n "$ststamp" ] && step_timestamps[$skey]="$ststamp"
     done < <(printf '%s' "$all_comments" | jq -r '
@@ -244,8 +248,13 @@ find_next_step() {
        .json] |
       map(fromjson? // empty) |
       map(select(._t == "STEP_DATA")) |
-      group_by(.step) | map(last) |
-      .[] | [.step, .status, (.data.snapshot // ""), (.timestamp // "")] | @tsv
+      group_by(.step)[] |
+      (reduce .[] as $record (false;
+        ($record.data | (objects // {}) | .refresh) as $requested |
+        if $record.status == "complete" then false
+        elif ($requested | type) == "boolean" then $requested
+        else . end)) as $refresh |
+      last | [.step, .status, $refresh, ((.data | objects | .snapshot) // ""), (.timestamp // "")] | @tsv
     ' 2>/dev/null)
   fi
 
@@ -373,11 +382,14 @@ handle_step_override() {
   local data="{}"
   if [ "$action" = "complete" ] && [ "${STALENESS_RULES[$step_key]:-}" = "snapshot" ]; then
     data=$(snapshot_step_data "$version" "$tracker")
+  elif [ "$action" = "in_progress" ] && [ "$step_key" = "rpmLockfiles" ]; then
+    # Merged PRs alone must not complete a refreshed RPM step; see find_next_step.
+    data='{"refresh":true}'
   fi
 
   # Release-YAML steps (componentStage, componentProd) need releaseName stored so
   # downstream steps (fbcCatalogUpdate) can verify the release Succeeded. When
-  # completing by hand, auto-detect the newest YAML for the right type.
+  # completing by hand, auto-detect the latest YAML for the full version and type.
   if [ "$action" = "complete" ]; then
     local _rel_type=""
     case "$step_key" in
@@ -386,23 +398,36 @@ handle_step_override() {
     esac
     if [ -n "$_rel_type" ]; then
       local _ver_stream="${version%.*}"
+      local _ver_full_dash="${version//./-}"
       local _rel_dir="$GIT_ROOT/releases/$_ver_stream/$_rel_type"
+      local _rel_pattern="submariner-${_ver_full_dash}-${_rel_type}-*.yaml"
       local _yaml=""
-      # shellcheck disable=SC2012  # ls -t needed for time-sort; no filenames with spaces
-      _yaml=$(ls -t "$_rel_dir"/submariner-*.yaml 2>/dev/null | head -1 || true)
-      if [ -n "$_yaml" ]; then
-        local _rel_name
-        _rel_name=$(basename "$_yaml" .yaml)
-        local _snap=""
-        _snap=$(awk '/^  snapshot:/ {print $2; exit}' "$_yaml" 2>/dev/null || true)
-        data=$(jq -n --arg name "$_rel_name" --arg snap "$_snap" --arg type "$_rel_type" \
-          '{releaseName:$name,snapshot:$snap,type:$type}' | jq -c .) || data="{}"
-        echo "  (releaseName: $_rel_name, snapshot: $_snap)" >&2
+      # Match create-component-release.sh's filename order; checkout mtimes are arbitrary.
+      _yaml=$(find "$_rel_dir" -maxdepth 1 -name "$_rel_pattern" -type f 2>/dev/null | sort | tail -1 || true)
+      if [ -z "$_yaml" ]; then
+        echo "ERROR: No release YAML matches $_rel_dir/$_rel_pattern" >&2
+        echo "  Please update your checkout or generate the release, apply it and wait for Released=True before retrying --complete $step_key." >&2
+        return 1
       fi
+      local _rel_name _snap
+      if ! _rel_name=$(yq -r '.metadata.name // ""' "$_yaml") || [ "$_rel_name" != "$(basename "$_yaml" .yaml)" ]; then
+        echo "ERROR: .metadata.name in $_yaml must match the filename without .yaml" >&2
+        return 1
+      fi
+      if ! _snap=$(yq -r '.spec.snapshot // ""' "$_yaml") || [ -z "$_snap" ]; then
+        echo "ERROR: $_yaml must contain a non-empty .spec.snapshot" >&2
+        return 1
+      fi
+      data=$(jq -n --arg name "$_rel_name" --arg snap "$_snap" --arg type "$_rel_type" \
+        '{releaseName:$name,snapshot:$snap,type:$type}' | jq -c .) || data="{}"
+      echo "  (releaseName: $_rel_name, snapshot: $_snap)" >&2
     fi
   fi
 
-  update_step "$version" "$step_key" "$action" "$data" "$tracker"
+  update_step "$version" "$step_key" "$action" "$data" "$tracker" --strict || {
+    echo "ERROR: Could not record $step_key as $action in Jira for $version (tracker: $tracker)" >&2
+    return 1
+  }
   echo "Step '$step_key' marked as $action for $version (tracker: $tracker)" >&2
 
   return 0
@@ -535,6 +560,7 @@ try_auto_close() {
 # _AUTORELEASE_TESTING guard).
 try_auto_verify() {
   local step="$1"
+  local refresh="${2:-}"
   local verifier="${STEP_VERIFIER[$step]:-}"
   [ -n "$verifier" ] || return 1
   [ -n "${verified_steps[$step]:-}" ] && return 1
@@ -584,6 +610,11 @@ try_auto_verify() {
     return 3
   fi
   if [ "$verify_rc" -eq 0 ]; then
+    # Merged PRs can predate a refresh request and do not prove a fresh RPM check.
+    if [ "$step" = rpmLockfiles ] && [ "$refresh" = true ]; then
+      echo "  rpmLockfiles was refreshed; re-running the lockfile update instead of accepting merged PRs" >&2
+      return 1
+    fi
     echo "  ✓ ${STEP_TITLES[$step]:-$step}: verified externally" >&2
     # PR-merge verifiers emit Jira comment text on stdout (not JSON) so they can
     # run in this subshell context. Post the comment now, then record "{}" as the
@@ -850,12 +881,14 @@ verify_fbcProdUrls() {
 
 # _verify_prs_merged: shared helper used by tektonTasks/rpmLockfiles/versionLabels.
 # Args: $1=version $2=tracker $3=branch_name $4=space-separated "org/repo" list
+#       $5=optional additional branch to check for open PRs
 # Stdout: comment text on success/pending. Stderr: human-readable status.
 _verify_prs_merged() {
   local version="$1"
   local tracker="$2"
   local branch="$3"
   local repos="$4"
+  local open_branch="${5:-$branch}"
 
   local all_merged=true
   local any_open=false
@@ -866,8 +899,8 @@ _verify_prs_merged() {
     local pr_json base="release-${version%.*}"
     [ "$repo" != stolostron/submariner-operator-fbc ] || base=main
     pr_json=$(_read_prs "$repo" "$base" all) || return 2
-    pr_json=$(printf '%s' "$pr_json" | jq -c --arg branch "$branch" --arg base "$base" \
-      '[.[] | select(.head.ref == $branch and .base.ref == $base)]') || return 2
+    pr_json=$(printf '%s' "$pr_json" | jq -c --arg branch "$branch" --arg open_branch "$open_branch" --arg base "$base" \
+      '[.[] | select(.base.ref == $base and (.head.ref == $branch or (.state == "open" and .head.ref == $open_branch)))]') || return 2
 
     # Pending work takes precedence over an earlier merge on the same branch.
     local open_url
@@ -945,7 +978,8 @@ verify_rpmLockfiles() {
   local branch="update-rpm-lockfiles-${version}"
   # RPM lockfiles only apply to submariner and shipyard
   local repos="submariner-io/submariner submariner-io/shipyard"
-  _verify_prs_merged "$version" "$tracker" "$branch" "$repos"
+  # For X.Y.0, also wait for the branch created by invoking the updater with X.Y.
+  _verify_prs_merged "$version" "$tracker" "$branch" "$repos" "${branch%.0}"
 }
 
 # Only repos whose release branch is still wrong get PRs. Y-stream setup usually
@@ -1336,9 +1370,15 @@ run_dry_run() {
           _dr_note=" (in_progress)"
         echo "  $n. ${STEP_TITLES[$NEXT_STEP]:-$NEXT_STEP}${_dr_note}" >&2
         local _dr_dispatch="run"
-        if [ -n "${STEP_VERIFIER[$NEXT_STEP]:-}" ]; then
+        local _dr_stop_reason="runs the script then pauses for review — re-run /autorelease $VERSION to execute"
+        if [ "$NEXT_STEP" = rpmLockfiles ] && [ "${step_refresh[$NEXT_STEP]:-}" = true ]; then
+          echo "       first: ${STEP_VERIFIER[$NEXT_STEP]} (refresh pending — may wait for PRs or require repair)" >&2
+          _dr_dispatch="once no PRs are open, run"
+          _dr_stop_reason="runs the updater once no PRs are open, then pauses for review"
+        elif [ -n "${STEP_VERIFIER[$NEXT_STEP]:-}" ]; then
           echo "       first: ${STEP_VERIFIER[$NEXT_STEP]} (may wait for PRs, advance, or require repair)" >&2
           _dr_dispatch="if needed after verification, run"
+          _dr_stop_reason="verifies existing work first; may wait, advance, or run the script and pause for review"
         fi
         if [ -n "$args" ]; then
           echo "       $_dr_dispatch: $script $VERSION $args" >&2
@@ -1363,10 +1403,7 @@ run_dry_run() {
         if [ "$level" = "review" ]; then
           stop="$NEXT_STEP"
           stop_title="${STEP_TITLES[$NEXT_STEP]:-$NEXT_STEP}"
-          stop_reason="runs the script then pauses for review — re-run /autorelease $VERSION to execute"
-          if [ "$_dr_dispatch" != run ]; then
-            stop_reason="verifies existing work first; may wait, advance, or run the script and pause for review"
-          fi
+          stop_reason="$_dr_stop_reason"
           break
         fi
         # find_next_step sets NEXT_STEP and NEXT_REASON as side effects.
@@ -1628,7 +1665,7 @@ run_conductor() {
         # start write. Pending repairs must not be reset or regenerated.
         local_status="${step_statuses[$NEXT_STEP]:-}"
         if [ -n "${STEP_VERIFIER[$NEXT_STEP]:-}" ]; then
-          _tav_rc=0; try_auto_verify "$NEXT_STEP" || _tav_rc=$?
+          _tav_rc=0; try_auto_verify "$NEXT_STEP" "${step_refresh[$NEXT_STEP]:-}" || _tav_rc=$?
           if [ "$_tav_rc" -eq 0 ]; then
             step_statuses[$NEXT_STEP]='complete'
             _AUTORELEASE_NOFETCH=1
@@ -1648,7 +1685,7 @@ run_conductor() {
             echo "  Re-run after PRs merge: /autorelease $VERSION" >&2
             break
           fi
-          # Verifier returned 1: no PRs found yet — fall through to run the script.
+          # No completion accepted — fall through to run the script.
         fi
 
         local_script="${STEP_SCRIPT[$NEXT_STEP]:-}"
@@ -1681,6 +1718,10 @@ run_conductor() {
         [ -n "$_growth_flag" ] && printf -v "$_growth_flag" '%s' 1
 
         echo "" >&2
+        if [ "$NEXT_STEP" = rpmLockfiles ] && [ "${step_refresh[rpmLockfiles]:-}" = true ]; then
+          echo "  If every repo reported no changes but the step was not recorded in Jira (for example, on the macOS VM), run:" >&2
+          echo "  /autorelease $VERSION --complete rpmLockfiles" >&2
+        fi
         if [ "$local_exit" -eq 2 ]; then
           # No supported automatic repair was found. Source checks cannot
           # diagnose every signed-image or release-policy failure.
@@ -1710,12 +1751,12 @@ run_conductor() {
               # Publication changed the evidence since any pre-dispatch check.
               # Record PR links now, while retaining this review boundary.
               unset "verified_steps[$NEXT_STEP]"
-              try_auto_verify "$NEXT_STEP" || true
+              try_auto_verify "$NEXT_STEP" "${step_refresh[$NEXT_STEP]:-}" || true
             fi
           fi
           print_review_stop "$AUTORELEASE_PUSH_LOG" "$VERSION" >&2
           # Review-level steps intentionally stay in_progress until the verifier
-          # confirms external state (PRs merged, etc.) — no write-failure check needed.
+          # confirms external state (PRs merged, etc.).
           break
         fi
 
@@ -1875,11 +1916,11 @@ if [ "${_AUTORELEASE_TESTING:-}" != "true" ]; then
   # Handle step overrides (--complete / --refresh) before entering the loop
   if [ -n "$COMPLETE_STEP" ]; then
     handle_step_override "$VERSION" "$COMPLETE_STEP" "complete" "$TRACKER"
-    exit 0
+    exit $?
   fi
   if [ -n "$REFRESH_STEP" ]; then
     handle_step_override "$VERSION" "$REFRESH_STEP" "in_progress" "$TRACKER"
-    exit 0
+    exit $?
   fi
   if [ -n "$CLOSE" ]; then
     handle_close "$VERSION"

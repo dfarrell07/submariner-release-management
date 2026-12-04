@@ -420,6 +420,11 @@ handle_step_override "0.99.1" "bundleShas" "in_progress" "FAKE-123" 2>/dev/null
 assert_eq "refresh action accepted" "$?" "0"
 assert_eq "update_step refresh args" "${_UPDATE_STEP_CALLS[0]}" "0.99.1|bundleShas|in_progress|{}|FAKE-123"
 
+_UPDATE_STEP_CALLS=()
+handle_step_override "0.99.1" "rpmLockfiles" "in_progress" "FAKE-123" 2>/dev/null
+assert_eq "rpmLockfiles refresh records a fresh check request" "${_UPDATE_STEP_CALLS[0]}" \
+  '0.99.1|rpmLockfiles|in_progress|{"refresh":true}|FAKE-123'
+
 # 18: Empty step key rejected
 _UPDATE_STEP_CALLS=()
 override_exit=0
@@ -456,6 +461,80 @@ _UPDATE_STEP_CALLS=()
 handle_step_override "0.99.1" "cveFixes" "complete" "FAKE-123" 2>/dev/null
 assert_eq "cveFixes (time rule) --complete → {} (not snapshot-stamped)" "${_UPDATE_STEP_CALLS[0]}" \
   '0.99.1|cveFixes|complete|{}|FAKE-123'
+
+# Checkout mtimes cannot identify the latest attempt: use only the requested
+# full version and type, then order its dated, sequence-numbered filenames.
+_override_orig_git_root="$GIT_ROOT"
+_override_fixture=$(mktemp -d)
+GIT_ROOT="$_override_fixture"
+snapshot_step_data() { echo '{"snapshot":"bundle-shas-snapshot"}'; }
+for _override_type in stage prod; do
+  _override_step="componentStage"
+  [ "$_override_type" != prod ] || _override_step="componentProd"
+  _override_dir="$GIT_ROOT/releases/0.99/$_override_type"
+  mkdir -p "$_override_dir"
+  for _override_name in \
+    "submariner-0-99-1-$_override_type-20260101-01" \
+    "submariner-0-99-1-$_override_type-20260102-01" \
+    "submariner-0-99-1-$_override_type-20260102-02" \
+    "submariner-0-99-0-$_override_type-20260103-01" \
+    "submariner-0-99-10-$_override_type-20260103-01" \
+    "submariner-0-99-1-wrong-type-20260103-01"; do
+    printf 'metadata:\n  name: %s\nspec:\n  snapshot: "%s-snapshot"\n' "$_override_name" "$_override_name" > "$_override_dir/$_override_name.yaml"
+    touch -t 202601010000 "$_override_dir/$_override_name.yaml"
+  done
+  # Even the requested version's earlier attempt has a newer mtime.
+  touch -t 202601020000 "$_override_dir/submariner-0-99-1-$_override_type-20260102-01.yaml"
+  touch -t 202601030000 "$_override_dir/submariner-0-99-0-$_override_type-20260103-01.yaml"
+  _UPDATE_STEP_CALLS=()
+  handle_step_override "0.99.1" "$_override_step" "complete" "FAKE-123" 2>/dev/null
+  _override_expected="submariner-0-99-1-$_override_type-20260102-02"
+  assert_eq "$_override_step --complete records requested version's latest attempt" "${_UPDATE_STEP_CALLS[0]}" \
+    "0.99.1|$_override_step|complete|{\"releaseName\":\"$_override_expected\",\"snapshot\":\"$_override_expected-snapshot\",\"type\":\"$_override_type\"}|FAKE-123"
+
+  # A matching release in an archive is outside the release directory.
+  _override_nested="submariner-0-99-3-$_override_type-20260103-01"
+  mkdir -p "$_override_dir/archive"
+  printf 'metadata: {name: %s}\nspec: {snapshot: archived}\n' "$_override_nested" > "$_override_dir/archive/$_override_nested.yaml"
+  _UPDATE_STEP_CALLS=()
+  override_exit=0
+  handle_step_override "0.99.3" "$_override_step" "complete" "FAKE-123" 2>"$_override_fixture/stderr" || override_exit=$?
+  assert_eq "$_override_step --complete ignores nested release YAML" "$override_exit" "1"
+  assert_eq "$_override_step nested release YAML skips update_step" "${#_UPDATE_STEP_CALLS[@]}" "0"
+  assert_contains "$_override_step reports no matching top-level release" "$(cat "$_override_fixture/stderr")" "No release YAML matches"
+
+  for _override_invalid in missing-name mismatched-name empty-snapshot missing-snapshot; do
+    _override_yaml="$_override_dir/$_override_expected.yaml"
+    case "$_override_invalid" in
+      missing-name) printf 'spec: {snapshot: test}\n' ;;
+      mismatched-name) printf 'metadata: {name: other}\nspec: {snapshot: test}\n' ;;
+      empty-snapshot) printf 'metadata: {name: %s}\nspec: {snapshot: ""}\n' "$_override_expected" ;;
+      missing-snapshot) printf 'metadata: {name: %s}\n' "$_override_expected" ;;
+    esac > "$_override_yaml"
+    _UPDATE_STEP_CALLS=()
+    override_exit=0
+    handle_step_override "0.99.1" "$_override_step" "complete" "FAKE-123" 2>"$_override_fixture/stderr" || override_exit=$?
+    assert_eq "$_override_step rejects $_override_invalid" "$override_exit" "1"
+    assert_eq "$_override_step $_override_invalid skips update_step" "${#_UPDATE_STEP_CALLS[@]}" "0"
+    assert_contains "$_override_step $_override_invalid names the invalid file" "$(cat "$_override_fixture/stderr")" "$_override_yaml"
+  done
+
+  # A different patch's YAML cannot stand in for the requested release.
+  _UPDATE_STEP_CALLS=()
+  override_exit=0
+  handle_step_override "0.99.2" "$_override_step" "complete" "FAKE-123" 2>"$_override_fixture/stderr" || override_exit=$?
+  assert_eq "$_override_step --complete without matching YAML exits 1" "$override_exit" "1"
+  assert_eq "$_override_step --complete without matching YAML skips update_step" "${#_UPDATE_STEP_CALLS[@]}" "0"
+  _override_error=$(cat "$_override_fixture/stderr")
+  assert_contains "$_override_step missing YAML error names expected path" "$_override_error" \
+    "$_override_dir/submariner-0-99-2-$_override_type-*.yaml"
+  assert_contains "$_override_step missing YAML error gives recovery steps" "$_override_error" \
+    "update your checkout or generate the release"
+  assert_contains "$_override_step missing YAML error covers apply and wait" "$_override_error" \
+    "apply it and wait for Released=True before retrying --complete $_override_step"
+done
+GIT_ROOT="$_override_orig_git_root"
+rm -rf "$_override_fixture"
 eval "$_orig_snapshot_step_data"
 
 # Fix 5: --refresh cascade tests
@@ -2065,6 +2144,13 @@ assert_contains "dry-run: in_progress step annotated in numbered list" \
 assert_contains "dry-run: resumed work verifies before dispatch" "$dr10" "first: verify_rpmLockfiles"
 assert_contains "dry-run: resumed script is conditional" "$dr10" "if needed after verification, run:"
 assert_not_contains "dry-run: resumed verifier does not promise rerun" "$dr10" "runs the script then pauses for review"
+
+# A pending RPM refresh requires the updater after open PRs clear.
+dr_refresh=$(step_refresh[rpmLockfiles]=true; run_dry_run 2>&1)
+assert_contains "dry-run: RPM refresh is pending" "$dr_refresh" "refresh pending"
+assert_contains "dry-run: RPM refresh dispatch waits for PRs" "$dr_refresh" \
+  "once no PRs are open, run: scripts/rpm-lockfile-update.sh 0.99.1"
+assert_not_contains "dry-run: RPM refresh cannot advance on verification" "$dr_refresh" "advance"
 
 # A non-in_progress step (fresh / no status) has no annotation.
 declare -A step_statuses=()

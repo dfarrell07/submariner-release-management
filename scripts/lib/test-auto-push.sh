@@ -45,6 +45,10 @@ gh() {
       head:{ref:$head},base:{ref:"release-0.25"},html_url:"https://example.invalid/pull/10"}]]')
     case "$PUSH_TEST_MODE" in
       normal) history=$(jq '.[0][0] |= (.state="open" | .merged_at=null | .html_url="https://example.invalid/pull/42")' <<< "$history") ;;
+      rpm-stream-open)
+        history=$(jq --arg repo "$repo_name" '.[0][0].head.ref="update-rpm-lockfiles-0.25.0" |
+          .[0] += [.[0][0] | select($repo == "submariner") | .head.ref="update-rpm-lockfiles-0.25" | .state="open" |
+            .merged_at=null | .html_url="https://example.invalid/pull/42"]' <<< "$history") ;;
       merged-and-open|open-and-merged)
         history=$(jq '.[0] += [.[0][0] | .state="open" | .merged_at=null | .html_url="https://example.invalid/pull/42"]' <<< "$history")
         [ "$PUSH_TEST_MODE" != open-and-merged ] || history=$(jq '.[0] |= reverse' <<< "$history") ;;
@@ -173,6 +177,14 @@ PUSH_TEST_MODE=previous-label-release
 verify_rc=0
 verify_versionLabels 0.25.1 TEST-1 > "$TEST_ROOT/verify-output" 2> "$TEST_ROOT/verify-errors" || verify_rc=$?
 assert_eq 'earlier patch labels do not certify current version' "$verify_rc" 1
+PUSH_TEST_MODE=rpm-stream-open
+verify_rc=0
+verify_rpmLockfiles 0.25.0 TEST-1 > "$TEST_ROOT/verify-output" 2> "$TEST_ROOT/verify-errors" || verify_rc=$?
+assert_eq 'two-segment open RPM PR takes precedence over full-version merge for 0.25.0' "$verify_rc" 3
+assert_eq 'two-segment open RPM PR is reported' "$(grep -Fc 'https://example.invalid/pull/42' "$TEST_ROOT/verify-output")" 1
+verify_rc=0
+verify_rpmLockfiles 0.25.1 TEST-1 > "$TEST_ROOT/verify-output" 2> "$TEST_ROOT/verify-errors" || verify_rc=$?
+assert_eq 'two-segment RPM PR does not block 0.25.1' "$verify_rc" 1
 PUSH_TEST_MODE=normal
 
 produce_rpm_log
