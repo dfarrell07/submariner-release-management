@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for fbc-snapshot.sh (fbc_catalog_bundle_digest, fbc_tests_passed).
+# Tests for fbc-snapshot.sh and fbc-catalog-update.sh's stage snapshot gate.
 # Run: ./scripts/lib/test-fbc-snapshot.sh
 #
 # fbc_catalog_bundle_digest fetches raw.githubusercontent.com; a stub `curl` on PATH
@@ -155,6 +155,104 @@ markers=$(jq -c '.metadata.annotations["test.appstudio.openshift.io/status"] |= 
 assert_eq "two unfinished markers rejected even with aggregate pass" "$(passes "$markers")" reject
 assert_eq "annotation array alone cannot prove completion" \
   "$(passes "$(jq -r '.metadata.annotations["test.appstudio.openshift.io/status"]' <<< "$snapshot")")" reject
+
+echo "=== fbc-catalog-update Stage Snapshot Tests ==="
+
+# Run the real wrapper with all external commands stubbed. No FBC checkout,
+# cluster, Jira, GitHub, or git writes are needed to observe make's arguments.
+mkdir "$TMP/fbc"
+cat > "$TMP/tracker.sh" <<'STUB'
+find_release_tracker() { printf '%s' "$CATALOG_TRACKER"; }
+get_step() { printf '%s' "$CATALOG_STAGE_DATA"; }
+update_step() { :; }
+snapshot_step_data() { echo '{}'; }
+STUB
+export CATALOG_TRACKER=ACM-1 CATALOG_STAGE_DATA='{"data":{"releaseName":"stage-release"}}'
+export CATALOG_RELEASE='{"spec":{"snapshot":"snap-staged"},"status":{"conditions":[{"type":"Released","status":"True"}]}}'
+export CATALOG_OC_RC=0 CATALOG_MAKE_LOG="$TMP/make.log" CATALOG_OC_LOG="$TMP/oc.log"
+run_catalog_update() {
+  : > "$CATALOG_MAKE_LOG"; : > "$CATALOG_OC_LOG"
+  CATALOG_RC=0
+  CATALOG_OUT=$(
+    oc() {
+      case "$1 $2" in
+        "auth can-i") return 0 ;;
+        "get release")
+          printf '%s\n' "$*" >> "$CATALOG_OC_LOG"
+          [ "$CATALOG_OC_RC" = 0 ] || return "$CATALOG_OC_RC"
+          case "$*" in
+            *jsonpath*) echo True ;; # Original status-only query.
+            *) printf '%s' "$CATALOG_RELEASE" ;;
+          esac
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    make() { printf '%s\n' "$*" >> "$CATALOG_MAKE_LOG"; }
+    git() {
+      case "$1" in
+        rev-parse) echo main ;;
+        diff|diff-index) return 0 ;;
+        *) return 1 ;;
+      esac
+    }
+    gh() { return 1; }
+    export -f oc make git gh
+    TRACKER_LIB="$TMP/tracker.sh" FBC_REPO="$TMP/fbc" \
+      bash "$SCRIPT_DIR/../fbc-catalog-update.sh" 0.99.1 "$@" 2>&1
+  ) || CATALOG_RC=$?
+}
+
+run_catalog_update
+assert_eq "default staged snapshot succeeds" "$CATALOG_RC" 0
+assert_eq "default forwards staged snapshot to make" "$(cat "$CATALOG_MAKE_LOG")" \
+  $'update-bundle VERSION=0.99.1 SNAPSHOT=snap-staged\nbuild-catalogs'
+assert_eq "stage status and snapshot use one Release read" "$(wc -l < "$CATALOG_OC_LOG" | tr -d ' ')" 1
+
+run_catalog_update --snapshot snap-staged
+assert_eq "explicit matching snapshot succeeds" "$CATALOG_RC" 0
+assert_eq "explicit matching snapshot reaches make" "$(cat "$CATALOG_MAKE_LOG")" \
+  $'update-bundle VERSION=0.99.1 SNAPSHOT=snap-staged\nbuild-catalogs'
+
+run_catalog_update --snapshot snap-newer
+assert_eq "mismatching snapshot fails" "$CATALOG_RC" 1
+assert_eq "mismatch stops before make" "$(cat "$CATALOG_MAKE_LOG")" ""
+assert_eq "mismatch error identifies both snapshots" \
+  "$(grep -cF 'Snapshot snap-newer does not match stage release stage-release snapshot snap-staged' <<< "$CATALOG_OUT")" 1
+
+saved_release=$CATALOG_RELEASE
+for unreadable in '{"status":{"conditions":[{"type":"Released","status":"True"}]}}' \
+  "$(jq '.spec.snapshot = null' <<< "$saved_release")" \
+  "$(jq '.spec.snapshot = ""' <<< "$saved_release")"; do
+  CATALOG_RELEASE=$unreadable
+  run_catalog_update
+  assert_eq "unreadable spec.snapshot fails without an override" "$CATALOG_RC" 1
+  assert_eq "unreadable spec.snapshot never falls back to latest" "$(cat "$CATALOG_MAKE_LOG")" ""
+  run_catalog_update --snapshot snap-staged
+  assert_eq "unreadable spec.snapshot fails even with explicit snapshot" "$CATALOG_RC" 1
+  assert_eq "unreadable spec.snapshot stops before make" "$(cat "$CATALOG_MAKE_LOG")" ""
+  assert_eq "unreadable spec.snapshot error names Release and field" \
+    "$(grep -cF 'Could not read spec.snapshot from stage release stage-release' <<< "$CATALOG_OUT")" 1
+done
+CATALOG_RELEASE=$saved_release
+CATALOG_OC_RC=1
+run_catalog_update
+assert_eq "unreadable Release fails" "$CATALOG_RC" 1
+assert_eq "unreadable Release stops before make" "$(cat "$CATALOG_MAKE_LOG")" ""
+CATALOG_OC_RC=0
+
+CATALOG_STAGE_DATA='{"data":{}}'
+run_catalog_update
+assert_eq "no recorded releaseName keeps warning path" "$CATALOG_RC" 0
+assert_eq "no recorded releaseName warns" \
+  "$(grep -cF 'no releaseName recorded' <<< "$CATALOG_OUT")" 1
+assert_eq "no recorded releaseName leaves snapshot selection to make" "$(cat "$CATALOG_MAKE_LOG")" \
+  $'update-bundle VERSION=0.99.1\nbuild-catalogs'
+CATALOG_TRACKER=""
+run_catalog_update --snapshot snap-manual
+assert_eq "no tracker accepts explicit snapshot" "$CATALOG_RC" 0
+assert_eq "no tracker forwards explicit snapshot" "$(cat "$CATALOG_MAKE_LOG")" \
+  $'update-bundle VERSION=0.99.1 SNAPSHOT=snap-manual\nbuild-catalogs'
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

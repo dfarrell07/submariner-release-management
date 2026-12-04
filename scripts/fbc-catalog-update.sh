@@ -64,14 +64,27 @@ if [ -n "${TRACKER:-}" ]; then
   _stage_data=$(get_step "$VERSION" "componentStage" "$TRACKER" 2>/dev/null) || _stage_data=""
   _stage_rel=$(printf '%s' "$_stage_data" | jq -r '.data.releaseName // empty' 2>/dev/null) || _stage_rel=""
   if [ -n "$_stage_rel" ]; then
-    _stage_status=$(oc get release "$_stage_rel" -n submariner-tenant \
-      -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
+    _stage_release=$(oc get release "$_stage_rel" -n submariner-tenant -o json 2>/dev/null) || _stage_release=""
+    _stage_status=$(printf '%s' "$_stage_release" | \
+      jq -r '.status.conditions[]? | select(.type == "Released") | .status' 2>/dev/null || true)
     if [ "$_stage_status" != "True" ]; then
       echo "❌ Stage release pipeline not yet Succeeded (status: ${_stage_status:-unknown})" >&2
       echo "   Apply and watch the stage release first:" >&2
       echo "   make apply FILE=<stage-yaml>  &&  make watch NAME=$_stage_rel" >&2
       exit 1
     fi
+    # Use the approved stage snapshot so a newer passing build cannot change
+    # the bundle cataloged here while componentProd still ships the staged one.
+    _stage_snapshot=$(printf '%s' "$_stage_release" | jq -r '.spec.snapshot // empty' 2>/dev/null || true)
+    if [ -z "$_stage_snapshot" ]; then
+      echo "❌ Could not read spec.snapshot from stage release $_stage_rel" >&2
+      exit 1
+    fi
+    if [ -n "$SNAPSHOT" ] && [ "$SNAPSHOT" != "$_stage_snapshot" ]; then
+      echo "❌ Snapshot $SNAPSHOT does not match stage release $_stage_rel snapshot $_stage_snapshot" >&2
+      exit 1
+    fi
+    SNAPSHOT="$_stage_snapshot"
     echo "✓ Stage release pipeline succeeded: $_stage_rel" >&2
   else
     echo "⚠️  Could not verify stage pipeline from tracker (no releaseName recorded)." >&2
