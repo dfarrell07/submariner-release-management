@@ -163,6 +163,68 @@ issue_count() {
     "$stage"
 }
 
+echo "=== Collection detail reads ==="
+IFS=$'\t' read -r repo_collect stage_collect data_collect tools_collect tmp_collect < <(
+  new_fixture collect
+)
+rm "$data_collect"
+cat > "$tools_collect/acli" <<'EOF'
+#!/bin/bash
+if [[ "$3" == search ]]; then
+  case "$*" in
+    *'labels in (Security)'*) echo '[{"key":"ACM-101"},{"key":"ACM-102"}]' ;;
+    *'labels not in (Security, SecurityTracking)'*) echo '[{"key":"ACM-201"},{"key":"ACM-202"}]' ;;
+    *) echo '[]' ;;
+  esac
+  exit 0
+fi
+[[ "$4" != "${COLLECT_FAIL_KEY:-}" ]] || exit 1
+labels='[]'
+if [[ "$4" == ACM-10* ]]; then
+  labels='["Security","CVE-2026-10001","pscomponent:rhacm2/submariner-rhel9-operator"]'
+fi
+cat <<JSON
+{"fields": {
+  "summary": "Fix gateway reconnect handling",
+  "status": {"name": "Resolved"},
+  "resolution": {"name": "Done"},
+  "resolutiondate": "2026-01-15",
+  "created": "2026-01-01",
+  "components": [{"name": "Multicluster Networking"}],
+  "labels": $labels,
+  "issuelinks": []
+}}
+JSON
+EOF
+
+# Fail after an eligible issue in each loop to catch partial output writes.
+for failed_key in ACM-102 ACM-202; do
+  collect_rc=0
+  collect_output=$(cd "$repo_collect" && \
+    PATH="$tools_collect:$PATH" TMPDIR="$tmp_collect" RELEASE_NOTES_DATA="$data_collect" \
+    COLLECT_FAIL_KEY="$failed_key" \
+    "$SCRIPT_DIR/collect.sh" 0.23.1 --stage-yaml "$stage_collect" 2>&1) || collect_rc=$?
+  assert_eq "$failed_key detail failure aborts collection" "$collect_rc" 1
+  assert_contains "$failed_key detail failure has an explicit error" "$collect_output" \
+    "ERROR: $failed_key: Failed to fetch details"
+  if [[ ! -e "$data_collect" ]]; then
+    pass "$failed_key detail failure writes no output"
+  else
+    fail "$failed_key detail failure writes no output"
+    rm "$data_collect"
+  fi
+done
+
+collect_rc=0
+collect_output=$(cd "$repo_collect" && \
+  PATH="$tools_collect:$PATH" TMPDIR="$tmp_collect" RELEASE_NOTES_DATA="$data_collect" \
+  "$SCRIPT_DIR/collect.sh" 0.23.1 --stage-yaml "$stage_collect" 2>&1) || collect_rc=$?
+assert_eq 'successful detail reads complete collection' "$collect_rc" 0
+assert_eq 'successful detail reads retain every eligible CVE issue' \
+  "$(jq -r '[.cve_issues[].issue_key] | join(",")' "$data_collect")" 'ACM-101,ACM-102'
+assert_eq 'successful detail reads retain every eligible ordinary issue' \
+  "$(jq -r '[.non_cve_issues[].issue_key] | join(",")' "$data_collect")" 'ACM-201,ACM-202'
+
 echo "=== Bundle CVE trackers ==="
 assert_eq 'bundle tracker maps to the bundle component' \
   "$(source "$SCRIPT_DIR/../lib/release-notes-common.sh" && map_component_name rhacm2/submariner-operator-bundle 0-23)" \

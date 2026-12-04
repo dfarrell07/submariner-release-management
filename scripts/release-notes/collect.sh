@@ -241,8 +241,9 @@ else
     [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
     ISSUE_JSON=$(view_jira "$KEY" --fields "labels,resolutiondate,created,resolution") || {
-      echo "⚠️  $KEY: Failed to fetch details, skipping" >&2
-      continue
+      # Review cannot recover omitted candidates; never write partial notes.
+      echo "❌ ERROR: $KEY: Failed to fetch details; aborting collection" >&2
+      exit 1
     }
 
     # Skip CVEs filed after the snapshot was built
@@ -312,8 +313,9 @@ else
     [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
     ISSUE_JSON=$(view_jira "$KEY" --fields "summary,status,resolutiondate,resolution,labels,components,issuelinks") || {
-      echo "⚠️  $KEY: Failed to fetch details, skipping" >&2
-      continue
+      # Review cannot recover omitted candidates; never write partial notes.
+      echo "❌ ERROR: $KEY: Failed to fetch details; aborting collection" >&2
+      exit 1
     }
 
     # Only include issues owned by Submariner (Multicluster Networking) or Documentation.
