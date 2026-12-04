@@ -14,6 +14,10 @@
 #     component repos (warns)
 #   ALLOW_EMPTY_RELEASE_NOTES=true: let prod continue when the stage YAML has no
 #     issues or CVEs (warns)
+#   ALLOW_UNVERIFIED_BUNDLE_VERSION=true: let stage continue when bundle image
+#     labels cannot be read (warns; never bypasses a known mismatch)
+#   ALLOW_UNVERIFIED_COMPONENT_VERSIONS=true: let stage continue when component
+#     revisions cannot be verified (warns; never bypasses a known mismatch)
 #
 # Exit codes:
 #   0: Success (release created and committed)
@@ -25,6 +29,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # shellcheck source=lib/upstream-tags.sh
 source "$SCRIPT_DIR/lib/upstream-tags.sh"
+# shellcheck source=lib/dockerfile-version.sh
+source "$SCRIPT_DIR/lib/dockerfile-version.sh"
+# shellcheck source=lib/integration-tests.sh
+source "$SCRIPT_DIR/lib/integration-tests.sh"
 
 # Global variables (set by parse_arguments)
 VERSION=""
@@ -309,9 +317,36 @@ verify_release() {
 # stops at an older bundle: falling back past the newest bundle build could undo
 # the SHA bump, and the freshness gate below can't see that without a tracker.
 # A read failure stops rather than skips, so it can't promote an older snapshot.
+# Given an automatic candidate, show the hint and fail only if it cannot be
+# verified as newer than the committed manual stage.
+_manual_stage_hint() {
+  local candidate="${1:-}" dir="releases/${VERSION%.*}/stage" yaml snap snap_json
+  yaml=$(git -C "$GIT_ROOT" ls-tree --name-only "HEAD:$dir" 2>/dev/null |
+    awk -v prefix="submariner-${VERSION//./-}-stage-" 'index($0, prefix) == 1 && /\.yaml$/' |
+    sort | tail -1) && [ -n "$yaml" ] || return 0
+  snap=$(git -C "$GIT_ROOT" show "HEAD:$dir/$yaml" | yq -er '.spec.snapshot' -) || return 0
+  # A deleted snapshot reads as empty. A failed read must not accept the candidate.
+  if ! snap_json=$(oc get snapshot "$snap" -n submariner-tenant --ignore-not-found -o json 2>/dev/null); then
+    [ -n "$candidate" ] || return 0
+    echo "❌ ERROR: could not read the staged snapshot $snap. Re-run to retry." >&2
+    return 1
+  fi
+  if [ -n "$snap_json" ] &&
+     jq -e '.metadata.labels // {} | has("submariner.io/manual-assemble")' <<< "$snap_json" >/dev/null; then
+    if [ -n "$candidate" ]; then
+      snapshot_created_after "$candidate" "$snap" 2>/dev/null && return 0
+      echo "❌ ERROR: could not verify that $candidate is newer than the staged snapshot $snap." >&2
+    fi
+    echo "   $yaml uses a manually assembled snapshot. To select it explicitly, run:" >&2
+    echo "   scripts/create-component-release.sh $VERSION stage --snapshot $snap" >&2
+    [ -z "$candidate" ] || return 1
+  fi
+}
+
 _selection_read_failure() {
   echo "❌ ERROR: could not read snapshot $1 or its bundle; no snapshot was chosen." >&2
   echo "   Check oc login and registry access, then re-run to retry." >&2
+  _manual_stage_hint
   exit 1
 }
 
@@ -322,8 +357,9 @@ select_snapshot() {
   list=$("$SCRIPTS_DIR/verify-component-release.sh" "$VERSION" --list 2>/dev/null) || rc=$?
   [ "$rc" -le 1 ] || _selection_read_failure "list"
   if [ -z "$list" ]; then
-    echo "❌ ERROR: no push snapshot found for ${VERSION%.*}" >&2
+    echo "❌ ERROR: no eligible branch build found for ${VERSION%.*}" >&2
     echo "   Check: oc get snapshots -n submariner-tenant | grep submariner-$mm_dash" >&2
+    _manual_stage_hint
     exit 1
   fi
 
@@ -357,6 +393,7 @@ select_snapshot() {
   done <<<"$list"
 
   if [ -n "$SNAPSHOT_NAME" ]; then
+    _manual_stage_hint "$SNAPSHOT_NAME" || exit 1
     echo "$verify_out" | head -n -1
     echo "$out"
     echo ""
@@ -378,6 +415,7 @@ select_snapshot() {
   else
     echo "   Details: scripts/verify-component-release.sh $VERSION <snapshot>" >&2
   fi
+  _manual_stage_hint
   exit 1
 }
 
@@ -395,26 +433,16 @@ select_snapshot() {
 #
 # Signal: a submariner-bundle image digest changes ONLY when the bundle is
 # rebuilt (a bundle/ push), so if the chosen snapshot's bundle digest still
-# equals the bundleShas-recorded snapshot's bundle digest, no rebuild has landed
+# equals the bundleShas source snapshot's bundle digest, no rebuild has landed
 # → STOP. An unrelated component push produces a new snapshot but does not
 # rebuild the bundle, so this never false-passes on an intervening snapshot.
-# Read-only: two `oc get snapshot` reads, no image pull, no writes.
+# A different digest must also come from a later snapshot. Reads snapshot metadata only.
 #
 # Fails OPEN (warn + proceed) whenever it cannot compare — no tracker, no
-# recorded bundleShas snapshot, or a digest it can't read (e.g. that snapshot
-# was garbage-collected). The complementary `bundleShas` review stop already
+# recorded bundleShas snapshot, or an unreadable digest comparing two distinct
+# snapshots (e.g. one was garbage-collected). The `bundleShas` review stop already
 # puts a human in the loop, and a legitimate run must never hard-block on absent
 # bookkeeping. It hard-STOPS only on a positive stale detection.
-_bundle_digest() {
-  local snap="$1" comp="$2" image=""
-  # `|| true`: oc on a missing snapshot/component exits non-zero (and prints
-  # nothing), which under set -e/pipefail would abort before the caller's
-  # empty-means-unreadable fail-open guard.
-  image=$(oc get snapshot "$snap" -n submariner-tenant \
-    -o jsonpath="{.spec.components[?(@.name==\"$comp\")].containerImage}" 2>/dev/null) || true
-  printf '%s' "$image" | grep -oE 'sha256:[a-f0-9]+' || true
-}
-
 assert_bundle_rebuilt() {
   # Prod reuses the stage-verified snapshot — nothing to re-gate.
   [ "$RELEASE_TYPE" = "stage" ] || return 0
@@ -425,13 +453,16 @@ assert_bundle_rebuilt() {
   mm_dash="${mm_dash//./-}"       # 0.22   → 0-22
   local bundle_comp="submariner-bundle-${mm_dash}"
 
-  # bundleShas-recorded (pre-rebuild) snapshot. get_step returns non-zero on a
-  # tracker READ failure and empty when the step is genuinely absent; treat both
-  # as "can't compare" (fail open), never conflating a Jira blip with staleness.
+  # Older trackers stored the pre-rebuild source in data.snapshot. An explicit
+  # null sourceSnapshot records that the pre-rebuild baseline is unavailable.
+  # get_step returns non-zero on a tracker READ failure and empty when the step
+  # is genuinely absent; treat both as "can't compare" (fail open), never
+  # conflating a Jira blip with staleness.
   local bs_data bs_rc=0
   bs_data=$(get_step "$VERSION" "bundleShas" "$TRACKER") || bs_rc=$?
   local bs_snap=""
-  [ "$bs_rc" -eq 0 ] && bs_snap=$(printf '%s' "$bs_data" | jq -r '.data.snapshot // empty' 2>/dev/null || true)
+  [ "$bs_rc" -eq 0 ] && bs_snap=$(printf '%s' "$bs_data" | jq -r \
+    '.data | (if has("sourceSnapshot") then .sourceSnapshot else .snapshot end) // empty' 2>/dev/null || true)
   if [ -z "$bs_snap" ]; then
     echo "⚠️  Bundle-freshness gate skipped: no bundleShas snapshot recorded in the tracker." >&2
     echo "    Confirm the bundle SHA-bump PR is merged and rebuilt before applying (Step 10)." >&2
@@ -441,21 +472,14 @@ assert_bundle_rebuilt() {
   local chosen_digest recorded_digest
   chosen_digest=$(_bundle_digest "$SNAPSHOT_NAME" "$bundle_comp")
   recorded_digest=$(_bundle_digest "$bs_snap" "$bundle_comp")
-  if [ -z "$chosen_digest" ] || [ -z "$recorded_digest" ]; then
-    echo "⚠️  Bundle-freshness gate skipped: could not read submariner-bundle digest" >&2
-    echo "    (chosen=$SNAPSHOT_NAME recorded=$bs_snap). Confirm the bundle was rebuilt" >&2
-    echo "    after the SHA-bump merge before applying (Step 10)." >&2
-    return 0
-  fi
-
-  if [ "$chosen_digest" = "$recorded_digest" ]; then
+  if [[ "$SNAPSHOT_NAME" = "$bs_snap" || ( -n "$chosen_digest" && "$chosen_digest" = "$recorded_digest" ) ]]; then
     echo "" >&2
     echo "❌ ERROR: Stale bundle — the release snapshot's submariner-bundle has NOT been" >&2
     echo "   rebuilt since bundleShas selected its snapshot." >&2
     echo "" >&2
     echo "   Chosen snapshot:     $SNAPSHOT_NAME" >&2
     echo "   bundleShas snapshot: $bs_snap" >&2
-    echo "   submariner-bundle:   $chosen_digest (unchanged)" >&2
+    [ -z "$chosen_digest" ] || echo "   submariner-bundle:   $chosen_digest (unchanged)" >&2
     echo "" >&2
     echo "   The bundle SHA-bump commit is not yet merged + rebuilt, so this snapshot's" >&2
     echo "   bundle still pins pre-bump component SHAs. Releasing it would ship a stale" >&2
@@ -463,10 +487,68 @@ assert_bundle_rebuilt() {
     echo "" >&2
     echo "   Fix: push/merge the bundleShas PR, wait for the Konflux bundle rebuild to" >&2
     echo "   produce a new snapshot, then re-run this step." >&2
-    exit 1
+  elif [ -z "$chosen_digest" ] || [ -z "$recorded_digest" ]; then
+    echo "⚠️  Bundle-freshness gate skipped: could not read submariner-bundle digest" >&2
+    echo "    (chosen=$SNAPSHOT_NAME recorded=$bs_snap). Confirm the bundle was rebuilt" >&2
+    echo "    after the SHA-bump merge before applying (Step 10)." >&2
+    return 0
+  elif snapshot_created_after "$SNAPSHOT_NAME" "$bs_snap" 2>/dev/null; then
+    echo "✓ Bundle freshness: submariner-bundle rebuilt since bundleShas (${chosen_digest:0:19}…)" >&2
+    return 0
+  elif [ "$?" -eq 2 ]; then
+    echo "⚠️  WARNING: could not read snapshot creation times for $SNAPSHOT_NAME and $bs_snap." >&2
+    echo "    Confirm the bundle was rebuilt after the SHA update before applying (Step 10)." >&2
+    return 0
+  else
+    echo "❌ ERROR: Stale bundle — chosen snapshot $SNAPSHOT_NAME is older than the bundle SHA update" >&2
+    echo "   or has the same creation time as $bs_snap. Select a snapshot created after $bs_snap." >&2
   fi
 
-  echo "✓ Bundle freshness: submariner-bundle rebuilt since bundleShas (${chosen_digest:0:19}…)" >&2
+  echo "   If a tracker written before this change used the shipping snapshot as its baseline," >&2
+  echo "   reset that baseline after confirming the rebuild:" >&2
+  echo "   scripts/autorelease.sh $VERSION --complete bundleShas" >&2
+  exit 1
+}
+
+# ============================================================================
+# Bundle version gate (stage only)
+# ============================================================================
+
+assert_bundle_version() {
+  [ "$RELEASE_TYPE" = "stage" ] || return 0
+
+  local mm_dash="${VERSION%.*}" image labels
+  mm_dash="${mm_dash//./-}"
+  image=$(oc get snapshot "$SNAPSHOT_NAME" -n submariner-tenant \
+    -o jsonpath="{.spec.components[?(@.name==\"submariner-bundle-$mm_dash\")].containerImage}" 2>/dev/null) || image=""
+  if [ -z "$image" ] || [ "$image" = null ] || \
+     ! labels=$(oc image info "$image" --filter-by-os=linux/amd64 -o json 2>/dev/null | \
+       jq -ce 'select(type == "object") | .config.config.Labels // {} | select(type == "object")' 2>/dev/null); then
+    if [ "${ALLOW_UNVERIFIED_BUNDLE_VERSION:-}" != true ]; then
+      echo "❌ ERROR: Could not read bundle version labels for snapshot $SNAPSHOT_NAME." >&2
+      echo "   Check oc login and registry access, then retry, or set" >&2
+      echo "   ALLOW_UNVERIFIED_BUNDLE_VERSION=true to continue unverified." >&2
+      exit 1
+    fi
+    echo "⚠️  WARNING: continuing with unverified bundle version because ALLOW_UNVERIFIED_BUNDLE_VERSION=true." >&2
+    return 0
+  fi
+
+  # A correct CSV and matching digests do not prove the image labels were bumped;
+  # FBC update-bundle rejects stale labels even if stage already Succeeded.
+  local csv_version version release
+  csv_version=$(jq -r '."csv-version" // empty' <<< "$labels")
+  version=$(jq -r '.version // empty' <<< "$labels")
+  release=$(jq -r '.release // empty' <<< "$labels")
+  if [ "$csv_version" != "$VERSION" ] || [ "$version" != "v$VERSION" ] || [ "$release" != "v$VERSION" ]; then
+    echo "❌ ERROR: Bundle version labels do not match $VERSION in snapshot $SNAPSHOT_NAME." >&2
+    echo "   Bundle: $image" >&2
+    echo "   Expected: csv-version=$VERSION version=v$VERSION release=v$VERSION" >&2
+    echo "   Found: csv-version=${csv_version:-<missing>} version=${version:-<missing>} release=${release:-<missing>}" >&2
+    echo "   Re-run bundleShas for $VERSION, merge the label fix and wait for the bundle rebuild, then retry." >&2
+    exit 1
+  fi
+  echo "✓ Bundle version labels match $VERSION" >&2
 }
 
 # ============================================================================
@@ -689,8 +771,9 @@ main() {
   [ -f "$SCRIPTS_DIR/lib/git-utils.sh" ] && source "$SCRIPTS_DIR/lib/git-utils.sh" 2>/dev/null || true
   TRACKER=$(find_release_tracker "$VERSION" 2>/dev/null || true)
   STEP_KEY=$( [ "$RELEASE_TYPE" = "prod" ] && echo "componentProd" || echo "componentStage" )
+  local check_tag=true
   if [ "$RELEASE_TYPE" = "stage" ]; then
-    require_upstream_tag "$VERSION" "$STEP_KEY" || exit 1
+    require_upstream_tag "$VERSION" "$STEP_KEY" check_tag || exit 1
   fi
 
   # Phase 3: QE gate check for prod releases. get_step returns non-zero on a
@@ -716,10 +799,29 @@ main() {
   fi
 
   verify_release
-  # Both bundle gates run before the idempotency check: in a respin run before the
+  if [ "$RELEASE_TYPE" = stage ]; then
+    local snapshot_json rc=0
+    if snapshot_json=$(oc get snapshot "$SNAPSHOT_NAME" -n submariner-tenant -o json); then
+      verify_snapshot_component_versions "$VERSION" "$snapshot_json" "$check_tag" || rc=$?
+    else
+      rc=2
+    fi
+    if [ "$rc" -eq 1 ]; then
+      echo "ERROR: Snapshot $SNAPSHOT_NAME has images that do not match v$VERSION." >&2
+      exit 1
+    elif [ "$rc" -ne 0 ]; then
+      if [ "${ALLOW_UNVERIFIED_COMPONENT_VERSIONS:-}" != true ]; then
+        echo "ERROR: Could not verify component versions for $SNAPSHOT_NAME. Retry or set ALLOW_UNVERIFIED_COMPONENT_VERSIONS=true." >&2
+        exit 1
+      fi
+      echo "⚠️  WARNING: continuing with unverified component versions." >&2
+    fi
+  fi
+  # Bundle gates run before the idempotency check: in a respin run before the
   # bundle rebuild, selection falls back to the snapshot already released, and
   # that must stop as a stale bundle, not complete the step.
   assert_bundle_rebuilt
+  assert_bundle_version
   # Selection already checked an automatically chosen snapshot's digests.
   if [ "$RELEASE_TYPE" = "prod" ] || [ -n "$SNAPSHOT_ARG" ]; then
     assert_bundle_digests

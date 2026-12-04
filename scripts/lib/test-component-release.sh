@@ -33,6 +33,13 @@ _GS_OUT='{}'; _GS_RC=0
 # model an intervening non-bundle push (new snapshot, bundle NOT rebuilt).
 oc() {
   echo x >>"$CLUSTER_SPY"
+  if [[ "$*" == *creationTimestamp* ]]; then
+    case "$3" in
+      snap-stale) echo "${_SOURCE_TIME-2026-01-02T00:00:00Z}" ;;
+      *) echo "${_CHOSEN_TIME-2026-01-03T00:00:00Z}" ;;
+    esac
+    return
+  fi
   case "$3" in
     snap-rebuilt)   echo "quay.io/rh/submariner-bundle-0-99@sha256:aaaa111100000000000000000000000000000000000000000000000000000000" ;;
     snap-stale)     echo "quay.io/rh/submariner-bundle-0-99@sha256:bbbb222200000000000000000000000000000000000000000000000000000000" ;;
@@ -71,12 +78,52 @@ run_gate
 assert_eq       "rebuilt bundle → rc 0" "$GATE_RC" "0"
 assert_contains "rebuilt bundle → freshness line" "$GATE_OUT" "Bundle freshness: submariner-bundle rebuilt"
 
+# Reruns record the rebuilt shipping snapshot separately from the PR's source.
+_GS_OUT='{"data":{"sourceSnapshot":"snap-stale","snapshot":"snap-rebuilt"}}'
+run_gate
+assert_eq "source snapshot takes precedence over shipping snapshot" "$GATE_RC" "0"
+assert_contains "source snapshot → rebuild verified" "$GATE_OUT" "Bundle freshness: submariner-bundle rebuilt"
+for _CHOSEN_TIME in 2026-01-01T00:00:00Z 2026-01-02T00:00:00Z; do
+  run_gate
+  assert_eq "different digest at or before the baseline ($_CHOSEN_TIME) stops" "$GATE_RC" 1
+  assert_contains "time check explains the baseline" "$GATE_OUT" "older than the bundle SHA update"
+done
+unset _CHOSEN_TIME
+for missing in source chosen; do
+  if [ "$missing" = source ]; then _SOURCE_TIME="" ; else _CHOSEN_TIME=""; fi
+  run_gate
+  assert_eq "missing $missing timestamp allows stage" "$GATE_RC" 0
+  assert_contains "missing $missing timestamp warns" "$GATE_OUT" "could not read snapshot creation time"
+  unset _SOURCE_TIME _CHOSEN_TIME
+done
+SNAPSHOT_NAME="snap-unrelated"
+run_gate
+assert_eq "source snapshot still catches an unchanged bundle" "$GATE_RC" "1"
+
+# Manual completion can retain only the source; it must still enforce the gate.
+_GS_OUT='{"data":{"sourceSnapshot":"snap-stale"}}'
+run_gate
+assert_eq "source without shipping snapshot still gates" "$GATE_RC" "1"
+SNAPSHOT_NAME="snap-rebuilt"
+run_gate
+assert_contains "source without shipping snapshot verifies rebuild" "$GATE_OUT" "Bundle freshness: submariner-bundle rebuilt"
+
+# An explicit null means the pre-rebuild baseline is unavailable.
+_GS_OUT='{"data":{"sourceSnapshot":null,"snapshot":"snap-stale"}}'
+SNAPSHOT_NAME="snap-stale"
+run_gate
+assert_eq "null source → rc 0" "$GATE_RC" "0"
+assert_contains "null source → skip notice" "$GATE_OUT" "no bundleShas snapshot recorded"
+assert_eq "null source → no cluster read" "$(wc -c <"$CLUSTER_SPY")" "0"
+
 # 2: Stale, same snapshot chosen and recorded → STOP.
 _GS_OUT='{"data":{"snapshot":"snap-stale"}}'; _GS_RC=0
 SNAPSHOT_NAME="snap-stale"
 run_gate
 assert_eq       "stale (same snapshot) → rc 1" "$GATE_RC" "1"
 assert_contains "stale (same snapshot) → error" "$GATE_OUT" "Stale bundle"
+assert_contains "legacy tracker → reset command" "$GATE_OUT" "--complete bundleShas"
+assert_contains "legacy tracker → confirm rebuild first" "$GATE_OUT" "confirming the rebuild"
 
 # 3: Robustness — intervening UNRELATED snapshot (different name, same bundle
 # digest, i.e. bundle NOT rebuilt) must still be caught, not false-pass.
@@ -135,7 +182,7 @@ assert_lacks() {
 FIX=$(mktemp -d)
 trap 'rm -f "$CLUSTER_SPY" "$TRACKER_SPY" "$WRITE_SPY"; rm -rf "$FIX"' EXIT
 mkdir -p "$FIX/bin" "$FIX/root/releases/0.99/stage"
-export OC_LOG="$FIX/oc.log" FAKE_SNAPSHOTS="$FIX/snapshots.json"
+export OC_LOG="$FIX/oc.log" FAKE_SNAPSHOTS="$FIX/snapshots.json" IMAGE_LOG="$FIX/image.log"
 cat >"$FIX/bin/oc" <<'STUB'
 #!/usr/bin/env bash
 echo "$1 $2 $3" >>"$OC_LOG"
@@ -143,13 +190,26 @@ case "$1 $2" in
   "get snapshots") cat "$FAKE_SNAPSHOTS" ;;
   "get snapshot")
     [ -z "${FAKE_OC_FAIL_GET:-}" ] || exit 1
-    snap=$(jq -e --arg n "$3" '.items[] | select(.metadata.name == $n)' "$FAKE_SNAPSHOTS") || exit 1
+    [ "$3" != "${FAKE_OC_FAIL_STAGED:-}" ] || exit 1
+    if ! snap=$(jq -e --arg n "$3" '.items[] | select(.metadata.name == $n)' "$FAKE_SNAPSHOTS"); then
+      [[ "$*" == *--ignore-not-found* ]]; exit
+    fi
     case "$*" in
-      *jsonpath*) jq -r '.spec.components[] | select(.name | startswith("submariner-bundle")) | .containerImage' <<<"$snap" ;;
+      *creationTimestamp*) jq -r '.metadata.creationTimestamp' <<<"$snap" ;;
+      *jsonpath*)
+        [ -z "${FAKE_OC_FAIL_BUNDLE_GET:-}" ] || exit 1
+        jq -r '.spec.components[] | select(.name | startswith("submariner-bundle")) | .containerImage' <<<"$snap"
+        ;;
       *) echo "$snap" ;;
     esac
     ;;
   "get release") [ -z "${FAKE_RELEASED:-}" ] || echo True ;;
+  "image info")
+    echo "$*" >>"$IMAGE_LOG"
+    [ -z "${FAKE_INSPECT_FAIL:-}" ] || exit 1
+    [[ -z "${FAKE_IMAGE_INDEX:-}" || "$*" == *'--filter-by-os=linux/amd64'* ]] || exit 1
+    printf '%s\n' "${FAKE_IMAGE_INFO:-}"
+    ;;
   "image extract")
     [ -z "${FAKE_OC_FAIL_EXTRACT:-}" ] || exit 1
     for arg in "$@"; do
@@ -160,6 +220,11 @@ case "$1 $2" in
 esac
 STUB
 chmod +x "$FIX/bin/oc"
+
+# Keep a regression from reaching the real registry through skopeo.
+printf '#!/usr/bin/env bash\nexit 1\n' >"$FIX/bin/skopeo"
+chmod +x "$FIX/bin/skopeo"
+export FAKE_IMAGE_INFO='{"config":{"config":{"Labels":{"csv-version":"0.99.0","version":"v0.99.0","release":"v0.99.0"}}}}'
 
 R=registry.redhat.io/rhacm2
 cat >"$FIX/good.csv" <<CSV
@@ -195,7 +260,8 @@ snaps() {
          ["submariner-operator", $op], ["submariner-gateway", "a2"], ["submariner-route-agent", "a3"],
          ["submariner-globalnet", "a4"], ["lighthouse-agent", "a5"], ["lighthouse-coredns", "a6"],
          ["nettest", "a7"], ["subctl", "a8"], ["submariner-bundle", $b]]
-         | map({name: "\(.[0])-0-99", containerImage: "\($q)/\(.[0])-0-99@sha256:\(.[1] + ("0" * (64 - (.[1] | length))))"}))}}'
+         | map({name: "\(.[0])-0-99", source:{git:{revision:$n}},
+                containerImage: "\($q)/\(.[0])-0-99@sha256:\(.[1] + ("0" * (64 - (.[1] | length))))"}))}}'
     i=$((i + 1))
   done | jq -s '{items: .}' >"$FAKE_SNAPSHOTS"
 }
@@ -234,6 +300,19 @@ MAIN_SPY="$FIX/main.spy"
 _git_ls_remote() {
   [ "$_LS_MODE" = missing ] && [ "${2##*/}" = shipyard ] || printf 'abc\t%s\n' "$3"
 }
+gh() {
+  case "$*" in
+    *commits/v0.99.0*) [ "$_LS_MODE" = tagged ] && echo tagged ;;
+    *compare/tagged...*) echo '{"status":"ahead"}' ;;
+    *contents/package/Dockerfile.*)
+      case "${!#}" in
+        *"?ref=${_STALE_REV:-none}") echo 'LABEL version="v0.98.0"' ;;
+        *"?ref=${_UNREADABLE_REV:-none}") return 1 ;;
+        *) echo 'LABEL version="v0.99.0"' ;;
+      esac ;;
+    *) return 1 ;;
+  esac
+}
 MAIN_RC=0; MAIN_OUT=""; MAIN_CALLS=""
 run_main() {  # <stage|prod> [--snapshot name]
   : >"$MAIN_SPY"
@@ -263,10 +342,63 @@ _LS_MODE=missing run_main stage
 assert_eq "stage, tag missing → stops before any work" "$MAIN_RC:$MAIN_CALLS" "1:"
 _LS_MODE=tagged
 
-snaps new:a1:b1:TestPassed old:a1:b1:TestPassed
-run_main stage
-assert_contains "newest matches → released" "$MAIN_CALLS" "generate_yaml submariner-0-99-new"
+snaps new:a1:b2:TestPassed old:a1:b1:TestPassed
+jq '.items[0].metadata.labels += {"pac.test.appstudio.openshift.io/pull-request":"123",
+  "pac.test.appstudio.openshift.io/original-prname":"bundle-on-push"}' "$FAKE_SNAPSHOTS" >"$FIX/merged.json"
+mv "$FIX/merged.json" "$FAKE_SNAPSHOTS"
+_BS_SNAP=submariner-0-99-old run_main stage
+assert_contains "stage releases the labelled push that rebuilt the bundle after merge" "$MAIN_CALLS" "generate_yaml submariner-0-99-new"
 assert_contains "newest matches → no skips" "$MAIN_OUT" "Chose snapshot submariner-0-99-new (skipped 0 newer)"
+
+# A hand-assembled snapshot can even carry a newer bundle. It must never set
+# the automatic selection's bundle boundary, but an explicit name stays usable.
+for manual_label in true '' false; do
+  snaps manual:a1:b2:TestPassed built:a1:b1:TestPassed
+  jq --arg value "$manual_label" '.items[0].metadata.labels["submariner.io/manual-assemble"]=$value' \
+    "$FAKE_SNAPSHOTS" >"$FIX/manual.json"
+  mv "$FIX/manual.json" "$FAKE_SNAPSHOTS"
+  run_main stage
+  assert_contains "manual label '$manual_label' → automatic selection uses built snapshot" \
+    "$MAIN_CALLS" "generate_yaml submariner-0-99-built"
+  run_main stage --snapshot submariner-0-99-manual
+  assert_contains "manual label '$manual_label' → explicit snapshot released" \
+    "$MAIN_CALLS" "generate_yaml submariner-0-99-manual"
+  assert_contains "manual label '$manual_label' → explicit snapshot warns" \
+    "$MAIN_OUT" "WARNING: snapshot submariner-0-99-manual was assembled by hand (submariner.io/manual-assemble)"
+done
+cp "$FAKE_SNAPSHOTS" "$FIX/manual-and-built.json"
+jq '.items = [.items[0]]' "$FAKE_SNAPSHOTS" >"$FIX/manual.json"
+mv "$FIX/manual.json" "$FAKE_SNAPSHOTS"
+run_main stage
+assert_eq "manual-only list → stops, nothing generated" "$MAIN_RC:$MAIN_CALLS" "1:"
+stage_dir="$GIT_ROOT/releases/0.99/stage"
+git -C "$GIT_ROOT" init -q
+stage_yaml submariner-0-99-manual '[]'
+cp "$stage_dir/submariner-0-99-0-stage-20260101-01.yaml" "$stage_dir/submariner-0-99-0-stage-20260102-01.yaml"
+stage_yaml submariner-0-99-old '[]'
+git -C "$GIT_ROOT" add releases
+git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm fixture
+# The newest committed YAML names the manual snapshot. Ignore local edits and a later untracked YAML.
+cp "$stage_dir/submariner-0-99-0-stage-20260101-01.yaml" "$stage_dir/submariner-0-99-0-stage-20260102-01.yaml"
+cp "$stage_dir/submariner-0-99-0-stage-20260101-01.yaml" "$stage_dir/submariner-0-99-0-stage-20260103-01.yaml"
+run_main stage
+assert_contains "manual-only recovery uses the newest committed stage YAML" "$MAIN_OUT" \
+  "create-component-release.sh 0.99.0 stage --snapshot submariner-0-99-manual"
+jq '.items[0].status.conditions[1].status="False"' "$FAKE_SNAPSHOTS" >"$FIX/manual.json"
+mv "$FIX/manual.json" "$FAKE_SNAPSHOTS"
+run_main stage --snapshot submariner-0-99-manual
+assert_eq "explicit manual snapshot → still requires passing tests" "$MAIN_RC:$MAIN_CALLS" "1:"
+
+cp "$FIX/manual-and-built.json" "$FAKE_SNAPSHOTS"
+run_main stage
+assert_eq "automatic build older than the committed manual stage stops before writes" "$MAIN_RC:$MAIN_CALLS" "1:"
+assert_contains "older automatic build reports the explicit manual stage command" "$MAIN_OUT" \
+  "scripts/create-component-release.sh 0.99.0 stage --snapshot submariner-0-99-manual"
+jq '.items[1].metadata.creationTimestamp="2026-01-02T00:00:00Z"' "$FIX/manual-and-built.json" >"$FAKE_SNAPSHOTS"
+run_main stage
+assert_contains "automatic build newer than the committed manual stage is selected" "$MAIN_CALLS" "generate_yaml submariner-0-99-built"
+FAKE_OC_FAIL_STAGED=submariner-0-99-manual run_main stage
+assert_eq "unreadable committed manual stage stops before writes" "$MAIN_RC:$MAIN_CALLS" "1:"
 
 snaps new:06:b1:TestPassed mid:a1:b1:TestPassed old:a1:b1:TestPassed
 : >"$OC_LOG"
@@ -276,7 +408,18 @@ assert_contains "newest mismatches → skip reported" "$MAIN_OUT" "(skipped 1 ne
 assert_contains "newest mismatches → skip explained" "$MAIN_OUT" \
   "    submariner-0-99-new: component digests don't match its bundle CSV"
 assert_eq "auto pick → digests checked once per candidate, bundle extracted once" \
-  "$(grep -c '^image extract' "$OC_LOG"):$(grep -c 'get snapshot submariner-0-99-mid' "$OC_LOG")" "1:2"
+  "$(grep -c '^image extract' "$OC_LOG"):$(grep -c 'get snapshot submariner-0-99-mid' "$OC_LOG")" "1:4"
+
+_STALE_REV=submariner-0-99-mid ALLOW_UNVERIFIED_COMPONENT_VERSIONS=true run_main stage
+assert_eq "auto-selected stale revision stops before YAML or tracker writes" "$MAIN_RC:$MAIN_CALLS" "1:"
+_STALE_REV=submariner-0-99-old FAKE_RELEASED=1 run_main stage --snapshot submariner-0-99-old
+assert_eq "explicit stale revision stops before idempotent completion" "$MAIN_RC:$MAIN_CALLS" "1:"
+_UNREADABLE_REV=submariner-0-99-mid run_main stage
+assert_eq "unverified revision stops before YAML or tracker writes" "$MAIN_RC:$MAIN_CALLS" "1:"
+_UNREADABLE_REV=submariner-0-99-mid ALLOW_UNVERIFIED_COMPONENT_VERSIONS=true run_main stage
+assert_contains "unverified revision override allows stage" "$MAIN_CALLS" "generate_yaml submariner-0-99-mid"
+_LS_MODE=missing ALLOW_PRE_TAG_CANDIDATE=true run_main stage
+assert_contains "pre-tag candidate skips tag comparison" "$MAIN_CALLS" "generate_yaml submariner-0-99-mid"
 
 snaps new:06:b1:TestPassed mid:07:b1:TestPassed
 run_main stage
@@ -294,10 +437,14 @@ assert_contains "failing tests → skipped" "$MAIN_CALLS" "generate_yaml submari
 snaps new:06:b2:TestPassed old:a1:b1:TestPassed
 run_main stage
 assert_eq       "earlier bundle build → never a fallback" "$MAIN_RC:$MAIN_CALLS" "1:"
+_BS_SNAP=submariner-0-99-new run_main stage --snapshot submariner-0-99-old
+assert_eq "explicit older passing bundle stops before YAML or tracker writes" "$MAIN_RC:$MAIN_CALLS" "1:"
+assert_contains "explicit older passing bundle explains the stop" "$MAIN_OUT" "older than the bundle SHA update"
 
 snaps new:06:b1:TestPassed old:a1:b1:TestPassed
 run_main stage --snapshot submariner-0-99-old
 assert_contains "explicit match → released as given" "$MAIN_CALLS" "generate_yaml submariner-0-99-old"
+assert_lacks "explicit built snapshot → no manual warning" "$MAIN_OUT" "submariner.io/manual-assemble"
 run_main stage --snapshot submariner-0-99-new
 assert_eq       "explicit mismatch → stops, never replaced" "$MAIN_RC:$MAIN_CALLS" "1:"
 assert_contains "explicit mismatch → explains" "$MAIN_OUT" "failed the bundle digest check"
@@ -311,14 +458,64 @@ assert_contains "respin before rebuild → stale bundle" "$MAIN_OUT" "Stale bund
 assert_lacks    "respin before rebuild → step not completed" "$MAIN_CALLS" "update_step complete"
 
 echo ""
+echo "=== Bundle Version Label Tests ==="
+
+snaps new:a1:b1:TestPassed old:a1:b1:TestPassed
+for label in csv-version version release; do
+  for value in stale missing prefix; do
+    info=$(jq --arg k "$label" --arg v "$value" \
+      '.config.config |= (if $v == "missing" then del(.Labels[$k])
+       elif $v == "prefix" then .Labels[$k] = (if $k == "csv-version" then "v0.99.0" else "0.99.0" end)
+       else .Labels[$k] = "0.99.1" end)' <<<"$FAKE_IMAGE_INFO")
+    FAKE_IMAGE_INFO="$info" run_main stage
+    assert_eq "$label $value → stops before YAML or tracker writes" "$MAIN_RC:$MAIN_CALLS" "1:"
+    assert_contains "$label $value → clear error" "$MAIN_OUT" "Bundle version labels do not match 0.99.0"
+    assert_contains "$label $value → expected values" "$MAIN_OUT" "csv-version=0.99.0 version=v0.99.0 release=v0.99.0"
+  done
+done
+info=$(jq '.config.config.Labels.release = "v0.99.1"' <<<"$FAKE_IMAGE_INFO")
+FAKE_IMAGE_INFO="$info" ALLOW_UNVERIFIED_BUNDLE_VERSION=true run_main stage --snapshot submariner-0-99-old
+assert_eq "known mismatch cannot be overridden" "$MAIN_RC:$MAIN_CALLS" "1:"
+FAKE_IMAGE_INFO="$info" FAKE_RELEASED=1 run_main stage --snapshot submariner-0-99-old
+assert_eq "Succeeded release still stops on mismatched labels" "$MAIN_RC:$MAIN_CALLS" "1:"
+assert_contains "Succeeded release → mismatch error before idempotent exit" "$MAIN_OUT" "Bundle version labels do not match"
+
+FAKE_INSPECT_FAIL=1 run_main stage
+assert_eq "unreadable image labels → stops" "$MAIN_RC:$MAIN_CALLS" "1:"
+assert_contains "unreadable image labels → explicit override" "$MAIN_OUT" "ALLOW_UNVERIFIED_BUNDLE_VERSION=true"
+FAKE_IMAGE_INFO=invalid run_main stage
+assert_eq "invalid inspection JSON → stops" "$MAIN_RC:$MAIN_CALLS" "1:"
+FAKE_IMAGE_INFO='{"config":{"config":{"Labels":null}}}' ALLOW_UNVERIFIED_BUNDLE_VERSION=true run_main stage
+assert_eq "absent labels are a known mismatch, not an unreadable image" "$MAIN_RC:$MAIN_CALLS" "1:"
+FAKE_OC_FAIL_BUNDLE_GET=1 run_main stage
+assert_eq "unreadable bundle image reference → stops" "$MAIN_RC:$MAIN_CALLS" "1:"
+FAKE_INSPECT_FAIL=1 ALLOW_UNVERIFIED_BUNDLE_VERSION=true run_main stage
+assert_eq "unreadable labels with override → succeeds" "$MAIN_RC" 0
+assert_contains "unreadable labels with override → warns" "$MAIN_OUT" "WARNING: continuing with unverified bundle version"
+
+: >"$IMAGE_LOG"
+snaps new:a1:b2:TestPassed old:a1:b1:TestPassed
+run_main stage --snapshot submariner-0-99-old
+assert_contains "matching labels → explicit snapshot released" "$MAIN_CALLS" "generate_yaml submariner-0-99-old"
+bundle_image=$(jq -r '.items[1].spec.components[] | select(.name == "submariner-bundle-0-99") | .containerImage' "$FAKE_SNAPSHOTS")
+assert_contains "oc inspects selected bundle by digest" "$(cat "$IMAGE_LOG")" "image info $bundle_image"
+FAKE_IMAGE_INDEX=1 run_main stage --snapshot submariner-0-99-old
+assert_contains "bundle index → matching amd64 labels allow release" "$MAIN_CALLS" "generate_yaml submariner-0-99-old"
+FAKE_RELEASED=1 run_main stage --snapshot submariner-0-99-old
+assert_contains "matching labels → Succeeded release remains idempotent" "$MAIN_CALLS" "update_step complete"
+
+echo ""
 echo "=== Prod Tests ==="
 
+: >"$IMAGE_LOG"
+snaps new:06:b1:TestPassed old:a1:b1:TestPassed
 run_main prod
 assert_eq       "prod, empty stage notes → stops" "$MAIN_RC:$MAIN_CALLS" "1:"
 assert_contains "prod, empty stage notes → names the override" "$MAIN_OUT" "ALLOW_EMPTY_RELEASE_NOTES=true"
-ALLOW_EMPTY_RELEASE_NOTES=true run_main prod
+_STALE_REV=submariner-0-99-old ALLOW_EMPTY_RELEASE_NOTES=true run_main prod
 assert_contains "prod, notes override → warns" "$MAIN_OUT" "WARNING: continuing with no release notes"
 assert_contains "prod, notes override → stage snapshot released" "$MAIN_CALLS" "generate_yaml submariner-0-99-old"
+assert_eq "prod → no bundle label inspection" "$(cat "$IMAGE_LOG")" ""
 stage_yaml submariner-0-99-new '[{id: ACM-1, source: issues.redhat.com}]'
 run_main prod
 assert_eq       "prod, digest mismatch → stops" "$MAIN_RC:$MAIN_CALLS" "1:"

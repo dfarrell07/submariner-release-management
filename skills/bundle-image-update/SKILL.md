@@ -12,7 +12,8 @@ allowed-tools: Bash
 Update bundle component image SHAs from Konflux snapshots.
 
 **What this skill does:** Queries Konflux for latest passing snapshot, extracts 7 component SHAs,
-updates config files, regenerates bundle with make bundle, updates Dockerfile labels (version bumps),
+updates config files, regenerates the bundle with make bundle, updates bundle Dockerfile labels on
+both version bumps and SHA-only runs once bundle setup has added the Dockerfile,
 verifies all SHAs match, and creates a single commit.
 
 **Invocation:**
@@ -38,6 +39,14 @@ Must be logged into Konflux cluster. Bash 4.0+.
 the user explicitly asks for a pre-tag candidate. It isn't needed once the tag exists. Otherwise,
 if the script stops for a missing tag, report that and stop. The override warns. A failed GitHub
 check always stops: retry it.
+
+**Rebuilt operands:** the selected snapshot (automatic or `--snapshot`) has its seven pinned operand
+digests compared with the newest branch build, whatever its test status. Changed operands stop a
+new update. If origin already matches and the selected snapshot is newer than the recorded source
+with a different bundle digest, a later operand rebuild only warns. If the selected bundle still
+has the source digest, rerun after the bundle rebuild to record the shipping snapshot.
+An unreadable operand comparison stops. `ALLOW_REBUILT_OPERANDS=true` deliberately
+overrides either stop and warns; prefer waiting for a passing snapshot with the current operands, then retrying without `--snapshot`.
 
 ## Inputs and execution
 

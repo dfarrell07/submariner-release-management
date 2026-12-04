@@ -176,6 +176,15 @@ for directory_name in canonical_names:
 check(frontmatter_ok, "all SKILL.md frontmatter is valid")
 check(seen_names == expected_skills, "frontmatter names are unique and match their directories")
 check(references_ok, "all referenced local scripts exist")
+check(
+    re.search(r"labels[^.]*SHA-only", skill_text["bundle-image-update"], re.I) is not None,
+    "bundle-image-update documents label updates on SHA-only runs",
+)
+stage_skill = skill_text["create-component-release"]
+check(
+    all(term in stage_skill for term in ("`csv-version`", "`version`", "`release`", "ALLOW_UNVERIFIED_BUNDLE_VERSION=true")),
+    "create-component-release documents stage bundle label checks and the unreadable-label override",
+)
 for error in reference_errors:
     print(f"    {error}")
 

@@ -203,6 +203,13 @@ while IFS= read -r path; do
   not_required+="$path "
 done < <(cel_paths "$full")
 assert_eq "every release-0.25 path is required" "$not_required" ""
+
+expr="event != 'skip!' && \"go!.mod\".pathChanged()"
+rc=0; paths=$(cel_paths "$expr") || rc=$?
+assert_eq "inequality and quoted exclamation marks allow paths" "$rc:$paths" '0:go!.mod'
+rc=0; paths=$(cel_paths "$expr && !draft") || rc=$?
+assert_eq "negation discards even previously matched paths" "$rc:$paths" "2:"
+
 op25_config() { op25 "$@" | sed 's|"pkg/\*\*\*"|"config/***"|'; }
 operator_fails "copied filter has config/" "path must not be in this filter: config/***" op25_config bot
 op25_bundle() { op25 "$@" | sed 's|"pkg/\*\*\*".pathChanged()|& \|\| "bundle/***".pathChanged()|'; }

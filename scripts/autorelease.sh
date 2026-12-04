@@ -387,6 +387,17 @@ handle_step_override() {
     data='{"refresh":true}'
   fi
 
+  # Manual completion must keep the PR's pre-rebuild baseline for componentStage.
+  # Take the shipping snapshot from this strict read too: the read above warns and
+  # returns {} on a Jira failure.
+  if [ "$action" = "complete" ] && [ "$step_key" = "bundleShas" ]; then
+    local bundle_data
+    bundle_data=$(get_step "$version" "$step_key" "$tracker") || return 1
+    data=$(jq -cs '.[0].data |
+      (if ((.snapshot? // null) | type == "string" and length > 0) then {snapshot} else {} end) +
+      {sourceSnapshot: (.sourceSnapshot? // null)}' <<< "$bundle_data") || return 1
+  fi
+
   # Release-YAML steps (componentStage, componentProd) need releaseName stored so
   # downstream steps (fbcCatalogUpdate) can verify the release Succeeded. When
   # completing by hand, auto-detect the latest YAML for the full version and type.
@@ -428,6 +439,10 @@ handle_step_override() {
     echo "ERROR: Could not record $step_key as $action in Jira for $version (tracker: $tracker)" >&2
     return 1
   }
+  if [ "$step_key" = bundleShas ] && [ "$action" = complete ] && ! jq -e '.snapshot' <<< "$data" >/dev/null; then
+    echo "WARNING: Without a recorded shipping snapshot, earlier stage and QE results will not be flagged stale." >&2
+    echo "Rerun the bundle SHA update after the rebuild to record the shipping snapshot." >&2
+  fi
   echo "Step '$step_key' marked as $action for $version (tracker: $tracker)" >&2
 
   return 0

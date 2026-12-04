@@ -80,11 +80,8 @@ fi
 # shellcheck source=lib/integration-tests.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/integration-tests.sh"
 
-# Filter to component snapshots for this version
-# - Name matches: submariner-0-X-*
-# - Event type: push (not PR builds)
-# - Sort by creation timestamp, newest first
-CANDIDATES=$(component_snapshot_candidates "submariner-${VERSION_MAJOR_MINOR_DASH}" <<< "$ALL_SNAPSHOTS" | jq -r \
+# List eligible branch builds for this application, newest first.
+CANDIDATES=$(component_snapshot_candidates "submariner-${VERSION_MAJOR_MINOR_DASH}" "$SNAPSHOT_ARG" <<< "$ALL_SNAPSHOTS" | jq -r \
   --arg bundle "submariner-bundle-${VERSION_MAJOR_MINOR_DASH}" \
   --argjson n "$SNAPSHOT_WINDOW" '
   .[:$n][] |
@@ -99,7 +96,7 @@ fi
 SNAPSHOT_NAME=$(echo "$CANDIDATES" | head -1 | cut -d' ' -f1)
 
 if [ -z "$SNAPSHOT_NAME" ] && [ -n "$SNAPSHOT_ARG" ]; then
-  echo "❌ ERROR: $SNAPSHOT_ARG is not a push snapshot for version $VERSION_MAJOR_MINOR" >&2
+  echo "❌ ERROR: $SNAPSHOT_ARG is not an eligible branch build for version $VERSION_MAJOR_MINOR" >&2
   exit 1
 fi
 if [ -z "$SNAPSHOT_NAME" ]; then
@@ -107,12 +104,16 @@ if [ -z "$SNAPSHOT_NAME" ]; then
   echo "" >&2
   echo "Possible causes:" >&2
   echo "- Step 7 not complete (bundle not built)" >&2
-  echo "- Latest snapshot is from PR (not push/incoming/retest event)" >&2
+  echo "- Only PR builds or PR retests are available" >&2
   echo "- Check: oc get snapshots -n submariner-tenant | grep submariner-${VERSION_MAJOR_MINOR_DASH}" >&2
   exit 1
 fi
 
 SNAPSHOT_JSON=$(jq -c --arg name "$SNAPSHOT_NAME" ' .items[] | select(.metadata.name == $name)' <<< "$ALL_SNAPSHOTS")
+
+if jq -e '.metadata.labels // {} | has("submariner.io/manual-assemble")' <<< "$SNAPSHOT_JSON" >/dev/null; then
+  echo "⚠️  WARNING: snapshot $SNAPSHOT_NAME was assembled by hand (submariner.io/manual-assemble)." >&2
+fi
 
 # Extract creation timestamp for display
 SNAPSHOT_CREATED=$(echo "$ALL_SNAPSHOTS" | jq -r "

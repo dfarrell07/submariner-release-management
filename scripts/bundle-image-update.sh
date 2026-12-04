@@ -13,10 +13,12 @@
 #   - Stops if v<target> is not on all five component repos, unless
 #     ALLOW_PRE_TAG_CANDIDATE=true is set (warns)
 #   - Queries Konflux for latest passing snapshot (or uses --snapshot arg)
+#   - Checks selected operands against the latest build. Later operand rebuilds
+#     warn when recording an already rebuilt bundle. Other mismatches require an override.
 #   - Extracts 7 component SHAs (8 total with metrics-proxy duplicate)
 #   - Updates config/manager/patches/related-images.deployment.config.yaml
 #   - Runs make bundle to regenerate manifests
-#   - Updates Dockerfile labels (version bumps only)
+#   - Updates Dockerfile labels to the target version
 #   - Verifies all SHAs match snapshot
 #   - Creates single commit with all changes
 #
@@ -33,6 +35,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/git-utils.sh" 2>/dev/null || true
 # shellcheck source=lib/dockerfile-version.sh
 source "$SCRIPT_DIR/lib/dockerfile-version.sh"
+# shellcheck source=lib/integration-tests.sh
+source "$SCRIPT_DIR/lib/integration-tests.sh"
 
 # ━━━ CONSTANTS ━━━
 
@@ -95,6 +99,8 @@ check_prerequisites() {
     die "Bash 4.0+ required (current: $BASH_VER)" \
       "Associative arrays needed for component mapping"
   fi
+
+  command -v yq >/dev/null 2>&1 || die "yq is required to read the bundle CSV"
 
   # Check oc login
   if oc auth can-i get snapshots -n submariner-tenant &>/dev/null; then
@@ -314,6 +320,117 @@ _check_stale_snapshot() {
   fi
 }
 
+# Shared by automatic selection and the --snapshot operand check so both use
+# the same branch-build filters. Automatic selection prefers a passing build in
+# the recent window; --latest-build returns the newest build, whose operands the
+# rebuilt bundle will be paired with whatever its test status.
+# Prints only the selected name to stdout; returns non-zero on an unreadable list
+# or status so an oc failure cannot silently select an older snapshot.
+_select_latest_snapshot() {
+  # Read only names and provenance to avoid large JSON responses.
+  local SNAPSHOT_NAMES
+  SNAPSHOT_NAMES=$(oc get snapshots -n submariner-tenant \
+    -l 'pac.test.appstudio.openshift.io/event-type in (push,retest-all-comment,incoming),!submariner.io/manual-assemble' \
+    --sort-by=.metadata.creationTimestamp --no-headers \
+    -o 'custom-columns=NAME:.metadata.name,EVENT:.metadata.labels.pac\.test\.appstudio\.openshift\.io/event-type,ORIGINAL:.metadata.labels.pac\.test\.appstudio\.openshift\.io/original-prname,PR:.metadata.labels.pac\.test\.appstudio\.openshift\.io/pull-request') || {
+    echo "ERROR: Could not query snapshots for version ${VERSION_DOT}" >&2
+    return 1
+  }
+  # A merged push can carry its PR label. A PR comment can run the push
+  # pipeline on unmerged code, so retests need an absent PR label (<none>).
+  SNAPSHOT_NAMES=$(awk -v prefix="submariner-${VERSION_DASH}-" '
+    index($1, prefix) == 1 && ($2 == "push" || $2 == "incoming" ||
+      ($2 == "retest-all-comment" && $3 ~ /-on-push$/ && $4 == "<none>")) { print $1 }
+  ' <<< "$SNAPSHOT_NAMES")
+  if [ -z "$SNAPSHOT_NAMES" ]; then
+    echo "ERROR: No snapshots found for version ${VERSION_DOT}" >&2
+    return 1
+  fi
+
+  if [ "${1:-}" = --latest-build ]; then
+    echo "$SNAPSHOT_NAMES" | tail -1
+    return 0
+  fi
+
+  # Try finding passing snapshot (check recent 20)
+  local SNAPSHOT="" SNAP STATUS
+  for SNAP in $(echo "$SNAPSHOT_NAMES" | tail -20); do
+    STATUS=$(oc get snapshot "$SNAP" -n submariner-tenant \
+      -o jsonpath='{.status.conditions[?(@.type=="AppStudioTestSucceeded")].status}' 2>/dev/null) || {
+      echo "ERROR: Could not read snapshot status: $SNAP" >&2
+      return 1
+    }
+    if [ "$STATUS" = "True" ]; then
+      SNAPSHOT="$SNAP"
+    fi
+  done
+
+  if [ -z "$SNAPSHOT" ]; then
+    echo "WARNING: No passing snapshot found - using latest eligible branch build..." >&2
+    SNAPSHOT=$(echo "$SNAPSHOT_NAMES" | tail -1)
+    echo "  ⚠️  WARNING: this snapshot's tests did NOT pass (no passing snapshot was found)." >&2
+    echo "     Verify its test/EC status in the Konflux UI before pushing the bundle." >&2
+    echo "     Failing tests are expected only during initial new-version setup —" >&2
+    echo "     during a normal Z-stream update they may signal a real regression." >&2
+  fi
+  echo "$SNAPSHOT"
+}
+
+# Konflux pairs a rebuilt bundle with the latest operands. Pinning older builds
+# leaves no matching snapshot to stage, even after the bundle SHA-bump PR merges.
+# Pass true when origin's pins already have a shipping rebuild of the recorded source.
+check_snapshot_operands() {
+  local latest_snapshot snapshot_json latest_json rc=0
+  latest_snapshot=$(_select_latest_snapshot --latest-build) || rc=2
+  if [ "$rc" -eq 0 ] && [ "$latest_snapshot" = "$SNAPSHOT" ]; then
+    return 0
+  fi
+  if [ "$rc" -eq 0 ]; then
+    snapshot_json=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json) && \
+      latest_json=$(oc get snapshot "$latest_snapshot" -n submariner-tenant -o json) || rc=2
+  fi
+
+  local pair component pinned_digest latest_digest rebuilt=()
+  if [ "$rc" -eq 0 ]; then
+    for pair in "${COMPONENT_MAP[@]}"; do
+      component="${pair%%:*}-${VERSION_DASH}"
+      pinned_digest=$(jq -r --arg name "$component" \
+        '.spec.components[] | select(.name == $name) | .containerImage' \
+        <<< "$snapshot_json" 2>/dev/null | grep -oE 'sha256:[a-f0-9]+' || true)
+      latest_digest=$(jq -r --arg name "$component" \
+        '.spec.components[] | select(.name == $name) | .containerImage' \
+        <<< "$latest_json" 2>/dev/null | grep -oE 'sha256:[a-f0-9]+' || true)
+      if [ -z "$pinned_digest" ] || [ -z "$latest_digest" ]; then
+        rc=2
+        break
+      fi
+      [ "$pinned_digest" = "$latest_digest" ] || rebuilt+=("$component")
+    done
+  fi
+
+  local reason advice
+  if [ "$rc" -ne 0 ]; then
+    reason="Could not compare operand digests for snapshot $SNAPSHOT with the latest eligible snapshot"
+    advice="Restore cluster access and retry with a readable snapshot, or continue unverified."
+  elif [ "${#rebuilt[@]}" -gt 0 ]; then
+    reason="Operands rebuilt since snapshot $SNAPSHOT (latest eligible: $latest_snapshot): ${rebuilt[*]}"
+    if [ "${1:-false}" = true ] && snapshot_created_after "$latest_snapshot" "$SNAPSHOT" 2>/dev/null; then
+      echo "⚠️  WARNING: $reason" >&2
+      echo "   Recording $SNAPSHOT because its rebuilt bundle already matches the pins on origin." >&2
+      return 0
+    fi
+    advice="Releasing these pins leaves out the rebuilt operands, and a bundle rebuilt with them cannot be staged without manual assembly. Wait for a passing snapshot with the current operands, then retry without --snapshot."
+  else
+    return 0
+  fi
+  [ "${ALLOW_REBUILT_OPERANDS:-}" = true ] || \
+    die "$reason" "$advice
+Set ALLOW_REBUILT_OPERANDS=true only to deliberately override this check."
+  echo "⚠️  WARNING: $reason" >&2
+  echo "   $advice" >&2
+  echo "   Continuing because ALLOW_REBUILT_OPERANDS=true." >&2
+}
+
 find_snapshot() {
   echo "Querying Konflux snapshots..."
 
@@ -328,42 +445,16 @@ find_snapshot() {
       die "Snapshot not found: $SNAPSHOT"
     fi
     echo "Using specified snapshot: $SNAPSHOT (created $CREATION_TIME)"
+    # Manual assembly is an explicit escape hatch, never a Konflux build.
+    if oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json | \
+       jq -e '.metadata.labels // {} | has("submariner.io/manual-assemble")' >/dev/null; then
+      echo "⚠️  WARNING: snapshot $SNAPSHOT was assembled by hand (submariner.io/manual-assemble)." >&2
+    fi
     # Stale guard applies on the --snapshot path too: an operator may pass a
     # pre-tag snapshot name explicitly (e.g., in conductor-driven automation).
     _check_stale_snapshot "$SNAPSHOT" "$CREATION_TIME"
   else
-    # Get snapshot names only (avoids JSON corruption with large result sets)
-    local SNAPSHOT_NAMES
-    # `|| true`: a no-match grep exits non-zero, which (with pipefail) would abort
-    # the whole script before the friendly "No snapshots found" die below.
-    SNAPSHOT_NAMES=$(oc get snapshots -n submariner-tenant \
-      -l 'pac.test.appstudio.openshift.io/event-type in (push,retest-all-comment,incoming)' \
-      --sort-by=.metadata.creationTimestamp -o name | \
-      grep "^snapshot.appstudio.redhat.com/submariner-${VERSION_DASH}" || true)
-
-    if [ -z "$SNAPSHOT_NAMES" ]; then
-      die "No snapshots found for version ${VERSION_DOT}"
-    fi
-
-    # Try finding passing snapshot (check recent 20)
-    SNAPSHOT=""
-    local SNAP_NAME SNAP STATUS
-    for SNAP_NAME in $(echo "$SNAPSHOT_NAMES" | tail -20); do
-      SNAP="${SNAP_NAME#snapshot.appstudio.redhat.com/}"
-      STATUS=$(oc get snapshot "$SNAP" -n submariner-tenant \
-        -o jsonpath='{.status.conditions[?(@.type=="AppStudioTestSucceeded")].status}' 2>/dev/null)
-      if [ "$STATUS" = "True" ]; then
-        SNAPSHOT="$SNAP"
-      fi
-    done
-
-    local FALLBACK=false
-    if [ -z "$SNAPSHOT" ]; then
-      echo "WARNING: No passing snapshot found - using latest push snapshot..."
-      SNAP_NAME=$(echo "$SNAPSHOT_NAMES" | tail -1)
-      SNAPSHOT="${SNAP_NAME#snapshot.appstudio.redhat.com/}"
-      FALLBACK=true
-    fi
+    SNAPSHOT=$(_select_latest_snapshot) || die "Could not select a snapshot for version ${VERSION_DOT}"
 
     local CREATION_TIME
     CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null || true)
@@ -374,13 +465,6 @@ find_snapshot() {
     # GitHub tag push triggers Konflux rebuilds (typically 30-90 min later).
     # Warn-only: operator may run before rebuild completes, or gh auth may be absent.
     _check_stale_snapshot "$SNAPSHOT" "$CREATION_TIME"
-
-    [ "$FALLBACK" = true ] && {
-      echo "  ⚠️  WARNING: this snapshot's tests did NOT pass (no passing snapshot was found)."
-      echo "     Verify its test/EC status in the Konflux UI before pushing the bundle."
-      echo "     Failing tests are expected only during initial new-version setup —"
-      echo "     during a normal Z-stream update they may signal a real regression."
-    }
   fi
 
   echo ""
@@ -426,17 +510,17 @@ extract_shas() {
   echo "Extracted 7 component SHAs from snapshot"
 }
 
-# Images built from mismatched Dockerfiles must not be pinned into the bundle.
+# Keep mismatched versions and stale images out of the bundle.
 check_component_versions() {
   local version="${TARGET_VERSION#v}" snapshot_json rc=0
   snapshot_json=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json) || rc=2
   if [ "$rc" -eq 0 ]; then
-    verify_snapshot_component_versions "$version" "$snapshot_json" || rc=$?
+    verify_snapshot_component_versions "$version" "$snapshot_json" "${1:-true}" || rc=$?
   fi
   case "$rc" in
     0) echo "Component Dockerfiles match v$version at the snapshot's revisions" ;;
-    1) die "Snapshot $SNAPSHOT was built from Dockerfiles that do not match v$version" \
-         "If v$version is the intended release, run make update-version-labels VERSION=$version, merge, wait for rebuilds, then retry. Otherwise pass the intended version." ;;
+    1) die "Snapshot $SNAPSHOT has images that do not match v$version" \
+         "For a version mismatch, run make update-version-labels VERSION=$version and merge. Wait for a passing build from the tagged release branch, then retry." ;;
     *)
       [ "${ALLOW_UNVERIFIED_COMPONENT_VERSIONS:-}" = true ] || \
         die "Could not compare component versions for snapshot $SNAPSHOT" \
@@ -448,9 +532,9 @@ check_component_versions() {
 
 # ━━━ STEP 1b: IDEMPOTENCY CHECK ━━━
 
-# Returns 0 (true) if origin/release-X.Y already has all target SHAs in its
-# bundle CSV — meaning the SHA-bump PR was already merged. Skips the full
-# generate/commit cycle to avoid timestamp-only noise commits on re-runs.
+# Returns 0 (true) if origin/release-X.Y already has all target SHAs and the
+# target CSV version and, after bundle setup, matching Dockerfile labels.
+# Skips the full generate/commit cycle to avoid timestamp-only noise.
 check_origin_already_updated() {
   local ORIGIN_BRANCH="origin/release-${VERSION_DOT}"
 
@@ -459,18 +543,47 @@ check_origin_already_updated() {
     return 1
   fi
 
-  local ORIGIN_CSV
+  local ORIGIN_CSV ORIGIN_DOCKERFILE VERSION_NO_V="${TARGET_VERSION#v}"
   ORIGIN_CSV=$(git show "${ORIGIN_BRANCH}:bundle/manifests/submariner.clusterserviceversion.yaml" 2>/dev/null) || return 1
 
-  # Check the operator SHA as the representative component — if it matches,
-  # all components from the same snapshot build also match.
-  local OP_SHA="${COMPONENT_SHAS[submariner-operator]}"
-  if echo "$ORIGIN_CSV" | grep -qF "$OP_SHA"; then
-    echo "✓ origin/release-${VERSION_DOT} already has snapshot SHAs — PR already merged and rebuilt"
-    COMMIT_CREATED=false
-    return 0
+  # Bundle setup adds the Dockerfile after the first Y-stream SHA update.
+  if git cat-file -e "${ORIGIN_BRANCH}:bundle.Dockerfile.konflux" 2>/dev/null; then
+    ORIGIN_DOCKERFILE=$(git show "${ORIGIN_BRANCH}:bundle.Dockerfile.konflux" 2>/dev/null) || return 1
+    component_label_matches "$ORIGIN_DOCKERFILE" "$VERSION_NO_V" && \
+      grep -qF "csv-version=\"$VERSION_NO_V\"" <<< "$ORIGIN_DOCKERFILE" && \
+      grep -qF "release=\"v$VERSION_NO_V\"" <<< "$ORIGIN_DOCKERFILE" || return 1
   fi
-  return 1
+
+  local ORIGIN_VERSION
+  ORIGIN_VERSION=$(echo "$ORIGIN_CSV" | grep "^  version:" | head -1 | awk '{print $2}') || return 1
+  [ "$ORIGIN_VERSION" = "$VERSION_NO_V" ] || return 1
+
+  # Components can rebuild independently, so compare every pin at its own
+  # RELATED_IMAGE name, including metrics-proxy's shared nettest digest.
+  local VAR_NAME BUNDLE_SHA
+  for VAR_NAME in "${!COMPONENT_SHAS[@]}"; do
+    BUNDLE_SHA=$(echo "$ORIGIN_CSV" | grep -A1 "name: RELATED_IMAGE_${VAR_NAME}$" \
+      | grep "value:" | grep -o 'sha256:[a-f0-9]*' || true)
+    [ "$BUNDLE_SHA" = "${COMPONENT_SHAS[$VAR_NAME]}" ] || return 1
+  done
+
+  # relatedImages can share an unnamed nettest entry for nettest and metrics-proxy.
+  # Compare image names and digests against the verified RELATED_IMAGE references.
+  local related_pins env_pins
+  related_pins=$(yq -r '.spec.relatedImages[].image | split("/") | .[-1]' - <<< "$ORIGIN_CSV" | sort -u) || return 1
+  env_pins=$(yq -r '.spec.install.spec.deployments[].spec.template.spec.containers[].env[] |
+    select(.name | test("^RELATED_IMAGE_")) | .value | split("/") | .[-1]' - <<< "$ORIGIN_CSV" | sort -u) || return 1
+  [ "$related_pins" = "$env_pins" ] || return 1
+
+  # The CSV's operator deployment image is independent of its RELATED_IMAGE pin.
+  BUNDLE_SHA=$(yq eval '.spec.install.spec.deployments[].spec.template.spec.containers[] |
+    select(.name == "submariner-operator") | .image' - <<< "$ORIGIN_CSV" | \
+    grep -oE 'sha256:[a-f0-9]+$') || return 1
+  [ "$BUNDLE_SHA" = "${COMPONENT_SHAS[submariner-operator]}" ] || return 1
+
+  echo "✓ origin/release-${VERSION_DOT} already has snapshot SHAs and the target bundle version"
+  COMMIT_CREATED=false
+  return 0
 }
 
 # ━━━ STEP 2: UPDATE RELATED IMAGES CONFIG ━━━
@@ -529,37 +642,27 @@ generate_bundle() {
 # ━━━ STEP 4: UPDATE DOCKERFILE LABELS ━━━
 
 update_dockerfile_labels() {
-  if [ "$UPDATE_TYPE" = "version-bump" ]; then
-    echo ""
-    echo "Updating Dockerfile labels for version bump..."
+  echo ""
+  echo "Updating Dockerfile labels..."
 
-    if [ ! -f "bundle.Dockerfile.konflux" ]; then
-      die "bundle.Dockerfile.konflux not found" \
-        "Run bundle setup first: /konflux-bundle-setup ${VERSION_DOT}"
-    fi
+  local VERSION_NO_V="${TARGET_VERSION#v}"
 
-    local VERSION_NO_V="${TARGET_VERSION#v}"
+  sed -E -i \
+    -e "s/csv-version=\"[^\"]*\"/csv-version=\"$VERSION_NO_V\"/" \
+    -e "s/(^|[[:space:]])release=\"[^\"]*\"/\\1release=\"v$VERSION_NO_V\"/" \
+    -e "s/(^|[[:space:]])version=\"[^\"]*\"/\\1version=\"v$VERSION_NO_V\"/" \
+    bundle.Dockerfile.konflux
 
-    sed -i \
-      -e "s/csv-version=\"[^\"]*\"/csv-version=\"$VERSION_NO_V\"/" \
-      -e "s/release=\"v[^\"]*\"/release=\"v$VERSION_NO_V\"/" \
-      -e "s/version=\"v[^\"]*\"/version=\"v$VERSION_NO_V\"/" \
-      bundle.Dockerfile.konflux
-
-    # Verify labels updated
-    if grep -q "csv-version=\"$VERSION_NO_V\"" bundle.Dockerfile.konflux && \
-       grep -q "release=\"v$VERSION_NO_V\"" bundle.Dockerfile.konflux && \
-       grep -q "version=\"v$VERSION_NO_V\"" bundle.Dockerfile.konflux; then
-      echo "  csv-version=\"$VERSION_NO_V\""
-      echo "  release=\"v$VERSION_NO_V\""
-      echo "  version=\"v$VERSION_NO_V\""
-      echo "Dockerfile labels updated"
-    else
-      die "Failed to update Dockerfile labels"
-    fi
+  # Verify labels updated
+  if grep -q "csv-version=\"$VERSION_NO_V\"" bundle.Dockerfile.konflux && \
+     grep -q "release=\"v$VERSION_NO_V\"" bundle.Dockerfile.konflux && \
+     component_label_matches "$(cat bundle.Dockerfile.konflux)" "$VERSION_NO_V"; then
+    echo "  csv-version=\"$VERSION_NO_V\""
+    echo "  release=\"v$VERSION_NO_V\""
+    echo "  version=\"v$VERSION_NO_V\""
+    echo "Dockerfile labels updated"
   else
-    echo ""
-    echo "SHA-only update - skipping Dockerfile label update"
+    die "Failed to update Dockerfile labels"
   fi
 }
 
@@ -678,9 +781,7 @@ commit_changes() {
           bundle/ \
           config/bundle/kustomization.yaml \
           config/manifests/kustomization.yaml
-
-  # Stage Dockerfile for version bumps
-  if [ "$UPDATE_TYPE" = "version-bump" ]; then
+  if [ -f bundle.Dockerfile.konflux ]; then
     git add bundle.Dockerfile.konflux
   fi
 
@@ -767,9 +868,32 @@ main() {
   TRACKER_LIB="${TRACKER_LIB:-$SCRIPT_DIR/lib/jira-tracker.sh}"
   # shellcheck source=/dev/null
   [ -f "$TRACKER_LIB" ] && source "$TRACKER_LIB" 2>/dev/null || true
-  TRACKER=$(find_release_tracker "${TARGET_VERSION:-}" 2>/dev/null || true)
-  require_upstream_tag "$TARGET_VERSION" "bundleShas" || exit 1
-  [ -n "${TRACKER:-}" ] && update_step "$TARGET_VERSION" "bundleShas" "in_progress" '{}' "$TRACKER"
+  TRACKER=""
+  if declare -F find_release_tracker >/dev/null; then
+    TRACKER=$(find_release_tracker "$TARGET_VERSION" 2>/dev/null) || \
+      die "Could not look up Jira release tracker for $TARGET_VERSION"
+  fi
+  local check_tag=true
+  require_upstream_tag "$TARGET_VERSION" "bundleShas" check_tag || exit 1
+  # Keep the pre-rebuild baseline across reruns; data.snapshot remains the
+  # shipping snapshot for staleness checks. An explicit --refresh clears it.
+  local source_snapshot="" previous_status="" data="{}"
+  if [ -n "${TRACKER:-}" ]; then
+    local previous_data
+    previous_data=$(get_step "$TARGET_VERSION" "bundleShas" "$TRACKER") || {
+      echo "ERROR: Could not read bundleShas from Jira tracker $TRACKER. Check Jira access and retry." >&2
+      return 1
+    }
+    previous_status=$(jq -r '.status // empty' <<< "$previous_data") || return 1
+    source_snapshot=$(printf '%s' "$previous_data" | jq -r '.data.sourceSnapshot // empty') || return 1
+    if [ -n "$source_snapshot" ]; then
+      data=$(jq -cn --arg source "$source_snapshot" --arg ver "$TARGET_VERSION" \
+        '{sourceSnapshot:$source,version:$ver}') || return 1
+    fi
+    if [ "$previous_status" != complete ]; then
+      update_step "$TARGET_VERSION" "bundleShas" "in_progress" "$data" "$TRACKER" --strict || return 1
+    fi
+  fi
 
   # CVE recheck gate
   if [ -n "${TRACKER:-}" ]; then
@@ -780,38 +904,78 @@ main() {
 
   find_snapshot
   extract_shas
-  check_component_versions
+  check_component_versions "$check_tag"
 
-  # Idempotency: if origin/release-X.Y already has our target SHAs, the SHA-bump
-  # PR is already merged and rebuilt. Mark step complete so the conductor advances
-  # to componentStage on the next re-run instead of looping here indefinitely.
+  # Mark the step complete when origin already matches, so the conductor
+  # advances to componentStage on the next re-run. An explicit null keeps the
+  # stage gate from using the shipping snapshot as its own baseline.
   if check_origin_already_updated; then
+    local source_digest="" chosen_digest="" bundle_rebuilt=false bundle_matches_source=false time_rc=0
+    if [ -n "$source_snapshot" ]; then
+      source_digest=$(_bundle_digest "$source_snapshot" "submariner-bundle-$VERSION_DASH")
+      chosen_digest=$(_bundle_digest "$SNAPSHOT" "submariner-bundle-$VERSION_DASH")
+      if [[ "$SNAPSHOT" = "$source_snapshot" || ( -n "$source_digest" && "$source_digest" = "$chosen_digest" ) ]]; then
+        bundle_matches_source=true
+        local shipping_snapshot
+        shipping_snapshot=$(jq -r 'select(.status == "complete") | .data.snapshot // empty' <<< "$previous_data") || return 1
+        if [ -n "$shipping_snapshot" ]; then
+          echo "Keeping bundleShas complete with shipping snapshot $shipping_snapshot. $SNAPSHOT still carries the source bundle."
+          return 0
+        fi
+      elif [[ -n "$source_digest" && -n "$chosen_digest" ]]; then
+        snapshot_created_after "$SNAPSHOT" "$source_snapshot" 2>/dev/null || time_rc=$?
+        [ "$time_rc" -ne 0 ] || bundle_rebuilt=true
+      fi
+    fi
+    check_snapshot_operands "$bundle_rebuilt"
+    if [ "$time_rc" -eq 1 ]; then
+      echo "ERROR: $SNAPSHOT is no newer than $source_snapshot. Select a snapshot created after $source_snapshot and retry." >&2
+      return 1
+    fi
+    if [ "$bundle_matches_source" = true ]; then
+      if [ "$previous_status" = complete ]; then
+        update_step "$TARGET_VERSION" "bundleShas" "in_progress" "$data" "$TRACKER" --strict || return 1
+      fi
+      echo "The bundle digest still matches $source_snapshot. Rerun the bundle SHA update after the rebuild."
+      return 0
+    fi
     if [ -n "${TRACKER:-}" ]; then
       local idem_data
-      idem_data=$(jq -n --arg snap "${SNAPSHOT:-}" --arg ver "$TARGET_VERSION" \
-        '{snapshot:$snap,version:$ver}' | jq -c .) || idem_data="{}"
-      update_step "$TARGET_VERSION" "bundleShas" "complete" "$idem_data" "$TRACKER" || true
+      idem_data=$(jq -cn --arg snap "${SNAPSHOT:-}" --arg ver "$TARGET_VERSION" \
+        --arg source "$source_snapshot" \
+        '{snapshot:$snap,version:$ver,sourceSnapshot:(if $source != "" then $source else null end)}') || return 1
+      update_step "$TARGET_VERSION" "bundleShas" "complete" "$idem_data" "$TRACKER" --strict || return 1
     fi
     print_summary
     return 0
   fi
 
+  check_snapshot_operands
+  if [ ! -f bundle.Dockerfile.konflux ]; then
+    if git cat-file -e "origin/release-${VERSION_DOT}:bundle.Dockerfile.konflux" 2>/dev/null; then
+      die "bundle.Dockerfile.konflux not found" \
+        "Run bundle setup first: /konflux-bundle-setup ${VERSION_DOT}"
+    fi
+    echo "Skipping bundle version labels: bundle.Dockerfile.konflux is absent"
+  fi
+
   update_config
   generate_bundle
-  update_dockerfile_labels
+  if [ -f bundle.Dockerfile.konflux ]; then
+    update_dockerfile_labels
+  fi
   verify_shas
   commit_changes
-  print_summary
 
   # review level: script stays in_progress. User must push/merge the SHA-bump PR,
   # wait for bundle rebuild, then explicitly mark complete. This prevents chaining
   # to componentStage before the bundle rebuild has created a new snapshot.
-  if [ -n "${TRACKER:-}" ]; then
-    local data
-    # shellcheck disable=SC2034
+  if [ -n "${TRACKER:-}" ] && { [ "$COMMIT_CREATED" = true ] || [[ "$previous_status" != complete && -z "$source_snapshot" ]]; }; then
     data=$(jq -n --arg snap "${SNAPSHOT:-}" --arg ver "$TARGET_VERSION" \
-      '{snapshot:$snap,version:$ver}' | jq -c .) || data="{}"
+      '{sourceSnapshot:$snap,version:$ver}' | jq -c .) || return 1
+    update_step "$TARGET_VERSION" "bundleShas" "in_progress" "$data" "$TRACKER" --strict || return 1
   fi
+  print_summary
 }
 
 # Guard so tests can source helpers (assert_expected_branch) without running an update.

@@ -19,9 +19,26 @@ cel_read() {
   printf '%s' "$raw" | tr -s '[:space:]' ' ' | sed -e 's/^ //' -e 's/ $//'
 }
 
-# Prints each pathChanged() path in an expression, one per line.
+# Print understood literal paths, returning 2 if any pathChanged() call is unparsed.
+# A negated expression has no positive allowlist: print nothing and return 2.
 cel_paths() {
-  { grep -oE '"[^"]+"\.pathChanged\(\)' <<< "$1" || true; } | sed -E 's/^"(.*)"\.pathChanged\(\)$/\1/'
+  awk '
+    {
+      while (match($0, /"([^"\\]|\\.)*"|\047([^\047\\]|\\.)*\047|pathChanged[[:space:]]*\(|!=?/)) {
+        token = substr($0, RSTART, RLENGTH)
+        $0 = substr($0, RSTART + RLENGTH)
+        if (token == "!") { negated = 1; exit }
+        if (token ~ /^"[^"\\]+"$/ && sub(/^\.pathChanged\(\)/, ""))
+          paths[++count] = substr(token, 2, length(token) - 2)
+        else if (token ~ /^pathChanged/) unknown = 1
+      }
+    }
+    END {
+      if (negated) exit 2
+      for (i = 1; i <= count; i++) print paths[i]
+      exit unknown ? 2 : 0
+    }
+  ' <<< "$1"
 }
 
 # Checks the whole expression has the shape
@@ -41,7 +58,7 @@ cel_check() {
     echo "  not a path-filtered expression for event '$event', branch '$branch': ${expr:-<none>}" >&2
     rc=1
   fi
-  paths=$(cel_paths "$expr")
+  paths=$(cel_paths "$expr") || rc=1
   for path in "$@"; do
     if ! grep -qxF -- "$path" <<< "$paths"; then
       echo "  missing required path: $path" >&2
