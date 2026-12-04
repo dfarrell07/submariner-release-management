@@ -5,8 +5,8 @@
 #
 # Thin wrapper around the FBC repo's make update-bundle + build-catalogs.
 # The FBC repo scripts handle all snapshot queries and template updates.
-# --snapshot / --replace are forwarded to `make update-bundle` for the explicit
-# snapshot and REPLACE scenarios; make ignores them when unset.
+# Pass the staged or explicit snapshot to `make update-bundle` and forward
+# --replace for the REPLACE scenario when set.
 set -euo pipefail
 
 # Resolve script location before any cd so lib paths work from any clone location
@@ -51,9 +51,12 @@ fi
 TRACKER_LIB="${TRACKER_LIB:-$SCRIPT_DIR/lib/jira-tracker.sh}"
 # shellcheck source=/dev/null
 [ -f "$TRACKER_LIB" ] && source "$TRACKER_LIB" 2>/dev/null || true
-TRACKER=$(find_release_tracker "$VERSION" 2>/dev/null || true)
-[ -n "${TRACKER:-}" ] && update_step "$VERSION" "fbcCatalogUpdate" "in_progress" '{}' "$TRACKER"
-
+if ! TRACKER=$(find_release_tracker "$VERSION" 2>/dev/null); then
+  echo "❌ Could not look up release tracker for $VERSION." >&2
+  exit 1
+elif [ -z "$TRACKER" ] && [ -z "$SNAPSHOT" ]; then
+  echo "⚠️  No release tracker found for $VERSION." >&2
+fi
 cd "$FBC_REPO"
 
 # Pre-flight: the stage release pipeline must be Succeeded before we run
@@ -61,23 +64,69 @@ cd "$FBC_REPO"
 # is what update-bundle pulls from the registry; running it before the
 # pipeline succeeds produces a 'not found' error or picks up a stale image.
 if [ -n "${TRACKER:-}" ]; then
-  _stage_data=$(get_step "$VERSION" "componentStage" "$TRACKER" 2>/dev/null) || _stage_data=""
-  _stage_rel=$(printf '%s' "$_stage_data" | jq -r '.data.releaseName // empty' 2>/dev/null) || _stage_rel=""
-  if [ -n "$_stage_rel" ]; then
-    _stage_status=$(oc get release "$_stage_rel" -n submariner-tenant \
-      -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
+  if ! _stage_data=$(get_step "$VERSION" "componentStage" "$TRACKER" 2>/dev/null) ||
+     ! _stage_rel=$(jq -r '.data.releaseName // empty' <<< "$_stage_data" 2>/dev/null); then
+    echo "❌ Could not read componentStage from tracker $TRACKER." >&2
+    exit 1
+  elif [ -z "$_stage_rel" ]; then
+    echo "⚠️  Could not verify stage pipeline from tracker (no releaseName recorded)." >&2
+    echo "   Confirm make apply + make watch succeeded for the stage release." >&2
+  else
+    _stage_release=$(oc get release "$_stage_rel" -n submariner-tenant -o json 2>/dev/null) || _stage_release=""
+    _stage_status=$(printf '%s' "$_stage_release" | \
+      jq -r '.status.conditions[]? | select(.type == "Released") | .status' 2>/dev/null || true)
     if [ "$_stage_status" != "True" ]; then
       echo "❌ Stage release pipeline not yet Succeeded (status: ${_stage_status:-unknown})" >&2
       echo "   Apply and watch the stage release first:" >&2
       echo "   make apply FILE=<stage-yaml>  &&  make watch NAME=$_stage_rel" >&2
       exit 1
     fi
+    # Use the approved stage snapshot so a newer passing build cannot change
+    # the bundle cataloged here while componentProd still ships the staged one.
+    _stage_snapshot=$(printf '%s' "$_stage_release" | jq -r '.spec.snapshot // empty' 2>/dev/null || true)
+    if [ -z "$_stage_snapshot" ]; then
+      echo "❌ Could not read spec.snapshot from stage release $_stage_rel" >&2
+      exit 1
+    fi
+    # The catalog depends only on the bundle image, and FBC update-bundle accepts
+    # only push snapshots, so a stage built from a /retest snapshot is cataloged
+    # from a push snapshot with the same bundle.
+    _mm_dash="${VERSION%.*}"
+    _bundle_image='[.spec.components[] | select(.name == $c)] | select(length == 1) |
+      .[0].containerImage | strings | select(test("@sha256:[a-f0-9]{64}$"))'
+    if ! _stage_snap_json=$(oc get snapshot "$_stage_snapshot" -n submariner-tenant -o json 2>/dev/null) ||
+       ! _stage_bundle=$(jq -er --arg c "submariner-bundle-${_mm_dash//./-}" "$_bundle_image" \
+         <<< "$_stage_snap_json" 2>/dev/null); then
+      echo "❌ Could not read the bundle image from stage snapshot $_stage_snapshot" >&2
+      exit 1
+    fi
+    if [ -n "$SNAPSHOT" ] && [ "$SNAPSHOT" != "$_stage_snapshot" ]; then
+      _given_bundle=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json 2>/dev/null | \
+        jq -er --arg c "submariner-bundle-${_mm_dash//./-}" "$_bundle_image" 2>/dev/null) || _given_bundle=""
+      if [ "$_given_bundle" != "$_stage_bundle" ]; then
+        echo "❌ Snapshot $SNAPSHOT does not match stage release $_stage_rel snapshot $_stage_snapshot" >&2
+        echo "   Pass a push snapshot with the staged bundle $_stage_bundle" >&2
+        exit 1
+      fi
+      echo "✓ Snapshot $SNAPSHOT has the staged bundle from $_stage_snapshot" >&2
+    elif [ "$(jq -r '.metadata.labels["pac.test.appstudio.openshift.io/event-type"] // empty' \
+        <<< "$_stage_snap_json")" != push ]; then
+      echo "❌ Stage snapshot $_stage_snapshot is not a push snapshot; FBC update-bundle needs one." >&2
+      echo "   Pass --snapshot <passing push snapshot with the staged bundle $_stage_bundle>." >&2
+      exit 1
+    else
+      SNAPSHOT="$_stage_snapshot"
+    fi
     echo "✓ Stage release pipeline succeeded: $_stage_rel" >&2
-  else
-    echo "⚠️  Could not verify stage pipeline from tracker (no releaseName recorded)." >&2
-    echo "   Confirm make apply + make watch succeeded for the stage release." >&2
   fi
 fi
+
+if [ -z "$SNAPSHOT" ]; then
+  echo "❌ Could not determine a stage snapshot. Pass --snapshot <reviewed component snapshot>." >&2
+  exit 1
+fi
+
+[ -n "${TRACKER:-}" ] && update_step "$VERSION" "fbcCatalogUpdate" "in_progress" '{}' "$TRACKER"
 
 _current_branch=$(git rev-parse --abbrev-ref HEAD)
 if [ "$_current_branch" != "main" ]; then
@@ -92,8 +141,7 @@ if ! git diff-index --quiet HEAD -- 2>/dev/null; then
   git status --short >&2
 fi
 
-MAKE_ARGS=(VERSION="$VERSION")
-[ -n "$SNAPSHOT" ] && MAKE_ARGS+=(SNAPSHOT="$SNAPSHOT")
+MAKE_ARGS=(VERSION="$VERSION" SNAPSHOT="$SNAPSHOT")
 [ -n "$REPLACE" ] && MAKE_ARGS+=(REPLACE="$REPLACE")
 echo "Running: make update-bundle ${MAKE_ARGS[*]}" >&2
 make update-bundle "${MAKE_ARGS[@]}"

@@ -248,6 +248,10 @@ class Onboarding(unittest.TestCase):
     def test_fbc_verifier_rejects_malformed_http_success_and_absent_snapshot(self):
         curl = self.root / "curl"
         curl.write_text("""#!/bin/bash
+case "${!#}" in
+  */commits/main) cat >/dev/null; printf '{"sha":"%040d"}\\n' 0; exit 0 ;;
+  */"commits?sha=$(printf '%040d' 0)&path="*) cat >/dev/null; printf '[{"sha":"%040d"}]\\n' 0; exit 0 ;;
+esac
 while [ "$#" -gt 0 ]; do
   case "$1" in -o) file=$2; shift 2 ;; *) shift ;; esac
 done
@@ -268,10 +272,13 @@ echo '{"items":[]}'
             os.environ,
             PATH=str(self.root) + ":" + os.environ["PATH"],
             FBC_OCP_VERSIONS="5-0",
+            FBC_EXPECTED_COMMIT="",
+            FBC_EXPECTED_SNAPSHOTS="",
+            GITHUB_TOKEN="fixture",
         )
         for mode, expected in [
             ("no", "malformed bundle content"),
-            ("yes", "has no snapshot"),
+            ("yes", "No snapshot for OCP 5-0 includes main's latest catalog change"),
         ]:
             result = subprocess.run(
                 [str(ROOT / "scripts/verify-fbc-release.sh"), "0.24.1"],
@@ -394,12 +401,11 @@ done
         old = 'submariner-fbc-4-19-old'; replacement = 'submariner-fbc-4-19-replacement'
         (self.root / 'snapshots.json').write_text(json.dumps({'items': [snapshot(old, 'push', '2026-10-01'),
                                                                        snapshot(replacement, 'manual', '2026-10-12')]}))
-        for override, expected in [({}, old), ({'4-19': replacement}, replacement)]:
-            result = subprocess.run(['bash', '-c', command], capture_output=True, text=True,
-                                    env=dict(os.environ, FIXTURE=str(self.root / 'snapshots.json'),
-                                             FBC_EXPECTED_SNAPSHOTS=json.dumps(override)))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(json.loads(result.stdout)['name'], expected)
+        result = subprocess.run(['bash', '-c', command], capture_output=True, text=True,
+                                env=dict(os.environ, FIXTURE=str(self.root / 'snapshots.json'),
+                                         FBC_EXPECTED_COMMIT='', FBC_EXPECTED_SNAPSHOTS=json.dumps({'4-19': replacement})))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['name'], replacement)
         # Exact selection still executes the real push-provenance gate. A manual
         # replacement must fail there rather than pass via the older push.
         guarded = script[script.index('# Optional FBC_EXPECTED_SNAPSHOTS'):script.index('  if [[ ! "$FBC_REVISION"')]
