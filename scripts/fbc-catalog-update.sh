@@ -5,8 +5,8 @@
 #
 # Thin wrapper around the FBC repo's make update-bundle + build-catalogs.
 # The FBC repo scripts handle all snapshot queries and template updates.
-# --snapshot / --replace are forwarded to `make update-bundle` for the explicit
-# snapshot and REPLACE scenarios; make ignores them when unset.
+# Pass the staged or explicit snapshot to `make update-bundle` and forward
+# --replace for the REPLACE scenario when set.
 set -euo pipefail
 
 # Resolve script location before any cd so lib paths work from any clone location
@@ -34,6 +34,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -z "$VERSION" ] && { usage; exit 1; }
+VERSION="${VERSION#v}"
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "❌ Expected X.Y.Z after removing the optional leading v, got '$VERSION'." >&2
+  exit 1
+fi
 
 # FBC_REPO_DEFAULT is the canonical path defined once in lib/jira-tracker.sh.
 FBC_REPO="${FBC_REPO:-$FBC_REPO_DEFAULT}"
@@ -51,33 +56,127 @@ fi
 TRACKER_LIB="${TRACKER_LIB:-$SCRIPT_DIR/lib/jira-tracker.sh}"
 # shellcheck source=/dev/null
 [ -f "$TRACKER_LIB" ] && source "$TRACKER_LIB" 2>/dev/null || true
-TRACKER=$(find_release_tracker "$VERSION" 2>/dev/null || true)
-[ -n "${TRACKER:-}" ] && update_step "$VERSION" "fbcCatalogUpdate" "in_progress" '{}' "$TRACKER"
-
+if ! TRACKER=$(find_release_tracker "$VERSION" 2>/dev/null); then
+  echo "❌ Could not look up release tracker for $VERSION." >&2
+  exit 1
+elif [ -z "$TRACKER" ] && [ -z "$SNAPSHOT" ]; then
+  echo "⚠️  No release tracker found for $VERSION." >&2
+fi
 cd "$FBC_REPO"
+
+get_push_snapshot() {
+  local json
+  if ! json=$(oc get snapshot "$1" -n submariner-tenant -o json) ||
+     ! jq -e '.metadata.labels["pac.test.appstudio.openshift.io/event-type"] == "push"' <<< "$json" >/dev/null; then
+    echo "❌ Cannot verify that snapshot $1 is a push snapshot." >&2
+    return 1
+  fi
+  printf '%s\n' "$json"
+}
 
 # Pre-flight: the stage release pipeline must be Succeeded before we run
 # make update-bundle. The bundle URL written by the stage release pipeline
 # is what update-bundle pulls from the registry; running it before the
 # pipeline succeeds produces a 'not found' error or picks up a stale image.
 if [ -n "${TRACKER:-}" ]; then
-  _stage_data=$(get_step "$VERSION" "componentStage" "$TRACKER" 2>/dev/null) || _stage_data=""
-  _stage_rel=$(printf '%s' "$_stage_data" | jq -r '.data.releaseName // empty' 2>/dev/null) || _stage_rel=""
-  if [ -n "$_stage_rel" ]; then
-    _stage_status=$(oc get release "$_stage_rel" -n submariner-tenant \
-      -o jsonpath='{.status.conditions[?(@.type=="Released")].status}' 2>/dev/null || true)
+  if ! _stage_data=$(get_step "$VERSION" "componentStage" "$TRACKER" 2>/dev/null) ||
+     ! _stage_rel=$(jq -r '.data.releaseName // empty' <<< "$_stage_data" 2>/dev/null); then
+    echo "❌ Could not read componentStage from tracker $TRACKER." >&2
+    exit 1
+  elif [ -z "$_stage_rel" ]; then
+    echo "⚠️  Could not verify stage pipeline from tracker (no releaseName recorded)." >&2
+    echo "   Confirm make apply + make watch succeeded for the stage release." >&2
+  else
+    _stage_prefix="submariner-${VERSION//./-}-stage-"
+    _stage_dir="$SCRIPT_DIR/../releases/${VERSION%.*}/stage"
+    _latest_yaml=""
+    if [ -d "$_stage_dir" ]; then
+      # Match create-component-release.sh's prod selection in the release management checkout.
+      _latest_yaml=$(find "$_stage_dir" -name "${_stage_prefix}*.yaml" -type f | sort | tail -n 1)
+    fi
+    _latest_file=${_latest_yaml##*/}
+    if [[ "$_stage_rel" != "$_stage_prefix"?* || "$_latest_file" != "$_stage_rel.yaml" ]]; then
+      echo "❌ Recorded stage release $_stage_rel does not match the local stage selection for $VERSION." >&2
+      if [ -n "$_latest_yaml" ]; then
+        echo "   Prod would use local stage release ${_latest_file%.yaml}." >&2
+      else
+        echo "   Prod found no stage YAML in $_stage_dir." >&2
+      fi
+      echo "   Update the checkout. If the tracker is stale, confirm the stage succeeded before re-recording it." >&2
+      echo "   scripts/autorelease.sh $VERSION --complete componentStage" >&2
+      exit 1
+    fi
+    _stage_release=$(oc get release "$_stage_rel" -n submariner-tenant -o json 2>/dev/null) || _stage_release=""
+    _stage_status=$(printf '%s' "$_stage_release" | \
+      jq -r '.status.conditions[]? | select(.type == "Released") | .status' 2>/dev/null || true)
     if [ "$_stage_status" != "True" ]; then
       echo "❌ Stage release pipeline not yet Succeeded (status: ${_stage_status:-unknown})" >&2
       echo "   Apply and watch the stage release first:" >&2
       echo "   make apply FILE=<stage-yaml>  &&  make watch NAME=$_stage_rel" >&2
       exit 1
     fi
+    # Use the approved stage snapshot so a newer passing build cannot change
+    # the bundle cataloged here while componentProd still ships the staged one.
+    _stage_snapshot=$(printf '%s' "$_stage_release" | jq -r '.spec.snapshot // empty' 2>/dev/null || true)
+    if [ -z "$_stage_snapshot" ]; then
+      echo "❌ Could not read spec.snapshot from stage release $_stage_rel" >&2
+      exit 1
+    fi
+    if ! STAGE_NAME="$_stage_rel" STAGE_SNAPSHOT="$_stage_snapshot" yq -e \
+        '(.metadata.name == strenv(STAGE_NAME)) and (.spec.snapshot == strenv(STAGE_SNAPSHOT))' "$_latest_yaml" >/dev/null; then
+      echo "❌ $_latest_yaml must name release $_stage_rel and snapshot $_stage_snapshot. Update the checkout." >&2
+      exit 1
+    fi
+    # The catalog depends only on the bundle image, and FBC update-bundle accepts
+    # only push snapshots, so a stage built from a /retest snapshot is cataloged
+    # from a push snapshot with the same bundle.
+    _mm_dash="${VERSION%.*}"
+    _bundle_image='[.spec.components[] | select(.name == $c)] | select(length == 1) |
+      .[0].containerImage | strings | select(test("@sha256:[a-f0-9]{64}$")) | sub(":[^/:@]+@"; "@")'
+    if ! _stage_snap_json=$(oc get snapshot "$_stage_snapshot" -n submariner-tenant -o json 2>/dev/null); then
+      echo "❌ Could not read stage snapshot $_stage_snapshot. Check cluster access and retry." >&2
+      echo "   If the snapshot was garbage-collected, re-stage the release and confirm it succeeded." >&2
+      echo "   To re-record the confirmed stage, run scripts/autorelease.sh $VERSION --complete componentStage" >&2
+      exit 1
+    fi
+    if ! _stage_bundle=$(jq -er --arg c "submariner-bundle-${_mm_dash//./-}" "$_bundle_image" \
+      <<< "$_stage_snap_json" 2>/dev/null); then
+      echo "❌ Could not read the bundle image from stage snapshot $_stage_snapshot" >&2
+      exit 1
+    fi
+    _retry_command="scripts/fbc-catalog-update.sh $VERSION --snapshot <push snapshot>${REPLACE:+ --replace $REPLACE}"
+    if [ -n "$SNAPSHOT" ] && [ "$SNAPSHOT" != "$_stage_snapshot" ]; then
+      _given_snap_json=$(get_push_snapshot "$SNAPSHOT")
+      _given_bundle=$(jq -er --arg c "submariner-bundle-${_mm_dash//./-}" "$_bundle_image" <<< "$_given_snap_json" 2>/dev/null) || _given_bundle=""
+      if [ "$_given_bundle" != "$_stage_bundle" ]; then
+        echo "❌ Snapshot $SNAPSHOT does not match stage release $_stage_rel snapshot $_stage_snapshot" >&2
+        echo "   Pass a push snapshot with the staged bundle $_stage_bundle" >&2
+        exit 1
+      fi
+      echo "✓ Snapshot $SNAPSHOT has the staged bundle from $_stage_snapshot" >&2
+    elif [ "$(jq -r '.metadata.labels["pac.test.appstudio.openshift.io/event-type"] // empty' \
+        <<< "$_stage_snap_json")" != push ]; then
+      echo "❌ Stage snapshot $_stage_snapshot is not a push snapshot; FBC update-bundle needs one." >&2
+      echo "   Use a passing push snapshot with the staged bundle $_stage_bundle." >&2
+      echo "   $_retry_command" >&2
+      echo "   Once the reviewed catalog update is merged and the FBC rebuild succeeds, record the step." >&2
+      echo "   scripts/autorelease.sh $VERSION --complete fbcCatalogUpdate" >&2
+      exit 1
+    else
+      SNAPSHOT="$_stage_snapshot"
+    fi
     echo "✓ Stage release pipeline succeeded: $_stage_rel" >&2
-  else
-    echo "⚠️  Could not verify stage pipeline from tracker (no releaseName recorded)." >&2
-    echo "   Confirm make apply + make watch succeeded for the stage release." >&2
   fi
 fi
+
+if [ -z "$SNAPSHOT" ]; then
+  echo "❌ Could not determine a stage snapshot. Pass --snapshot <reviewed component snapshot>." >&2
+  exit 1
+elif [ -z "$TRACKER" ] || [ -z "$_stage_rel" ]; then
+  get_push_snapshot "$SNAPSHOT" >/dev/null
+fi
+
+[ -n "${TRACKER:-}" ] && update_step "$VERSION" "fbcCatalogUpdate" "in_progress" '{}' "$TRACKER"
 
 _current_branch=$(git rev-parse --abbrev-ref HEAD)
 if [ "$_current_branch" != "main" ]; then
@@ -92,11 +191,17 @@ if ! git diff-index --quiet HEAD -- 2>/dev/null; then
   git status --short >&2
 fi
 
-MAKE_ARGS=(VERSION="$VERSION")
-[ -n "$SNAPSHOT" ] && MAKE_ARGS+=(SNAPSHOT="$SNAPSHOT")
+MAKE_ARGS=(VERSION="$VERSION" SNAPSHOT="$SNAPSHOT")
 [ -n "$REPLACE" ] && MAKE_ARGS+=(REPLACE="$REPLACE")
 echo "Running: make update-bundle ${MAKE_ARGS[*]}" >&2
-make update-bundle "${MAKE_ARGS[@]}"
+make update-bundle "${MAKE_ARGS[@]}" || {
+  rc=$?
+  if [ -n "$TRACKER" ] && [ -n "$_stage_rel" ]; then
+    echo "   If the snapshot was rejected, pass another passing push snapshot with the staged bundle $_stage_bundle." >&2
+    echo "   $_retry_command" >&2
+  fi
+  exit "$rc"
+}
 
 echo "" >&2
 echo "Running: make build-catalogs" >&2

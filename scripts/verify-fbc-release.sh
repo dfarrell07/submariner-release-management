@@ -2,6 +2,7 @@
 # Verify FBC release readiness (combined snapshot + component SHA verification)
 #
 # Usage: verify-fbc-release.sh <version>
+# Set FBC_EXPECTED_COMMIT to a reviewed merged SHA to override automatic build-input freshness checks.
 #
 # Arguments:
 #   version: Submariner version (e.g., 0.22.1 or 0.22)
@@ -79,6 +80,13 @@ source "$SCRIPT_DIR/lib/fbc-snapshot.sh"
 
 echo "Step 1: Verifying GitHub catalog consistency..." >&2
 
+# Pin the catalog contents and path history to the same main commit.
+CATALOG_REF="${FBC_EXPECTED_COMMIT:-}"
+if [ -z "$CATALOG_REF" ] && ! CATALOG_REF=$(fbc_main_commit); then
+  echo "ERROR: Cannot resolve FBC main. Retry with GitHub access, or set FBC_EXPECTED_COMMIT to a reviewed merged commit." >&2
+  exit 1
+fi
+
 declare -A BUNDLE_SHAS
 declare -a APPLICABLE_VERSIONS=()
 SKIPPED=0
@@ -86,7 +94,7 @@ SKIPPED=0
 # Check the requested active scope. Retired catalogs are not release targets.
 # Only a confirmed 404 means the bundle is not applicable to this catalog.
 for VERSION in $FBC_OCP_VERSIONS; do
-  CATALOG_URL="https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/${FBC_EXPECTED_COMMIT:-main}/catalog-${VERSION}/bundles/bundle-v${FULL_VERSION}.yaml"
+  CATALOG_URL="https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/${CATALOG_REF}/catalog-${VERSION}/bundles/bundle-v${FULL_VERSION}.yaml"
 
   # Fetch bundle by HTTP status, not curl's -f exit code: -f collapses 404
   # (bundle legitimately absent for this OCP version → skip) and 429/5xx
@@ -187,18 +195,18 @@ declare -A SNAPSHOTS
 declare -A CATALOG_IMAGES
 declare -A EVENT_TYPES
 
-declare -a RELEASABLE_VERSIONS=()
+declare -a RELEASABLE_VERSIONS=() BUILD_INPUT_COMMITS=()
 SKIPPED_SNAPSHOTS=0
 
 for VERSION in "${APPLICABLE_VERSIONS[@]}"; do
-  # Filter for this version, prefer push/incoming events (releasable), fall back to latest
   SNAPSHOT_DATA=""
   EXPECTED_SNAPSHOT=$(jq -r --arg ocp "$VERSION" '.[$ocp] // ""' <<< "$FBC_EXPECTED_SNAPSHOTS")
-  SNAPSHOT_DATA=$(echo "$ALL_SNAPSHOTS" | jq -r --arg expected "$EXPECTED_SNAPSHOT" \
+  SNAPSHOT_CANDIDATES=$(echo "$ALL_SNAPSHOTS" | jq -r --arg expected "$EXPECTED_SNAPSHOT" \
     ".items[] | select(.metadata.name | startswith(\"submariner-fbc-${VERSION}-\")) |
     select(.spec.application == \"submariner-fbc-${VERSION}\" and (.spec.components | length) == 1 and .spec.components[0].name == \"submariner-fbc-${VERSION}\") |
     select(\"${FBC_EXPECTED_COMMIT:-}\" == \"\" or .spec.components[0].source.git.revision == \"${FBC_EXPECTED_COMMIT:-}\") |
     select(\$expected == \"\" or .metadata.name == \$expected) |
+    select(\$expected != \"\" or (.metadata.labels | has(\"submariner.io/manual-assemble\") | not)) |
     select(.metadata.creationTimestamp != null) |
     {name: .metadata.name,
      revision: .spec.components[0].source.git.revision,
@@ -208,9 +216,66 @@ for VERSION in "${APPLICABLE_VERSIONS[@]}"; do
      test_snapshot: {metadata: {annotations: .metadata.annotations}, status: .status},
      image: .spec.components[0].containerImage,
      timestamp: .metadata.creationTimestamp} |
-    @json" | jq -s 'sort_by(.timestamp) |
-    (map(select(.event == "push" or .event == "incoming" or .event == "retest-all-comment")) | last) //
-    last')
+    @json" | jq -s 'sort_by(.timestamp)')
+
+  if [ -z "${FBC_EXPECTED_COMMIT:-}" ] && [ -z "$EXPECTED_SNAPSHOT" ]; then
+    # Push pipelines run on path changes and can finish out of order. Require the
+    # latest main revision of every build input before trusting snapshot recency.
+    LOOKUP_ERROR="ERROR: Cannot read the latest FBC catalog commits for OCP $VERSION. Retry with GitHub access, or set FBC_EXPECTED_COMMIT to a reviewed merged commit."
+    if ! fbc_latest_build_input_commits "$VERSION" BUILD_INPUT_COMMITS "$CATALOG_REF"; then
+      echo "$LOOKUP_ERROR" >&2
+      exit 1
+    fi
+    if [ "${#BUILD_INPUT_COMMITS[@]}" -eq 0 ]; then
+      echo "ERROR: No FBC build input commits found for catalog-$VERSION at main commit $CATALOG_REF." >&2
+      exit 1
+    fi
+  fi
+
+  if [ -z "$EXPECTED_SNAPSHOT" ]; then
+    MISSING_COMMIT=""
+    while IFS= read -r CANDIDATE; do
+      if ! jq -c '.test_snapshot' <<< "$CANDIDATE" | fbc_tests_passed "$VERSION"; then
+        continue
+      fi
+      CANDIDATE_REVISION=$(jq -r '.revision' <<< "$CANDIDATE")
+      for INPUT_COMMIT in ${BUILD_INPUT_COMMITS[@]+"${BUILD_INPUT_COMMITS[@]}"}; do
+        [ "$CANDIDATE_REVISION" = "$INPUT_COMMIT" ] && continue
+        COMPARE_RC=0
+        fbc_revision_contains_commit "$CANDIDATE_REVISION" "$INPUT_COMMIT" || COMPARE_RC=$?
+        case "$COMPARE_RC" in
+          1) MISSING_COMMIT="${MISSING_COMMIT:-$INPUT_COMMIT}"; continue 2 ;;
+          2) echo "$LOOKUP_ERROR" >&2; exit 1 ;;
+        esac
+      done
+      # A build can contain all inputs yet come from a side branch or a later main.
+      if [ "$CANDIDATE_REVISION" != "$CATALOG_REF" ]; then
+        COMPARE_RC=0
+        fbc_revision_contains_commit "$CATALOG_REF" "$CANDIDATE_REVISION" || COMPARE_RC=$?
+        case "$COMPARE_RC" in
+          1) continue ;;
+          2) echo "$LOOKUP_ERROR" >&2; exit 1 ;;
+        esac
+      fi
+      SNAPSHOT_DATA="$CANDIDATE"
+      break
+    done < <(jq -c --arg pipeline "submariner-fbc-${VERSION}-on-push" '
+      reverse[] | select(.event == "push" or .event == "incoming" or .event == "retest-all-comment") |
+      select(.pipeline == $pipeline and (.revision | strings | test("\\A[a-f0-9]{40}\\z"))) |
+      select(.source_url == "https://github.com/stolostron/submariner-operator-fbc" or
+             .source_url == "https://github.com/stolostron/submariner-operator-fbc.git")
+    ' <<< "$SNAPSHOT_CANDIDATES")
+    if [ -z "$SNAPSHOT_DATA" ] && [ -z "${FBC_EXPECTED_COMMIT:-}" ]; then
+      echo "ERROR: No passing push-pipeline snapshot for OCP $VERSION includes main's latest catalog change (${MISSING_COMMIT:-${BUILD_INPUT_COMMITS[0]:-unknown}}). Check the push build and its tests for unfinished or failed runs, or set FBC_EXPECTED_COMMIT to a reviewed merged commit." >&2
+      exit 1
+    fi
+  fi
+  if [ -z "$SNAPSHOT_DATA" ]; then
+    # Validate an exact name, or report the original reason no build at the pinned commit qualifies.
+    SNAPSHOT_DATA=$(jq '
+      (map(select(.event == "push" or .event == "incoming" or .event == "retest-all-comment")) | last) //
+      last' <<< "$SNAPSHOT_CANDIDATES")
+  fi
 
   if [ -z "$SNAPSHOT_DATA" ] || [ "$SNAPSHOT_DATA" = "null" ]; then
     echo "ERROR: Active catalog ${VERSION} contains the bundle but has no snapshot" >&2
@@ -230,8 +295,13 @@ for VERSION in "${APPLICABLE_VERSIONS[@]}"; do
   if [ -n "${FBC_EXPECTED_COMMIT:-}" ] && [ "$FBC_REVISION" != "$FBC_EXPECTED_COMMIT" ]; then
     echo "ERROR: Snapshot $VERSION is not from expected commit $FBC_EXPECTED_COMMIT" >&2; exit 1
   fi
-  if ! fbc_revision_on_main "$FBC_REVISION"; then
+  # Automatic selection already checked ancestry against the resolved main SHA.
+  if [ -n "${FBC_EXPECTED_COMMIT:-}" ] && ! fbc_revision_on_main "$FBC_REVISION"; then
     echo "ERROR: Cannot establish that snapshot $VERSION revision is merged on main" >&2
+    exit 1
+  elif [ -n "$EXPECTED_SNAPSHOT" ] && [ "$FBC_REVISION" != "$CATALOG_REF" ] &&
+      ! fbc_revision_contains_commit "$CATALOG_REF" "$FBC_REVISION"; then
+    echo "ERROR: Cannot establish that snapshot $VERSION revision is included in catalog ref $CATALOG_REF" >&2
     exit 1
   fi
 
@@ -396,7 +466,7 @@ BUNDLE_IMAGE=$(grep "^image:" "$TMPDIR/catalog-${REPRESENTATIVE_VERSION}.yaml" |
 
 if [ -z "$BUNDLE_IMAGE" ]; then
   echo "❌ ERROR: Failed to fetch bundle image URL from FBC catalog" >&2
-  echo "URL: https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/${FBC_EXPECTED_COMMIT:-main}/catalog-${REPRESENTATIVE_VERSION}/bundles/bundle-v${FULL_VERSION}.yaml" >&2
+  echo "URL: https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/${CATALOG_REF}/catalog-${REPRESENTATIVE_VERSION}/bundles/bundle-v${FULL_VERSION}.yaml" >&2
   exit 1
 fi
 
@@ -417,7 +487,7 @@ SOURCE_COMMIT=$(skopeo inspect "docker://${BUNDLE_IMAGE}" 2>/dev/null | jq -r '.
 if [ -z "$SOURCE_COMMIT" ] || [ "$SOURCE_COMMIT" = "null" ]; then
   # Fallback: try quay.io workspace URL from template
   echo "  ⚠ Bundle not found at ${BUNDLE_IMAGE%%@*}, trying quay.io workspace..." >&2
-  BUNDLE_IMAGE_QUAY=$(curl -sf "https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/${FBC_EXPECTED_COMMIT:-main}/catalog-template.yaml" | grep -A1 "name: submariner.v${FULL_VERSION}" | grep "image:" | awk '{print $2}' || true)
+  BUNDLE_IMAGE_QUAY=$(curl -sf "https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/${CATALOG_REF}/catalog-template.yaml" | grep -A1 "name: submariner.v${FULL_VERSION}" | grep "image:" | awk '{print $2}' || true)
 
   if [ -n "$BUNDLE_IMAGE_QUAY" ]; then
     SOURCE_COMMIT=$(skopeo inspect "docker://${BUNDLE_IMAGE_QUAY}" 2>/dev/null | jq -r '.Labels."org.opencontainers.image.revision"' || true)
@@ -458,7 +528,7 @@ echo "  ✓ Fetched operator CSV from commit ${SOURCE_COMMIT:0:7}" >&2
 FBC_BUNDLE=$(cat "$TMPDIR/catalog-${REPRESENTATIVE_VERSION}.yaml")
 if [ -z "$FBC_BUNDLE" ]; then
   echo "❌ ERROR: Failed to fetch FBC bundle from GitHub" >&2
-  echo "URL: https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/${FBC_EXPECTED_COMMIT:-main}/catalog-${REPRESENTATIVE_VERSION}/bundles/bundle-v${FULL_VERSION}.yaml" >&2
+  echo "URL: https://raw.githubusercontent.com/stolostron/submariner-operator-fbc/${CATALOG_REF}/catalog-${REPRESENTATIVE_VERSION}/bundles/bundle-v${FULL_VERSION}.yaml" >&2
   exit 1
 fi
 
