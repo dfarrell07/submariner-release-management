@@ -133,6 +133,96 @@ fi
 unset -f oc gh
 
 echo ""
+echo "=== find_snapshot Rebuilt Operand Tests ==="
+
+assert_snapshot_pins() {  # <desc> <scenario> <want-rc> <output> [allow] [snapshot]
+  local rc=0 out scenario="$2"
+  out=$(
+    # shellcheck disable=SC2034  # consumed by find_snapshot
+    SNAPSHOT_ARG="${6-submariner-0-25-old}" ALLOW_REBUILT_OPERANDS="${5:-}"
+    oc() {
+      local args="$*" pair component digest image
+      if [[ "$args" == *"-o name"* ]]; then
+        # Reject a selector change that would admit pull-request snapshots.
+        [[ "$args" == *"-l pac.test.appstudio.openshift.io/event-type in (push,retest-all-comment,incoming)"* ]] || return 1
+        [ "$scenario" != list-error ] || return 1
+        [ "$scenario" != no-snapshots ] || return 0
+        printf 'snapshot.appstudio.redhat.com/submariner-0-25-%s\n' old new failed
+      elif [[ "$args" == *"AppStudioTestSucceeded"* ]]; then
+        [ "$scenario" != status-error ] || return 1
+        if [ "$3" = submariner-0-25-failed ] || [ "$scenario" = fallback ]; then
+          echo "False"
+        else
+          echo "True"
+        fi
+      elif [[ "$args" == *"creationTimestamp"* ]]; then
+        echo "2026-01-01T03:00:00Z"
+      elif [[ "$args" == *"-o json"* ]]; then
+        [ "$scenario" != json-error ] || return 1
+        [ "$scenario" != latest-json-error ] || [ "$3" != submariner-0-25-new ] || return 1
+        if [ "$scenario" = invalid-json ]; then echo invalid; return; fi
+        for pair in "${COMPONENT_MAP[@]}" submariner-bundle:bundle subctl:subctl; do
+          component="${pair%%:*}"
+          [ "$scenario" != missing-operand ] || [ "$component" != nettest ] || continue
+          digest=aaaaaaaa
+          image="quay.io/old/$component"
+          if [ "$3" != submariner-0-25-old ]; then
+            image="quay.io/new/$component"  # Compare digests, not repository names.
+            if [ "$scenario" = "$component" ] || [ "$scenario" = multiple ] || \
+               [ "$scenario" = fallback ]; then digest=bbbbbbbb; fi
+          fi
+          jq -cn --arg name "$component-0-25" --arg image "$image@sha256:$digest" \
+            '{name: $name, containerImage: $image}'
+        done | jq -s '{spec: {components: .}}'
+      else
+        return 1
+      fi
+    }
+    gh() { return 1; }
+    find_snapshot 2>&1 || exit $?
+    echo "Selected: $SNAPSHOT"
+  ) || rc=$?
+  if [ "$rc" = "$3" ] && [[ "$out" == *"$4"* ]]; then
+    echo "  ✓ $1"; PASS=$((PASS + 1))
+  else
+    echo "  ✗ $1 (got rc $rc, want $3; expected '$4'; got: '$out')"; FAIL=$((FAIL + 1))
+  fi
+}
+
+# Every pinned operand matters, including the operator and nettest. The bundle
+# and subctl are present in snapshots but are not pinned via COMPONENT_MAP.
+for pair in "${COMPONENT_MAP[@]}"; do
+  scenario="${pair%%:*}"
+  assert_snapshot_pins "rebuilt $scenario stops explicit pins" "$scenario" 1 "$scenario-0-25"
+done
+scenario=multiple
+assert_snapshot_pins "error lists all rebuilt operands" "$scenario" 1 \
+  "submariner-operator-0-25 submariner-gateway-0-25 submariner-route-agent-0-25 submariner-globalnet-0-25 lighthouse-agent-0-25 lighthouse-coredns-0-25 nettest-0-25"
+assert_snapshot_pins "error explains the staging failure" "$scenario" 1 "cannot be staged without manual assembly"
+assert_snapshot_pins "rebuilt operands require explicit true" "$scenario" 1 "ALLOW_REBUILT_OPERANDS=true" false
+assert_snapshot_pins "explicit override warns about rebuilt operands" "$scenario" 0 "WARNING:" true
+scenario=unchanged
+assert_snapshot_pins "unchanged digests allow older snapshot" "$scenario" 0 "Selected: submariner-0-25-old"
+scenario=submariner-bundle
+assert_snapshot_pins "bundle rebuild alone is allowed" "$scenario" 0 "Selected: submariner-0-25-old"
+scenario=subctl
+assert_snapshot_pins "subctl rebuild alone is allowed" "$scenario" 0 "Selected: submariner-0-25-old"
+scenario=json-error
+assert_snapshot_pins "newest eligible snapshot needs no comparison" "$scenario" 0 \
+  "Selected: submariner-0-25-new" "" submariner-0-25-new
+scenario=multiple
+assert_snapshot_pins "default still chooses newest passing snapshot" "$scenario" 0 \
+  "Selected: submariner-0-25-new" "" ""
+scenario=fallback
+assert_snapshot_pins "comparison uses default fallback when no tests pass" "$scenario" 1 "nettest-0-25"
+assert_snapshot_pins "default still falls back when no tests pass" "$scenario" 0 \
+  "Selected: submariner-0-25-failed" "" ""
+for scenario in no-snapshots list-error status-error json-error latest-json-error missing-operand invalid-json; do
+  assert_snapshot_pins "$scenario stops unverifiable pins" "$scenario" 1 "Could not compare operand digests"
+  assert_snapshot_pins "$scenario override warns and continues" "$scenario" 0 "WARNING:" true
+done
+
+echo ""
 echo "=== check_component_versions Tests ==="
 
 assert_gate() {  # <desc> <dockerfile version> <want-rc> [allow] [oc rc]

@@ -13,6 +13,8 @@
 #   - Stops if v<target> is not on all five component repos, unless
 #     ALLOW_PRE_TAG_CANDIDATE=true is set (warns)
 #   - Queries Konflux for latest passing snapshot (or uses --snapshot arg)
+#   - Stops if --snapshot pins rebuilt operands or cannot be compared, unless
+#     ALLOW_REBUILT_OPERANDS=true is set (warns)
 #   - Extracts 7 component SHAs (8 total with metrics-proxy duplicate)
 #   - Updates config/manager/patches/related-images.deployment.config.yaml
 #   - Runs make bundle to regenerate manifests
@@ -314,6 +316,101 @@ _check_stale_snapshot() {
   fi
 }
 
+# Shared by automatic selection and the --snapshot operand check so both use
+# the same event types, passing-test preference, recent window, and fallback.
+# Prints only the selected name to stdout; returns non-zero on an unreadable list
+# or status so an oc failure cannot silently select an older snapshot.
+_select_latest_snapshot() {
+  # Get snapshot names only (avoids JSON corruption with large result sets)
+  local SNAPSHOT_NAMES
+  SNAPSHOT_NAMES=$(oc get snapshots -n submariner-tenant \
+    -l 'pac.test.appstudio.openshift.io/event-type in (push,retest-all-comment,incoming)' \
+    --sort-by=.metadata.creationTimestamp -o name) || {
+    echo "ERROR: Could not query snapshots for version ${VERSION_DOT}" >&2
+    return 1
+  }
+  # A no-match grep is not an oc error; report the empty version-specific list.
+  SNAPSHOT_NAMES=$(grep "^snapshot.appstudio.redhat.com/submariner-${VERSION_DASH}" <<< "$SNAPSHOT_NAMES" || true)
+  if [ -z "$SNAPSHOT_NAMES" ]; then
+    echo "ERROR: No snapshots found for version ${VERSION_DOT}" >&2
+    return 1
+  fi
+
+  # Try finding passing snapshot (check recent 20)
+  local SNAPSHOT="" SNAP_NAME SNAP STATUS
+  for SNAP_NAME in $(echo "$SNAPSHOT_NAMES" | tail -20); do
+    SNAP="${SNAP_NAME#snapshot.appstudio.redhat.com/}"
+    STATUS=$(oc get snapshot "$SNAP" -n submariner-tenant \
+      -o jsonpath='{.status.conditions[?(@.type=="AppStudioTestSucceeded")].status}' 2>/dev/null) || {
+      echo "ERROR: Could not read snapshot status: $SNAP" >&2
+      return 1
+    }
+    if [ "$STATUS" = "True" ]; then
+      SNAPSHOT="$SNAP"
+    fi
+  done
+
+  if [ -z "$SNAPSHOT" ]; then
+    echo "WARNING: No passing snapshot found - using latest push snapshot..." >&2
+    SNAP_NAME=$(echo "$SNAPSHOT_NAMES" | tail -1)
+    SNAPSHOT="${SNAP_NAME#snapshot.appstudio.redhat.com/}"
+    echo "  ⚠️  WARNING: this snapshot's tests did NOT pass (no passing snapshot was found)." >&2
+    echo "     Verify its test/EC status in the Konflux UI before pushing the bundle." >&2
+    echo "     Failing tests are expected only during initial new-version setup —" >&2
+    echo "     during a normal Z-stream update they may signal a real regression." >&2
+  fi
+  echo "$SNAPSHOT"
+}
+
+# Konflux pairs a rebuilt bundle with the latest operands. Pinning older builds
+# leaves no matching snapshot to stage, even after the bundle SHA-bump PR merges.
+check_snapshot_operands() {
+  local latest_snapshot snapshot_json latest_json rc=0
+  latest_snapshot=$(_select_latest_snapshot) || rc=2
+  if [ "$rc" -eq 0 ] && [ "$latest_snapshot" = "$SNAPSHOT" ]; then
+    return 0
+  fi
+  if [ "$rc" -eq 0 ]; then
+    snapshot_json=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o json) && \
+      latest_json=$(oc get snapshot "$latest_snapshot" -n submariner-tenant -o json) || rc=2
+  fi
+
+  local pair component pinned_digest latest_digest rebuilt=()
+  if [ "$rc" -eq 0 ]; then
+    for pair in "${COMPONENT_MAP[@]}"; do
+      component="${pair%%:*}-${VERSION_DASH}"
+      pinned_digest=$(jq -r --arg name "$component" \
+        '.spec.components[] | select(.name == $name) | .containerImage' \
+        <<< "$snapshot_json" 2>/dev/null | grep -oE 'sha256:[a-f0-9]+' || true)
+      latest_digest=$(jq -r --arg name "$component" \
+        '.spec.components[] | select(.name == $name) | .containerImage' \
+        <<< "$latest_json" 2>/dev/null | grep -oE 'sha256:[a-f0-9]+' || true)
+      if [ -z "$pinned_digest" ] || [ -z "$latest_digest" ]; then
+        rc=2
+        break
+      fi
+      [ "$pinned_digest" = "$latest_digest" ] || rebuilt+=("$component")
+    done
+  fi
+
+  local reason advice
+  if [ "$rc" -ne 0 ]; then
+    reason="Could not compare operand digests for snapshot $SNAPSHOT with the latest eligible snapshot"
+    advice="Restore cluster access and retry with a readable snapshot, or continue unverified."
+  elif [ "${#rebuilt[@]}" -gt 0 ]; then
+    reason="Operands rebuilt since snapshot $SNAPSHOT (latest eligible: $latest_snapshot): ${rebuilt[*]}"
+    advice="The bundle's own snapshot will not match these pins, so it cannot be staged without manual assembly. Retry without --snapshot to use current operands."
+  else
+    return 0
+  fi
+  [ "${ALLOW_REBUILT_OPERANDS:-}" = true ] || \
+    die "$reason" "$advice
+Set ALLOW_REBUILT_OPERANDS=true only to deliberately override this check."
+  echo "⚠️  WARNING: $reason" >&2
+  echo "   $advice" >&2
+  echo "   Continuing because ALLOW_REBUILT_OPERANDS=true." >&2
+}
+
 find_snapshot() {
   echo "Querying Konflux snapshots..."
 
@@ -331,39 +428,9 @@ find_snapshot() {
     # Stale guard applies on the --snapshot path too: an operator may pass a
     # pre-tag snapshot name explicitly (e.g., in conductor-driven automation).
     _check_stale_snapshot "$SNAPSHOT" "$CREATION_TIME"
+    check_snapshot_operands
   else
-    # Get snapshot names only (avoids JSON corruption with large result sets)
-    local SNAPSHOT_NAMES
-    # `|| true`: a no-match grep exits non-zero, which (with pipefail) would abort
-    # the whole script before the friendly "No snapshots found" die below.
-    SNAPSHOT_NAMES=$(oc get snapshots -n submariner-tenant \
-      -l 'pac.test.appstudio.openshift.io/event-type in (push,retest-all-comment,incoming)' \
-      --sort-by=.metadata.creationTimestamp -o name | \
-      grep "^snapshot.appstudio.redhat.com/submariner-${VERSION_DASH}" || true)
-
-    if [ -z "$SNAPSHOT_NAMES" ]; then
-      die "No snapshots found for version ${VERSION_DOT}"
-    fi
-
-    # Try finding passing snapshot (check recent 20)
-    SNAPSHOT=""
-    local SNAP_NAME SNAP STATUS
-    for SNAP_NAME in $(echo "$SNAPSHOT_NAMES" | tail -20); do
-      SNAP="${SNAP_NAME#snapshot.appstudio.redhat.com/}"
-      STATUS=$(oc get snapshot "$SNAP" -n submariner-tenant \
-        -o jsonpath='{.status.conditions[?(@.type=="AppStudioTestSucceeded")].status}' 2>/dev/null)
-      if [ "$STATUS" = "True" ]; then
-        SNAPSHOT="$SNAP"
-      fi
-    done
-
-    local FALLBACK=false
-    if [ -z "$SNAPSHOT" ]; then
-      echo "WARNING: No passing snapshot found - using latest push snapshot..."
-      SNAP_NAME=$(echo "$SNAPSHOT_NAMES" | tail -1)
-      SNAPSHOT="${SNAP_NAME#snapshot.appstudio.redhat.com/}"
-      FALLBACK=true
-    fi
+    SNAPSHOT=$(_select_latest_snapshot) || die "Could not select a snapshot for version ${VERSION_DOT}"
 
     local CREATION_TIME
     CREATION_TIME=$(oc get snapshot "$SNAPSHOT" -n submariner-tenant -o jsonpath='{.metadata.creationTimestamp}' 2>/dev/null || true)
@@ -374,13 +441,6 @@ find_snapshot() {
     # GitHub tag push triggers Konflux rebuilds (typically 30-90 min later).
     # Warn-only: operator may run before rebuild completes, or gh auth may be absent.
     _check_stale_snapshot "$SNAPSHOT" "$CREATION_TIME"
-
-    [ "$FALLBACK" = true ] && {
-      echo "  ⚠️  WARNING: this snapshot's tests did NOT pass (no passing snapshot was found)."
-      echo "     Verify its test/EC status in the Konflux UI before pushing the bundle."
-      echo "     Failing tests are expected only during initial new-version setup —"
-      echo "     during a normal Z-stream update they may signal a real regression."
-    }
   fi
 
   echo ""

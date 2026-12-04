@@ -39,6 +39,12 @@ the user explicitly asks for a pre-tag candidate. It isn't needed once the tag e
 if the script stops for a missing tag, report that and stop. The override warns. A failed GitHub
 check always stops: retry it.
 
+**Explicit snapshot:** `--snapshot` compares the seven pinned operand digests with the snapshot
+automatic selection would use. Rebuilt operands stop the update: Konflux pairs the rebuilt bundle
+with current operands, so its snapshot will not match older pins and cannot be staged without
+manual assembly. An unreadable comparison also stops. `ALLOW_REBUILT_OPERANDS=true` deliberately
+overrides either stop and warns; prefer retrying without `--snapshot` to use current operands.
+
 ## Inputs and execution
 
 The version is optional and may be `X.Y` or `X.Y.Z`. The optional snapshot form
