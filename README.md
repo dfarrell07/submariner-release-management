@@ -60,6 +60,7 @@ make apply FILE=releases/0.20/stage/submariner-0-20-2-stage-20250930-01.yaml
 make watch NAME=submariner-0-20-2-stage-20250930-01
 
 # Add release notes to stage release (requires acli authentication)
+# Collecting unpublished CVE trackers requires cluster access to read the stage snapshot and registry access via skopeo to inspect its component images.
 make add-release-notes VERSION=0.22.1                          # Auto-find latest stage YAML
 make add-release-notes VERSION=0.22.1 STAGE_YAML=...           # Use specific YAML
 make review-release-notes VERSION=0.22.1                       # Prepare active-agent review bundles

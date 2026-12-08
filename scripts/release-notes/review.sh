@@ -43,7 +43,7 @@ write_result() {
   mv "$temporary" "$result_file"
 }
 
-prepare_reviews() {
+prepare_reviews() (
   local version="" stage_yaml_arg=""
 
   while [[ $# -gt 0 ]]; do
@@ -93,6 +93,7 @@ prepare_reviews() {
   echo "Stage YAML: $stage_yaml"
 
   local review_data data_version data_stage data_stage_absolute
+  local legacy_cve_keys='[]'
   review_data=${RELEASE_NOTES_DATA:-/tmp/release-notes-${VERSION}-data.json}
   data_version=""
   data_stage=""
@@ -104,10 +105,20 @@ prepare_reviews() {
       data_stage_absolute=$(absolute_path "$data_stage")
     fi
   fi
-  if [[ "$data_version" != "$VERSION" || "$data_stage_absolute" != "$stage_yaml" ]]; then
-    echo "Data file missing or does not match $VERSION and $stage_yaml; re-collecting..."
+  # Older collection data omitted trackers that failed image eligibility.
+  if [[ "$data_version" != "$VERSION" || "$data_stage_absolute" != "$stage_yaml" ]] ||
+    ! jq -e 'has("excluded_cve_issues")' "$review_data" >/dev/null; then
+    if [[ "$data_version" == "$VERSION" && "$data_stage_absolute" == "$stage_yaml" ]]; then
+      legacy_cve_keys=$(jq -c '[.cve_issues | arrays | .[] | .issue_key? | strings |
+        select(test("^[A-Z][A-Z0-9]+-[0-9]+\\z"))] | unique' "$review_data") ||
+        : # A damaged cache is re-collected below; keep any keys jq read before failing.
+      legacy_cve_keys=${legacy_cve_keys:-[]}
+    fi
+    echo "Collecting CVE issue keys for $VERSION and $stage_yaml..."
+    review_data=$(mktemp "${TMPDIR:-/tmp}/release-notes-review-data.XXXXXX")
+    trap 'rm -f -- "$review_data"' EXIT
     if ! RELEASE_NOTES_DATA="$review_data" \
-      "$SCRIPT_DIR/collect.sh" "$VERSION" --stage-yaml "$stage_yaml" >/dev/null; then
+      "$SCRIPT_DIR/collect.sh" "$VERSION" --stage-yaml "$stage_yaml" --classification-only >/dev/null; then
       die "collect.sh failed; refusing to review without a current CVE exclusion list"
     fi
   fi
@@ -115,7 +126,8 @@ prepare_reviews() {
     .metadata.version == $version and
     (.metadata.stage_yaml | type == "string" and length > 0) and
     (.cve_issues | type == "array") and
-    ([.cve_issues[]?.issue_key |
+    (.excluded_cve_issues | type == "array") and
+    ([(.cve_issues + .excluded_cve_issues)[].issue_key |
       type == "string" and test("^[A-Z][A-Z0-9]+-[0-9]+$")] | all)
   ' "$review_data" >/dev/null || \
     die "Invalid review data or CVE exclusion list: $review_data"
@@ -138,7 +150,9 @@ prepare_reviews() {
     return 0
   fi
 
-  mapfile -t cve_keys < <(jq -r '.cve_issues[]?.issue_key // empty' "$review_data")
+  mapfile -t cve_keys < <(jq -r '
+    [(.cve_issues + .excluded_cve_issues)[].issue_key] as $current |
+    input as $legacy | $current[], ($legacy - $current)[]' "$review_data" - <<< "$legacy_cve_keys")
   local -A cve_set=() seen=()
   local key
   for key in "${cve_keys[@]}"; do
@@ -216,7 +230,7 @@ prepare_reviews() {
   echo "Criteria: $SCRIPT_DIR/review-prompt.md"
   echo "Write one decision JSON file per manifest entry, then run:"
   printf '  %q apply %q\n' "$0" "$run_dir"
-}
+)
 
 apply_reviews() {
   [[ $# -eq 1 ]] || { usage; exit 1; }

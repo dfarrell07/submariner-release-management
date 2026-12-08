@@ -14,6 +14,10 @@ then per-issue agent review.
 
 ### Prerequisites
 
+Collecting unpublished CVE trackers requires `oc` access to read the stage
+snapshot in `submariner-tenant` and `skopeo` with registry access to inspect
+the snapshot's component images.
+
 ```bash
 # One-time setup
 # Create API token at: https://id.atlassian.com/manage-profile/security/api-tokens
