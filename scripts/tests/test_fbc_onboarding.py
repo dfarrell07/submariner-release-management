@@ -278,7 +278,7 @@ echo '{"items":[]}'
         )
         for mode, expected in [
             ("no", "malformed bundle content"),
-            ("yes", "No snapshot for OCP 5-0 includes main's latest catalog change"),
+            ("yes", "No passing snapshot for OCP 5-0 includes main's latest catalog change"),
         ]:
             result = subprocess.run(
                 [str(ROOT / "scripts/verify-fbc-release.sh"), "0.24.1"],
@@ -372,6 +372,37 @@ get_urls
                 result = run(s=s, b=b, extra=extra)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, '')
+
+    def test_fbc_verifier_reports_failed_snapshot_tests(self):
+        script = (ROOT / 'scripts/verify-fbc-release.sh').read_text()
+        start = script.index('print_test_failure_details()')
+        details = script[start:script.index('\n}', start) + 2]
+        gate = script[script.index("  if ! jq -c '.test_snapshot' <<< \"$SNAPSHOT_DATA\""):
+                      script.index('  # Parse JSON into associative arrays')]
+        command = f'set -euo pipefail\nsource "{ROOT}/scripts/lib/fbc-snapshot.sh"\nVERSION=5-0\n{details}\n' + gate
+        annotation = json.dumps([
+            {'scenario': 'submariner-fbc-standard-5-0', 'status': 'TestPassed', 'completionTime': '2026-10-12T12:00:00Z'},
+            {'scenario': 'submariner-fbc-oper\nator-5-0', 'status': 'TestFailed', 'testPipelineRunName': 'run-7',
+             'details': 'policy\x1b failed'},
+        ])
+        for value in (annotation, 'invalid json', None):
+            with self.subTest(annotation=value):
+                annotations = {'test.appstudio.openshift.io/status': value} if value is not None else {}
+                snapshot = {'metadata': {'annotations': annotations},
+                            'status': {'conditions': [{'type': 'AppStudioTestSucceeded', 'status': 'False',
+                                                       'reason': 'IntegrationTestFailed'}]}}
+                result = subprocess.run(['bash', '-c', command], capture_output=True, text=True,
+                                        env=dict(os.environ, SNAPSHOT_DATA=json.dumps({'test_snapshot': snapshot})))
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, '')
+                self.assertIn('ERROR: Snapshot 5-0 tests are not finished and successful', result.stderr)
+                if value == annotation:
+                    self.assertRegex(result.stderr, r'operator.*TestFailed.*run-7.*policy failed')
+                    self.assertNotIn('standard', result.stderr)
+                self.assertIn('IntegrationTestFailed', result.stderr)
+                self.assertEqual(result.stderr.splitlines()[-1],
+                                 'There is no override (FBC_EXPECTED_SNAPSHOTS only selects snapshots): '
+                                 'wait for unfinished tests, or fix the failure and rebuild.')
 
     def test_fbc_verifier_requires_literal_catalog_registry(self):
         script = (ROOT / 'scripts/verify-fbc-release.sh').read_text()

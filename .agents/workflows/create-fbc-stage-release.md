@@ -25,6 +25,7 @@ confirm these identities and completion evidence; older checkouts lack strict ga
   an older PaC push over a manual replacement at the same commit. Where supported,
   set `FBC_EXPECTED_SNAPSHOTS` to a JSON map of OCP IDs to exact snapshot names.
   This constrains selection without relaxing source or push-pipeline provenance.
+  It does not bypass failed tests either: fix the failure and rebuild.
 - Each snapshot has `AppStudioIntegrationStatus=True/Finished` and
   `AppStudioTestSucceeded=True/Passed`, plus completed results for its configured
   standard/operator scenarios. Require completion timestamps. Completed warnings

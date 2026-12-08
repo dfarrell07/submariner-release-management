@@ -191,6 +191,23 @@ if ! jq -e --argjson scope "$(printf '%s\n' "${APPLICABLE_VERSIONS[@]}" | jq -R 
   exit 1
 fi
 
+print_test_failure_details() {
+  jq -r '
+    def clean: strings | gsub("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"; "");
+    def short: clean | select(length > 0 and length <= 160);
+    .test_snapshot |
+    (.status.conditions[]? | objects |
+     select(.type == "AppStudioIntegrationStatus" or .type == "AppStudioTestSucceeded") |
+     "  \(.type): \(.reason | clean)"),
+    (.metadata.annotations["test.appstudio.openshift.io/status"] | fromjson? | arrays | .[] | objects |
+     select((.completionTime | type != "string" or length == 0) or
+            (.status != "TestPassed" and .status != "TestWarning" and .status != "BuildPLRInProgress")) |
+     [((.scenario | clean) // "unknown scenario"), ((.status | clean) // "unknown status"),
+      (.testPipelineRunName | short), (.details | short)] | "  " + join("  "))
+  ' <<< "$1" >&2 2>/dev/null || true
+  echo "There is no override (FBC_EXPECTED_SNAPSHOTS only selects snapshots): wait for unfinished tests, or fix the failure and rebuild." >&2
+}
+
 declare -A SNAPSHOTS
 declare -A CATALOG_IMAGES
 declare -A EVENT_TYPES
@@ -231,7 +248,9 @@ for VERSION in "${APPLICABLE_VERSIONS[@]}"; do
     fi
 
     MISSING_COMMIT=""
+    NEWEST_CANDIDATE=""
     while IFS= read -r CANDIDATE; do
+      : "${NEWEST_CANDIDATE:=$CANDIDATE}"
       if ! jq -c '.test_snapshot' <<< "$CANDIDATE" | fbc_tests_passed "$VERSION"; then
         continue
       fi
@@ -254,7 +273,11 @@ for VERSION in "${APPLICABLE_VERSIONS[@]}"; do
              .source_url == "https://github.com/stolostron/submariner-operator-fbc.git")
     ' <<< "$SNAPSHOT_CANDIDATES")
     if [ -z "$SNAPSHOT_DATA" ]; then
-      echo "ERROR: No snapshot for OCP $VERSION includes main's latest catalog change (${MISSING_COMMIT:-${BUILD_INPUT_COMMITS[0]:-unknown}}). Wait for its push build and tests, or set FBC_EXPECTED_COMMIT to a reviewed merged commit." >&2
+      echo "ERROR: No passing snapshot for OCP $VERSION includes main's latest catalog change (${MISSING_COMMIT:-${BUILD_INPUT_COMMITS[0]:-unknown}}). Wait for its push build and tests, or set FBC_EXPECTED_COMMIT to a reviewed merged commit." >&2
+      if [ -n "$NEWEST_CANDIDATE" ] && ! jq -c '.test_snapshot' <<< "$NEWEST_CANDIDATE" | fbc_tests_passed "$VERSION"; then
+        echo "Newest push snapshot: $(jq -r '.name' <<< "$NEWEST_CANDIDATE")" >&2
+        print_test_failure_details "$NEWEST_CANDIDATE"
+      fi
       exit 1
     fi
   else
@@ -289,6 +312,7 @@ for VERSION in "${APPLICABLE_VERSIONS[@]}"; do
 
   if ! jq -c '.test_snapshot' <<< "$SNAPSHOT_DATA" | fbc_tests_passed "$VERSION"; then
     echo "ERROR: Snapshot $VERSION tests are not finished and successful (check aggregate conditions and completed scenario results)" >&2
+    print_test_failure_details "$SNAPSHOT_DATA"
     exit 1
   fi
 

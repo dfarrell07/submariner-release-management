@@ -481,11 +481,18 @@ verify "$new_snapshot" "$unfinished_snapshot"
 assert_eq "unfinished snapshot is skipped before comparing revisions" \
   "$VERIFY_RC:$(selected_snapshot):$(grep -c '^compare/' "$TMP/calls" || true)" "0:$APP-new:2"
 
+failed_snapshot=$(jq -c '.status.conditions = [{type: "AppStudioTestSucceeded", status: "False", reason: "IntegrationTestFailed"}]' <<< "$old_snapshot")
+verify "$older_snapshot" "$failed_snapshot"
+assert_eq "no passing match reports the newest push's tests" \
+  "$(grep -F "$APP-old" "$TMP/stderr" || true)" "Newest push snapshot: $APP-old"
+assert_eq "newest push failure includes the condition reason" \
+  "$(grep 'AppStudioTestSucceeded:' "$TMP/stderr" || true)" "  AppStudioTestSucceeded: IntegrationTestFailed"
+
 verify "$old_snapshot" "$older_snapshot"
 assert_eq "only stale snapshots -> rc 1" "$VERIFY_RC" 1
 assert_eq "only stale snapshots report the missing commit" \
   "$(grep '^ERROR:' "$TMP/stderr" || true)" \
-  "ERROR: No snapshot for OCP 4-21 includes main's latest catalog change ($NEW). Wait for its push build and tests, or set FBC_EXPECTED_COMMIT to a reviewed merged commit."
+  "ERROR: No passing snapshot for OCP 4-21 includes main's latest catalog change ($NEW). Wait for its push build and tests, or set FBC_EXPECTED_COMMIT to a reviewed merged commit."
 assert_eq "a stale comparison is reused across snapshots of the same revision" \
   "$(grep -c '^compare/' "$TMP/calls" || true)" 1
 
