@@ -1,0 +1,138 @@
+---
+apiVersion: appstudio.redhat.com/v1alpha1
+kind: Release
+metadata:
+  name: submariner-0-23-5-stage-20261202-02
+  namespace: submariner-tenant
+  labels:
+    release.appstudio.openshift.io/author: 'dfarrell07'
+spec:
+  releasePlan: submariner-release-plan-stage-0-23
+  snapshot: submariner-0-23-manual-0-23-5-tag
+  data:
+    releaseNotes:
+      type: RHSA
+      issues:
+        fixed:
+          # CVE Issues (29):
+          - id: ACM-38392
+            source: issues.redhat.com
+          - id: ACM-38393
+            source: issues.redhat.com
+          - id: ACM-38396
+            source: issues.redhat.com
+          - id: ACM-38399
+            source: issues.redhat.com
+          - id: ACM-38400
+            source: issues.redhat.com
+          - id: ACM-38402
+            source: issues.redhat.com
+          - id: ACM-38403
+            source: issues.redhat.com
+          - id: ACM-38407
+            source: issues.redhat.com
+          - id: ACM-50680
+            source: issues.redhat.com
+          - id: ACM-50681
+            source: issues.redhat.com
+          - id: ACM-50700
+            source: issues.redhat.com
+          - id: ACM-50701
+            source: issues.redhat.com
+          - id: ACM-50702
+            source: issues.redhat.com
+          - id: ACM-50704
+            source: issues.redhat.com
+          - id: ACM-50707
+            source: issues.redhat.com
+          - id: ACM-50770
+            source: issues.redhat.com
+          - id: ACM-51319
+            source: issues.redhat.com
+          - id: ACM-51320
+            source: issues.redhat.com
+          - id: ACM-51340
+            source: issues.redhat.com
+          - id: ACM-51341
+            source: issues.redhat.com
+          - id: ACM-51342
+            source: issues.redhat.com
+          - id: ACM-51343
+            source: issues.redhat.com
+          - id: ACM-51802
+            source: issues.redhat.com
+          - id: ACM-51804
+            source: issues.redhat.com
+          - id: ACM-51808
+            source: issues.redhat.com
+          - id: ACM-51809
+            source: issues.redhat.com
+          - id: ACM-51810
+            source: issues.redhat.com
+          - id: ACM-51811
+            source: issues.redhat.com
+          - id: ACM-51812
+            source: issues.redhat.com
+      cves:
+        # CVE-2026-66784 (8 issues)
+        - key: CVE-2026-66784
+          component: lighthouse-agent-0-23
+        - key: CVE-2026-66784
+          component: lighthouse-coredns-0-23
+        - key: CVE-2026-66784
+          component: subctl-0-23
+        - key: CVE-2026-66784
+          component: submariner-gateway-0-23
+        - key: CVE-2026-66784
+          component: submariner-globalnet-0-23
+        - key: CVE-2026-66784
+          component: submariner-operator-0-23
+        - key: CVE-2026-66784
+          component: submariner-route-agent-0-23
+        - key: CVE-2026-66784
+          component: submariner-bundle-0-23
+        # CVE-2026-78659 (7 issues)
+        - key: CVE-2026-78659
+          component: lighthouse-agent-0-23
+        - key: CVE-2026-78659
+          component: lighthouse-coredns-0-23
+        - key: CVE-2026-78659
+          component: subctl-0-23
+        - key: CVE-2026-78659
+          component: submariner-gateway-0-23
+        - key: CVE-2026-78659
+          component: submariner-globalnet-0-23
+        - key: CVE-2026-78659
+          component: submariner-operator-0-23
+        - key: CVE-2026-78659
+          component: submariner-route-agent-0-23
+        # CVE-2026-78660 (7 issues)
+        - key: CVE-2026-78660
+          component: lighthouse-agent-0-23
+        - key: CVE-2026-78660
+          component: lighthouse-coredns-0-23
+        - key: CVE-2026-78660
+          component: subctl-0-23
+        - key: CVE-2026-78660
+          component: submariner-gateway-0-23
+        - key: CVE-2026-78660
+          component: submariner-globalnet-0-23
+        - key: CVE-2026-78660
+          component: submariner-operator-0-23
+        - key: CVE-2026-78660
+          component: submariner-route-agent-0-23
+        # CVE-2026-78661 (7 issues)
+        - key: CVE-2026-78661
+          component: lighthouse-agent-0-23
+        - key: CVE-2026-78661
+          component: lighthouse-coredns-0-23
+        - key: CVE-2026-78661
+          component: subctl-0-23
+        - key: CVE-2026-78661
+          component: submariner-gateway-0-23
+        - key: CVE-2026-78661
+          component: submariner-globalnet-0-23
+        - key: CVE-2026-78661
+          component: submariner-operator-0-23
+        - key: CVE-2026-78661
+          component: submariner-route-agent-0-23
