@@ -7,6 +7,19 @@ set -euo pipefail
 # UI Helpers
 # ============================================================================
 
+# Epoch seconds for an ISO-8601 time such as 2026-12-03T12:00:00Z or Jira's
+# 2026-12-03T07:00:00.000-0500. Date-only labels mean midnight UTC, and
+# zoneless times use UTC. jq also works on macOS and rejects impossible times.
+iso_epoch() {
+  TZ=UTC jq -ner --arg t "$1" '
+    $t | if length == 10 then . + "T00:00:00Z" else . end |
+    capture("^(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>Z|[+-][0-9]{2}:?[0-9]{2})?$") |
+    (.d + "Z" | fromdateiso8601) as $utc | select(($utc | todate) == .d + "Z") |
+    (.z // "Z") as $z | if $z == "Z" then $utc else
+      ($z[1:3] | tonumber) as $h | ($z[-2:] | tonumber) as $m | select($h < 24 and $m < 60) |
+      $utc - (if ($z | startswith("-")) then -1 else 1 end) * ($h * 3600 + $m * 60) end'
+}
+
 # Print section banner
 banner() {
   echo ""
@@ -185,16 +198,17 @@ query_jira() {
 # Jira Issue View with Retry
 # ============================================================================
 # Wrapper for acli jira workitem view with retry logic
-# Args: $1=issue_key, $@=additional arguments (e.g., --fields "...")
+# Args: $1=issue_key, $2=required array field, remaining arguments passed to acli
 # Returns: JSON object from acli (stdout)
 # Exits: 1 if both attempts fail
 view_jira() {
-  local ISSUE_KEY="$1"
-  shift
+  local ISSUE_KEY="$1" REQUIRED_ARRAY="$2"
+  shift 2
   local OUTPUT
 
   for ATTEMPT in 1 2; do
-    if OUTPUT=$(timeout "${ACLI_TIMEOUT:-30}" acli jira workitem view "$ISSUE_KEY" "$@" --json </dev/null); then
+    if OUTPUT=$(timeout "${ACLI_TIMEOUT:-30}" acli jira workitem view "$ISSUE_KEY" "$@" --json </dev/null) &&
+      jq -se --arg field "$REQUIRED_ARRAY" 'length == 1 and (.[0].fields[$field] | type == "array")' <<< "$OUTPUT" >/dev/null 2>&1; then
       echo "$OUTPUT"
       return 0
     fi
@@ -409,8 +423,13 @@ build_release_notes_yaml() {
     releaseNotes:
       type: $RELEASE_TYPE
       issues:
-        fixed:
+        fixed:"
+  if [[ -n "$ISSUES_FIXED_YAML" ]]; then
+    YAML+="
 $ISSUES_FIXED_YAML"
+  else
+    YAML+=" []"
+  fi
 
   if [[ -n "$CVES_YAML" ]]; then
     YAML+="

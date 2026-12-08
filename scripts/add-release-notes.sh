@@ -148,20 +148,35 @@ fi
 echo ""
 
 # Phase 4: Verify CVE fixes in Clair reports (if CVEs present)
-CVE_COUNT=$(jq -r '.cve_topics | length' "$RELEASE_NOTES_TOPICS" 2>/dev/null || echo "0")
-if [[ "$CVE_COUNT" -gt 0 ]]; then
+verification_warning() {
+  echo "⚠️  $1"
+}
+
+STAGE_YAML=$(jq -r '.metadata.stage_yaml' "$RELEASE_NOTES_DATA")
+if ! STAGE_CVES=$(yq eval -o=json '.spec.data.releaseNotes.cves // []' "$STAGE_YAML"); then
+  verification_warning "CVE verification did not run. Could not read the CVE list from $STAGE_YAML."
+elif jq -e 'length > 0' <<< "$STAGE_CVES" >/dev/null; then
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo "Phase 4: Verify CVE fixes in snapshot images"
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-  STAGE_YAML=$(jq -r '.metadata.stage_yaml' "$RELEASE_NOTES_DATA")
   if ! "$ADD_RELEASE_NOTES_DIR/release-notes/verify-cve-fixes.sh" "$STAGE_YAML"; then
     echo ""
-    echo "⚠️  Some CVEs are NOT actually fixed - see verification output above"
-    echo "Remove unfixed CVEs from commit: git commit --amend"
-    [ -n "${AUTORELEASE_PUSH_LOG:-}" ] && \
-      printf '  # WARNING: CVE verification failed — amend before pushing: git commit --amend\n' \
-        >> "$AUTORELEASE_PUSH_LOG"
+    verification_warning "CVE verification did not pass. Read the verifier output above before pushing."
+    echo "Remove unfixed CVEs. Restore missing Clair reports and rerun verification."
+  fi
+
+  # Existing stage notes may still list components excluded from new topics.
+  MANUAL_CHECKS=$(jq -r --argjson stage "$STAGE_CVES" --slurpfile topics "$RELEASE_NOTES_TOPICS" '
+    [.excluded_cve_issues[] | [.cve_key, .component_mapped]] as $excluded |
+    [$topics[0].cve_topics[] | .cve_key as $cve | .issues[] | [$cve, .component]] as $eligible |
+    ($excluded - $eligible | unique)[] as $pair |
+    select(any($stage[]; [.key, .component] == $pair)) | $pair | @tsv
+  ' "$RELEASE_NOTES_DATA")
+  if [[ -n "$MANUAL_CHECKS" ]]; then
+    while IFS=$'\t' read -r cve component; do
+      verification_warning "Verification cannot prove $cve fixed in $component. Obtain manual fix evidence before pushing."
+    done <<< "$MANUAL_CHECKS"
   fi
   echo ""
 fi

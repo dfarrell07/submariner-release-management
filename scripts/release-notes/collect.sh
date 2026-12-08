@@ -9,9 +9,14 @@ set -euo pipefail
 
 VERSION=""
 STAGE_YAML_ARG=""
+CLASSIFICATION_ONLY=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --classification-only)
+      CLASSIFICATION_ONLY=true
+      shift
+      ;;
     --stage-yaml)
       STAGE_YAML_ARG="$2"
       shift 2
@@ -33,7 +38,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$VERSION" ]]; then
-  echo "Usage: $0 VERSION [--stage-yaml PATH]" >&2
+  echo "Usage: $0 VERSION [--stage-yaml PATH] [--classification-only]" >&2
   exit 1
 fi
 
@@ -99,22 +104,6 @@ find_stage_yaml "$VERSION" "$STAGE_YAML_ARG"
 echo "Version mapping: Submariner $VERSION_MAJOR_MINOR → $ACM_VERSION"
 echo "Stage YAML: $STAGE_YAML"
 
-# Extract snapshot build date from stage YAML (embedded in snapshot name: *-YYYYMMDD-*)
-# CVEs filed after this date can't be verified — "absent in Clair" would be a false positive
-# because the CVE didn't exist yet when the scan ran
-# `|| true`: a malformed stage YAML makes yq exit non-zero, which under set -e
-# would abort here instead of falling through to the empty-value guard below
-# (snapshot date is optional — its absence only disables the CVE-date filter).
-SNAPSHOT_NAME=$(yq eval '.spec.snapshot' "$STAGE_YAML" 2>/dev/null || true)
-SNAPSHOT_DATE=""
-if [[ -n "$SNAPSHOT_NAME" && "$SNAPSHOT_NAME" != "null" ]]; then
-  SNAP_DATE_RAW=$(echo "$SNAPSHOT_NAME" | grep -oE '[0-9]{8}' | head -1 || true)
-  if [[ -n "$SNAP_DATE_RAW" ]]; then
-    SNAPSHOT_DATE="${SNAP_DATE_RAW:0:4}-${SNAP_DATE_RAW:4:2}-${SNAP_DATE_RAW:6:2}"
-    echo "Snapshot date: $SNAPSHOT_DATE (CVEs filed after this are excluded)"
-  fi
-fi
-
 # JQL version filter: match both ACM and Submariner version formats.
 # Some issues use fixVersion "ACM 2.15.0", others use "Submariner 0.22.1".
 # Jira rejects queries with nonexistent version values, so we check first.
@@ -130,6 +119,17 @@ VERSION_CLAUSE+=")"
 
 echo "Version clause: $VERSION_CLAUSE"
 
+CVE_JQL="project=ACM AND labels in (Security) AND $JQL_TEXT_FILTER AND $VERSION_CLAUSE"
+if [[ "$CLASSIFICATION_ONLY" == true ]]; then
+  # Review needs only the issue keys, even when a release's images have expired.
+  CVE_JSON=$(query_jira --jql "$CVE_JQL")
+  jq --arg version "$VERSION" --arg stage "$STAGE_YAML" '{
+    metadata: {version: $version, stage_yaml: $stage},
+    cve_issues: map({issue_key: .key}), excluded_cve_issues: []
+  }' <<< "$CVE_JSON" > "$OUTPUT_JSON"
+  exit 0
+fi
+
 # ============================================================================
 # Scan Existing Issues
 # ============================================================================
@@ -144,14 +144,22 @@ if [[ -z "$GIT_ROOT" ]]; then
 fi
 
 PROD_DIR="$GIT_ROOT/releases/$VERSION_MAJOR_MINOR/prod"
+# Production YAMLs are committed before publishing. While collecting notes for
+# this version, its production YAMLs are earlier attempts.
+PROD_ATTEMPT_PATTERN="submariner-${VERSION//./-}-prod-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9].yaml"
 
 echo "Scanning $PROD_DIR/*.yaml for published issues..."
 
 # Extract issue IDs from prod releases only (prod releases are published to registry.redhat.io)
 EXISTING_ISSUES_JSON="[]"
 if [[ -d "$PROD_DIR" ]]; then
-  EXISTING_ISSUES=$(find "$PROD_DIR" -name "*.yaml" -type f -print0 | \
-    xargs -0 yq eval ".spec.data.releaseNotes.issues.fixed[].id" 2>/dev/null | \
+  PROD_ATTEMPT_COUNT=$(find "$PROD_DIR" -name "$PROD_ATTEMPT_PATTERN" -type f 2>/dev/null | wc -l | tr -d " ") || true
+  if [[ "$PROD_ATTEMPT_COUNT" -gt 0 ]]; then
+    echo "Skipping $PROD_ATTEMPT_COUNT production YAML(s) for $VERSION when counting already published issues"
+  fi
+
+  EXISTING_ISSUES=$(find "$PROD_DIR" -name "*.yaml" ! -name "$PROD_ATTEMPT_PATTERN" -type f \
+    -exec yq eval ".spec.data.releaseNotes.issues.fixed[].id" {} + 2>/dev/null | \
     sort -u || echo "")
   if [[ -n "$EXISTING_ISSUES" ]]; then
     EXISTING_ISSUES_JSON=$(jq -Rs 'split("\n") | map(select(length > 0))' <<< "$EXISTING_ISSUES")
@@ -174,7 +182,7 @@ PATCH_VERSION="${VERSION##*.}"
 # Check if this is the first release in the series
 PROD_RELEASE_COUNT=0
 if [[ -d "$PROD_DIR" ]]; then
-  PROD_RELEASE_COUNT=$(find "$PROD_DIR" -name "*.yaml" -type f 2>/dev/null | wc -l)
+  PROD_RELEASE_COUNT=$(find "$PROD_DIR" -name "*.yaml" ! -name "$PROD_ATTEMPT_PATTERN" -type f 2>/dev/null | wc -l)
 fi
 
 # Determine release type
@@ -197,11 +205,14 @@ else
   echo "Finding last published version for $VERSION_MAJOR_MINOR series..."
 
   LAST_TAG="v${VERSION_MAJOR_MINOR}"
-  BUILD_DATE=$(skopeo inspect "docker://registry.redhat.io/rhacm2/submariner-rhel9-operator:${LAST_TAG}" 2>/dev/null | \
+  BUILD_DATE=$(skopeo inspect --no-tags --override-os linux --override-arch amd64 "docker://registry.redhat.io/rhacm2/submariner-rhel9-operator:${LAST_TAG}" 2>/dev/null | \
     jq -r '.Labels["build-date"] // empty' || true)
 
   if [[ -n "$BUILD_DATE" ]]; then
-    LAST_PUBLISHED_DATE=$(date -d "$BUILD_DATE" +%Y-%m-%d 2>/dev/null || echo "")
+    LAST_PUBLISHED_DATE=$(date -d "$BUILD_DATE" +%Y-%m-%d 2>/dev/null ||
+      iso_epoch "$BUILD_DATE" 2>/dev/null | jq -r --arg label "$BUILD_DATE" '
+        if $label | test("(Z|[+-][0-9]{2}:?[0-9]{2})$") then strflocaltime("%Y-%m-%d")
+        else $label[:10] end' || true)
     if [[ -n "$LAST_PUBLISHED_DATE" ]]; then
       echo "✓ Found last published version: $LAST_TAG (built $BUILD_DATE)"
       echo "  Last published date: $LAST_PUBLISHED_DATE (for filtering old issues)"
@@ -225,7 +236,12 @@ banner "Querying Jira for CVE Issues"
 
 echo "Fetching Security-labeled issues..."
 
-CVE_JQL="project=ACM AND labels in (Security) AND $JQL_TEXT_FILTER AND $VERSION_CLAUSE"
+EXCLUDED_CVE_DATA_LINES=()
+exclude_cve_tracker() {
+  local reason=$1
+  EXCLUDED_CVE_DATA_LINES+=("$(jq -c --arg reason "$reason" '. + {reason: $reason}' <<< "$TRACKER")")
+  echo "  $KEY: Skipping ($reason) — manual fix evidence required for $CVE_KEY ($COMPONENT_MAPPED)"
+}
 
 CVE_JSON=$(query_jira --jql "$CVE_JQL")
 read -r CVE_COUNT CVE_KEYS < <(jq -r '[.[].key] | "\(length) \(join(" "))"' <<< "$CVE_JSON")
@@ -236,23 +252,18 @@ if [[ "$CVE_COUNT" -eq 0 ]]; then
 else
   echo "Found $CVE_COUNT CVE issues, fetching details and mapping components..."
 
+  SNAPSHOT_COMPONENTS=""
+  declare -A COMPONENT_BUILD_DATES=()
+  declare -A COMPONENT_BUILD_EPOCHS=()
   CVE_DATA_LINES=()
   for KEY in $CVE_KEYS; do
     [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
-    ISSUE_JSON=$(view_jira "$KEY" --fields "labels,resolutiondate,created,resolution") || {
-      echo "⚠️  $KEY: Failed to fetch details, skipping" >&2
-      continue
+    ISSUE_JSON=$(view_jira "$KEY" labels --fields "labels,resolutiondate,created,resolution") || {
+      # Review cannot recover omitted candidates; never write partial notes.
+      echo "❌ ERROR: $KEY: Failed to fetch details; aborting collection" >&2
+      exit 1
     }
-
-    # Skip CVEs filed after the snapshot was built
-    if [[ -n "$SNAPSHOT_DATE" ]]; then
-      CREATED=$(jq -r '(.fields.created // "")[:10]' <<< "$ISSUE_JSON")
-      if [[ -n "$CREATED" && "$CREATED" > "$SNAPSHOT_DATE" ]]; then
-        echo "  $KEY: Skipping (created $CREATED, after snapshot $SNAPSHOT_DATE)"
-        continue
-      fi
-    fi
 
     read -r CVE_KEY PSCOMPONENT < <(jq -r '
       ([.fields.labels[] | select(startswith("CVE-"))] | first // "") as $cve |
@@ -278,7 +289,62 @@ else
 
     RESOLVED=$(jq -r '(.fields.resolutiondate // "")[:10]' <<< "$ISSUE_JSON")
     RESOLUTION=$(jq -r '.fields.resolution.name // "Unresolved"' <<< "$ISSUE_JSON")
-    CVE_DATA_LINES+=("$(jq -n --arg ik "$KEY" --arg ck "$CVE_KEY" --arg cm "$COMPONENT_MAPPED" --arg rd "$RESOLVED" --arg res "$RESOLUTION" '{issue_key:$ik,cve_key:$ck,component_mapped:$cm,resolved:$rd,resolution:$res}')")
+    TRACKER=$(jq -nc --arg ik "$KEY" --arg ck "$CVE_KEY" --arg cm "$COMPONENT_MAPPED" --arg rd "$RESOLVED" --arg res "$RESOLUTION" \
+      '{issue_key:$ik,cve_key:$ck,component_mapped:$cm,resolved:$rd,resolution:$res}')
+
+    # A snapshot can pin older images whose Clair scans cannot verify CVEs
+    # filed after those images were built.
+    # Keep trackers that prepare.sh excludes in the raw data, but skip this check.
+    if ! jq -e --arg key "$KEY" --arg resolution "$RESOLUTION" \
+        --arg resolved "$RESOLVED" --arg last_published "$LAST_PUBLISHED_DATE" '
+          index($key) or
+          ($resolution | IN("Won\u0027t Do", "Won\u0027t Fix", "Duplicate", "Cannot Reproduce", "Not a Bug", "Obsolete")) or
+          ($last_published != "" and $resolved != "" and $resolved < $last_published)
+        ' <<< "$EXISTING_ISSUES_JSON" >/dev/null; then
+      if [[ -z "$SNAPSHOT_COMPONENTS" ]]; then
+        if ! SNAPSHOT_NAME=$(yq eval -e '.spec.snapshot' "$STAGE_YAML") || [[ -z "$SNAPSHOT_NAME" ]]; then
+          echo "❌ ERROR: Could not read .spec.snapshot from $STAGE_YAML for $KEY, aborting collection" >&2
+          exit 1
+        fi
+        if ! SNAPSHOT_COMPONENTS=$(oc get snapshot "$SNAPSHOT_NAME" -n submariner-tenant -o json 2>/dev/null | \
+          jq -ce '.spec.components | arrays'); then
+          echo "❌ ERROR: Could not read snapshot $SNAPSHOT_NAME for $COMPONENT_MAPPED, aborting collection" >&2
+          echo "Log in to the cluster and check that the snapshot exists" >&2
+          exit 1
+        fi
+      fi
+      if [[ -z "${COMPONENT_BUILD_DATES[$COMPONENT_MAPPED]:-}" ]]; then
+        IMAGE=$(jq -r --arg c "$COMPONENT_MAPPED" \
+          '.[] | select(.name == $c) | (.containerImage | strings | select(length > 0)) // null' <<< "$SNAPSHOT_COMPONENTS")
+        if [[ -z "$IMAGE" ]]; then
+          exclude_cve_tracker "$COMPONENT_MAPPED is not in snapshot $SNAPSHOT_NAME"
+          continue
+        fi
+        if [[ "$IMAGE" == "null" ]]; then
+          echo "❌ ERROR: No image for $COMPONENT_MAPPED in snapshot $SNAPSHOT_NAME, aborting collection" >&2
+          echo "Check the component image in the stage snapshot" >&2
+          exit 1
+        fi
+        if ! DATE=$(skopeo inspect --no-tags --override-os linux --override-arch amd64 "docker://$IMAGE" 2>/dev/null | \
+          jq -r '.Labels["build-date"] // empty') || [[ -z "$DATE" ]] ||
+          ! BUILD_EPOCH=$(iso_epoch "$DATE" 2>/dev/null); then
+          echo "❌ ERROR: Could not read build-date for $COMPONENT_MAPPED ($IMAGE), aborting collection" >&2
+          echo "Check the image label and registry access" >&2
+          exit 1
+        fi
+        COMPONENT_BUILD_DATES["$COMPONENT_MAPPED"]="$DATE"
+        COMPONENT_BUILD_EPOCHS["$COMPONENT_MAPPED"]="$BUILD_EPOCH"
+      fi
+      CREATED=$(jq -r '.fields.created // empty' <<< "$ISSUE_JSON")
+      if [[ -n "$CREATED" ]] && CREATED_EPOCH=$(iso_epoch "$CREATED" 2>/dev/null) &&
+        [[ "$CREATED_EPOCH" -gt "${COMPONENT_BUILD_EPOCHS[$COMPONENT_MAPPED]}" ]]; then
+        DATE="${COMPONENT_BUILD_DATES[$COMPONENT_MAPPED]}"
+        exclude_cve_tracker "created $CREATED, after the $COMPONENT_MAPPED image was built $DATE"
+        continue
+      fi
+    fi
+
+    CVE_DATA_LINES+=("$TRACKER")
   done
 
   CVE_ISSUES_JSON=$(printf '%s\n' "${CVE_DATA_LINES[@]}" | jq -s '.')
@@ -311,9 +377,10 @@ else
   for KEY in $NON_CVE_KEYS; do
     [[ -z "$KEY" || "$KEY" == "null" ]] && continue
 
-    ISSUE_JSON=$(view_jira "$KEY" --fields "summary,status,resolutiondate,resolution,labels,components,issuelinks") || {
-      echo "⚠️  $KEY: Failed to fetch details, skipping" >&2
-      continue
+    ISSUE_JSON=$(view_jira "$KEY" components --fields "summary,status,resolutiondate,resolution,labels,components,issuelinks") || {
+      # Review cannot recover omitted candidates; never write partial notes.
+      echo "❌ ERROR: $KEY: Failed to fetch details; aborting collection" >&2
+      exit 1
     }
 
     # Only include issues owned by Submariner (Multicluster Networking) or Documentation.
@@ -379,6 +446,7 @@ fi
 
 echo "Building output JSON..."
 
+EXCLUDED_CVES_JSON=$(printf '%s\n' "${EXCLUDED_CVE_DATA_LINES[@]}" | jq -s '.')
 jq -n \
   --arg version "$VERSION" \
   --arg version_major_minor "$VERSION_MAJOR_MINOR" \
@@ -389,6 +457,7 @@ jq -n \
   --arg collected_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --argjson existing_issues "$EXISTING_ISSUES_JSON" \
   --argjson cve_issues "$CVE_ISSUES_JSON" \
+  --argjson excluded_cve_issues "$EXCLUDED_CVES_JSON" \
   --argjson non_cve_issues "$NON_CVE_ISSUES_JSON" \
   '{
     metadata: {
@@ -402,6 +471,7 @@ jq -n \
     },
     existing_issues: $existing_issues,
     cve_issues: $cve_issues,
+    excluded_cve_issues: $excluded_cve_issues,
     non_cve_issues: $non_cve_issues
   }' > "$OUTPUT_JSON"
 

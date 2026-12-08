@@ -185,6 +185,10 @@ check(
     all(term in stage_skill for term in ("`csv-version`", "`version`", "`release`", "ALLOW_UNVERIFIED_BUNDLE_VERSION=true")),
     "create-component-release documents stage bundle label checks and the unreadable-label override",
 )
+for doc in (skills_root / "add-release-notes/SKILL.md", root / ".agents/workflows/add-release-notes.md"):
+    text = doc.read_text(encoding="utf-8").lower()
+    check(all(re.search(rf"\b{term}\b", text) for term in ("oc", "snapshot", "skopeo", "registry")),
+          f"{doc.relative_to(root)} documents snapshot and registry prerequisites")
 for error in reference_errors:
     print(f"    {error}")
 

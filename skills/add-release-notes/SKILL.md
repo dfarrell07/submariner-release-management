@@ -23,6 +23,12 @@ The release version is required. `--stage-yaml PATH` optionally selects a
 specific stage release. Use exactly the values supplied by the user and do not
 infer a version or target file.
 
+## Prerequisites
+
+Collecting unpublished CVE trackers requires `oc` access to read the stage
+snapshot in `submariner-tenant` and `skopeo` with registry access to inspect
+the snapshot's component images.
+
 ## Workflow
 
 Use the release-management checkout selected for this task. Otherwise, use an
