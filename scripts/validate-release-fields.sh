@@ -95,6 +95,17 @@ validate_file() {
     echo "  ✓ FBC release (releaseNotes inherited from ReleasePlan)"
   fi
 
+  # skipFilter is stage-only: on a prod component Release it would disable the
+  # already-released-advisory idempotency filter (see generate-component-release.sh).
+  if [[ "$is_fbc_release" == "false" && "$release_plan" =~ release-plan-prod ]]; then
+    # Fail closed: any yq error, or a "<<" merge key (which can smuggle skipFilter in), is a rejection
+    has_skip=$(yq '(has("<<") or (.spec | has("<<")) or ((.spec.data // {}) | has("<<")) or (explode(.) | (.spec.data // {}) | has("skipFilter")))' "$file") || has_skip=error
+    if [[ "$has_skip" != "false" ]]; then
+      echo "ERROR: spec.data.skipFilter must not be set on a prod component release (stage only; merge keys are rejected too)"
+      exit 1
+    fi
+  fi
+
   # Skip releaseNotes validation for FBC releases (inherited from ReleasePlan)
   if [[ "$is_fbc_release" == "false" ]]; then
     # If CVEs exist, validate structure

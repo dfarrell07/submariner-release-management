@@ -121,32 +121,50 @@ if [ "$RELEASE_TYPE" = "prod" ]; then
 
   PROD_FILENAME="submariner-${VERSION_DASH}-prod-${RELEASE_DATE}-$(printf '%02d' $SEQUENCE).yaml"
   PROD_FILE="${PROD_DIR}/${PROD_FILENAME}"
+  # Build in a temp file and publish only after the checks below pass
+  PROD_TMP=$(mktemp "${PROD_DIR}/.prod-XXXXXX")
+  trap 'rm -f "$PROD_TMP"' EXIT
 
   # Copy stage YAML and modify
   # Change metadata.name: stage → prod, update date
   # Change spec.releasePlan: stage-0-X → prod-0-X
   # Keep spec.snapshot and spec.data.releaseNotes identical
+  # Drop spec.data.skipFilter: it is stage-only (see the stage heredoc below)
 
   sed -e "s/name: submariner-${VERSION_DASH}-stage-[0-9]\{8\}-[0-9]\{2\}/name: submariner-${VERSION_DASH}-prod-${RELEASE_DATE}-$(printf '%02d' $SEQUENCE)/" \
       -e "s/releasePlan: submariner-release-plan-stage-${VERSION_MAJOR_MINOR_DASH}/releasePlan: submariner-release-plan-prod-${VERSION_MAJOR_MINOR_DASH}/" \
-      "$STAGE_YAML" > "$PROD_FILE"
+      "$STAGE_YAML" | awk '
+        /^[^ #]/ { in_data = 0 }
+        /^  [^ #]/ { in_data = ($0 ~ /^  data:/) }
+        in_data && /^    skipFilter:/ { next }
+        { print }' > "$PROD_TMP"
 
-  if [ ! -f "$PROD_FILE" ]; then
+  if [ ! -f "$PROD_TMP" ]; then
     echo "❌ ERROR: Failed to create prod YAML: $PROD_FILE" >&2
     exit 1
   fi
 
   # Verify file has expected content
-  if ! grep -q "snapshot: ${SNAPSHOT}" "$PROD_FILE"; then
+  if ! grep -q "snapshot: ${SNAPSHOT}" "$PROD_TMP"; then
     echo "❌ ERROR: Prod YAML missing expected snapshot: $SNAPSHOT" >&2
     echo "Check that stage YAML uses the same snapshot" >&2
     exit 1
   fi
 
-  if ! grep -q "releasePlan: submariner-release-plan-prod-${VERSION_MAJOR_MINOR_DASH}" "$PROD_FILE"; then
+  if ! grep -q "releasePlan: submariner-release-plan-prod-${VERSION_MAJOR_MINOR_DASH}" "$PROD_TMP"; then
     echo "❌ ERROR: Prod YAML has incorrect releasePlan" >&2
     exit 1
   fi
+
+  # Parsed check, failing closed (a yq error counts as a failure). It also catches flow-style
+  # keys and YAML merge keys, which the sed above cannot remove.
+  has_skip=$(yq '(has("<<") or (.spec | has("<<")) or ((.spec.data // {}) | has("<<")) or (explode(.) | (.spec.data // {}) | has("skipFilter")))' "$PROD_TMP") || has_skip=error
+  if [ "$has_skip" != "false" ]; then
+    echo "❌ ERROR: Prod YAML must not set skipFilter (stage-only)" >&2
+    exit 1
+  fi
+
+  mv "$PROD_TMP" "$PROD_FILE"
 
   echo "✓ Created prod YAML: $PROD_FILE" >&2
   echo "$PROD_FILE"
@@ -175,6 +193,13 @@ STAGE_FILENAME="submariner-${VERSION_DASH}-stage-${RELEASE_DATE}-$(printf '%02d'
 STAGE_FILE="${STAGE_DIR}/${STAGE_FILENAME}"
 
 # Generate YAML with release notes placeholder (user fills via Step 9 workflow)
+#
+# spec.data.skipFilter: true turns off filter-already-released-advisory-images.
+# Without it, a component whose image is unchanged since an earlier stage advisory
+# is dropped from the snapshot Conforma sees, and the bundle CSV's
+# registry.redhat.io reference to it then 404s (olm.unmapped_references),
+# because stage images exist only on registry.stage.redhat.io. Prod keeps the
+# filter: the dropped image is already published there.
 cat > "$STAGE_FILE" <<EOF
 ---
 apiVersion: appstudio.redhat.com/v1alpha1
@@ -188,6 +213,7 @@ spec:
   releasePlan: submariner-release-plan-stage-${VERSION_MAJOR_MINOR_DASH}
   snapshot: ${SNAPSHOT}
   data:
+    skipFilter: true  # Stage only; removed from the prod copy
     releaseNotes:
       type: RHBA  # Change to RHSA if adding CVEs, RHEA for enhancements
       issues:

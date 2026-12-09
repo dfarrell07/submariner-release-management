@@ -524,6 +524,102 @@ run_main prod
 assert_eq       "prod, digest mismatch → stops" "$MAIN_RC:$MAIN_CALLS" "1:"
 
 echo ""
+echo "=== stage skipFilter generation / prod guard Tests ==="
+
+REPO_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SKIPF="$FIX/skipfilter"; mkdir -p "$SKIPF"
+gen() { (cd "$SKIPF" && "$REPO_SCRIPTS/generate-component-release.sh" "$@" 2>/dev/null); }
+val() { (cd "$SKIPF" && "$REPO_SCRIPTS/validate-release-fields.sh" "$1" 2>&1); }
+
+STAGE_F=$(gen 0.99.1 submariner-0-99-snap stage 20261209)
+assert_eq "stage YAML sets boolean skipFilter true" "$(yq '.spec.data.skipFilter' "$SKIPF/$STAGE_F")" "true"
+assert_eq "stage skipFilter is a YAML boolean" "$(yq '.spec.data.skipFilter | type' "$SKIPF/$STAGE_F")" "!!bool"
+assert_eq "stage YAML keeps releaseNotes" "$(yq '.spec.data.releaseNotes.type' "$SKIPF/$STAGE_F")" "RHBA"
+PROD_F=$(gen 0.99.1 submariner-0-99-snap prod 20261210)
+assert_eq "prod YAML has no skipFilter" "$(yq '.spec.data | has("skipFilter")' "$SKIPF/$PROD_F")" "false"
+assert_eq "prod YAML keeps snapshot" "$(yq '.spec.snapshot' "$SKIPF/$PROD_F")" "submariner-0-99-snap"
+assert_eq "prod YAML keeps releaseNotes" "$(yq '.spec.data.releaseNotes.type' "$SKIPF/$PROD_F")" "RHBA"
+assert_lacks "prod YAML has no skipFilter text" "$(cat "$SKIPF/$PROD_F")" "skipFilter"
+
+rc=0; out=$(val "$STAGE_F") || rc=$?
+assert_eq "validator accepts skipFilter on stage" "$rc" "0"
+rc=0; out=$(val "$PROD_F") || rc=$?
+assert_eq "validator accepts prod without skipFilter" "$rc" "0"
+yq -i '.spec.data.skipFilter = true' "$SKIPF/$PROD_F"
+rc=0; out=$(val "$PROD_F") || rc=$?
+assert_eq "validator rejects skipFilter true on prod" "$rc" "1"
+assert_contains "prod rejection explains" "$out" "stage only"
+yq -i '.spec.data.skipFilter = false' "$SKIPF/$PROD_F"
+rc=0; out=$(val "$PROD_F") || rc=$?
+assert_eq "validator rejects any skipFilter (even false) on prod" "$rc" "1"
+yq -i 'del(.spec.data.skipFilter)' "$SKIPF/$PROD_F"
+awk '{print} /^  data:$/ {print "    <<: {skipFilter: true}"}' "$SKIPF/$PROD_F" >"$SKIPF/merge.yaml"
+mv "$SKIPF/merge.yaml" "$SKIPF/$PROD_F"
+rc=0; out=$(val "$PROD_F") || rc=$?
+assert_eq "validator rejects skipFilter via YAML merge key on prod" "$rc" "1"
+
+# The release-notes step rewrites spec.data; it must keep skipFilter (and stay idempotent).
+# shellcheck source=scripts/lib/release-notes-common.sh
+source "$REPO_SCRIPTS/lib/release-notes-common.sh"
+NOTES_YAML=$(build_release_notes_yaml RHSA "        - id: ACM-1
+          source: issues.redhat.com" "        - key: CVE-2026-0001
+          component: submariner-gateway-0-99")
+update_stage_yaml_data_section "$SKIPF/$STAGE_F" "$NOTES_YAML" >/dev/null
+update_stage_yaml_data_section "$SKIPF/$STAGE_F" "$NOTES_YAML" >/dev/null
+assert_eq "release-notes update keeps skipFilter" "$(yq '.spec.data.skipFilter' "$SKIPF/$STAGE_F")" "true"
+assert_eq "release-notes update writes new type" "$(yq '.spec.data.releaseNotes.type' "$SKIPF/$STAGE_F")" "RHSA"
+assert_eq "release-notes update writes the CVE" "$(yq '.spec.data.releaseNotes.cves[0].key' "$SKIPF/$STAGE_F")" "CVE-2026-0001"
+assert_eq "repeated update leaves one skipFilter" "$(grep -c 'skipFilter' "$SKIPF/$STAGE_F")" "1"
+assert_eq "spec keys after data survive" "$(yq '.spec.snapshot' "$SKIPF/$STAGE_F")" "submariner-0-99-snap"
+rc=0; out=$(val "$STAGE_F") || rc=$?
+assert_eq "updated stage YAML still validates" "$rc" "0"
+# Without skipFilter (older stage YAML) the update is unchanged
+yq -i 'del(.spec.data.skipFilter)' "$SKIPF/$STAGE_F"
+update_stage_yaml_data_section "$SKIPF/$STAGE_F" "$NOTES_YAML" >/dev/null
+assert_eq "no skipFilter stays absent" "$(yq '.spec.data | has("skipFilter")' "$SKIPF/$STAGE_F")" "false"
+assert_eq "no-skipFilter update keeps notes" "$(yq '.spec.data.releaseNotes.type' "$SKIPF/$STAGE_F")" "RHSA"
+
+# A merge key at spec level (inheriting data from an anchor) is rejected too
+yq 'del(.spec.data) | .spec.releasePlan = "submariner-release-plan-prod-0-99"' "$SKIPF/$STAGE_F" >"$SKIPF/specmerge-base.yaml"
+awk '{print} /^spec:$/ {print "  <<: {data: {skipFilter: true, releaseNotes: {type: RHBA}}}"}' "$SKIPF/specmerge-base.yaml" >"$SKIPF/specmerge-prod.yaml"
+rc=0; out=$(val "$SKIPF/specmerge-prod.yaml") || rc=$?
+assert_eq "validator rejects a spec-level merge key on prod" "$rc" "1"
+assert_contains "spec-level merge rejection is the skipFilter guard" "$out" "must not be set on a prod"
+
+# Root-level merge key is rejected on prod
+{ echo "<<: {spec: {releasePlan: submariner-release-plan-prod-0-99, snapshot: s, data: {skipFilter: true, releaseNotes: {type: RHBA}}}}"; yq 'del(.spec)' "$SKIPF/$STAGE_F"; } >"$SKIPF/rootmerge-prod.yaml"
+rc=0; out=$(val "$SKIPF/rootmerge-prod.yaml") || rc=$?
+assert_eq "validator rejects a root-level merge key on prod" "$rc" "1"
+
+# The release-notes step refuses (and leaves the file alone) when it would lose skipFilter
+yq -i '.spec.data.skipFilter = true' "$SKIPF/$STAGE_F"
+yq -i '.spec.data style="flow"' "$SKIPF/$STAGE_F"
+BEFORE=$(cat "$SKIPF/$STAGE_F")
+rc=0; update_stage_yaml_data_section "$SKIPF/$STAGE_F" "$NOTES_YAML" >/dev/null 2>&1 || rc=$?
+assert_eq "release-notes update refuses to drop skipFilter" "$rc" "1"
+assert_eq "refused update leaves the stage YAML unchanged" "$(cat "$SKIPF/$STAGE_F")" "$BEFORE"
+
+# An unrelated skipFilter key outside spec.data survives promotion
+mkdir -p "$SKIPF/h/releases/0.97/stage"
+(cd "$SKIPF/h" && "$REPO_SCRIPTS/generate-component-release.sh" 0.97.1 submariner-0-97-snap stage 20261209 >/dev/null 2>&1)
+HF=$(ls "$SKIPF"/h/releases/0.97/stage/*.yaml)
+yq -i '.metadata.annotations.skipFilter = "keep"' "$HF"
+HP=$(cd "$SKIPF/h" && "$REPO_SCRIPTS/generate-component-release.sh" 0.97.1 submariner-0-97-snap prod 20261210 2>/dev/null)
+assert_eq "promotion keeps unrelated skipFilter annotation" "$(yq '.metadata.annotations.skipFilter' "$SKIPF/h/$HP")" "keep"
+assert_eq "promotion still drops spec.data.skipFilter" "$(yq '.spec.data | has("skipFilter")' "$SKIPF/h/$HP")" "false"
+
+# A hand-edited stage YAML with a flow-style key survives the sed; generation must fail
+# and leave no prod file behind.
+mkdir -p "$SKIPF/g/releases/0.98/stage"
+(cd "$SKIPF/g" && "$REPO_SCRIPTS/generate-component-release.sh" 0.98.1 submariner-0-98-snap stage 20261209 >/dev/null 2>&1)
+SF=$(ls "$SKIPF"/g/releases/0.98/stage/*.yaml)
+yq -i '.spec.data style="flow"' "$SF"
+rc=0; out=$(cd "$SKIPF/g" && "$REPO_SCRIPTS/generate-component-release.sh" 0.98.1 submariner-0-98-snap prod 20261210 2>&1) || rc=$?
+assert_eq "prod generation fails when a flow-style skipFilter survives" "$rc" "1"
+assert_contains "flow-style failure names skipFilter" "$out" "must not set skipFilter"
+assert_eq "failed prod generation leaves no file" "$(ls -A "$SKIPF/g/releases/0.98/prod" 2>/dev/null | wc -l | tr -d ' ')" "0"
+
+echo ""
 if [ "$FAIL" -eq 0 ]; then
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
   echo "All $PASS tests passed"

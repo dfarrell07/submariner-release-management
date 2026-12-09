@@ -266,8 +266,23 @@ update_stage_yaml_data_section() {
     # Extract everything before "  data:" (excluding the data: line itself)
     sed -n '1,/^  data:/p' "$STAGE_YAML" | head -n -1 > "$TMPFILE"
 
-    # Add new releaseNotes section
-    echo "$RELEASE_NOTES_YAML" >> "$TMPFILE"
+    # Keep other spec.data keys (e.g. stage skipFilter): lines of the old data block at
+    # 4-space key level other than releaseNotes, with their nested lines.
+    local KEEP_YAML
+    KEEP_YAML=$(tail -n +"$((DATA_LINE + 1))" "$STAGE_YAML" | awk '
+      /^  [^ #]/ { exit }
+      /^    [^ #]/ { keep = ($0 !~ /^    releaseNotes:/) }
+      /^    #/ { keep = 0 }
+      keep { print }')
+
+    # Add new releaseNotes section (data: header, kept keys, then the notes)
+    if [[ -n "$KEEP_YAML" ]]; then
+      echo "${RELEASE_NOTES_YAML%%$'\n'*}" >> "$TMPFILE"
+      echo "$KEEP_YAML" >> "$TMPFILE"
+      echo "${RELEASE_NOTES_YAML#*$'\n'}" >> "$TMPFILE"
+    else
+      echo "$RELEASE_NOTES_YAML" >> "$TMPFILE"
+    fi
 
     # Find next key at same indentation (2 spaces - spec level)
     local NEXT_KEY_LINE
@@ -283,6 +298,14 @@ update_stage_yaml_data_section() {
     # YAML has no data: section - append new section at end
     cp "$STAGE_YAML" "$TMPFILE"
     echo "$RELEASE_NOTES_YAML" >> "$TMPFILE"
+  fi
+
+  # Fail closed if the rewrite lost skipFilter (unusual data layouts): keep the original
+  if [[ "$(yq '(.spec.data // {}) | has("skipFilter")' "${STAGE_YAML}.bak")" == "true" ]] &&
+     [[ "$(yq '(.spec.data // {}) | has("skipFilter")' "$TMPFILE")" != "true" ]]; then
+    echo "❌ ERROR: updating release notes would drop spec.data.skipFilter; stage YAML left unchanged" >&2
+    echo "Edit spec.data.releaseNotes by hand, keeping skipFilter." >&2
+    return 1
   fi
 
   # Replace original with updated
