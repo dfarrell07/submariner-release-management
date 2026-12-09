@@ -144,7 +144,7 @@ See `.agents/workflows/skip-completed-steps.md`.
 | 13 | Apply 7 FBC releases with `make apply`. Each publishes catalog to stage index for its OCP version. |
 | 13b | Check all 7 Released conditions. Same debug process as 10b. All must succeed before QE handoff. |
 | 14 | Extract catalog URLs from snapshots. Create Jira ticket for QE with 7 URLs. **Wait for QE approval before prod.** |
-| 15 | Copy stage YAML to prod directory. Change name (stage→prod) and releasePlan (stage-0-X→prod-0-X). Same snapshot/notes. |
+| 15 | Copy stage YAML to prod. Change name (stage→prod), releasePlan (stage-0-X→prod-0-X); drop `skipFilter`. Same snapshot/notes. |
 | 16 | Apply prod release. Pipeline publishes to registry.redhat.io (production). Same 9 images as stage. |
 | 16b | Verify prod pipeline succeeded. Same debug process as 10b. |
 | 17 | Copy 7 FBC stage YAMLs to prod directories. Change names and releasePlans. Same snapshots - catalog URLs work for both. |

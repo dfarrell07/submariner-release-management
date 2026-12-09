@@ -71,6 +71,14 @@ Opens pipeline run details in Konflux UI at `https://konflux-ui.apps.kflux-prd-r
 - Consistent failures across retries
 - Code/config changes needed
 
+**Stage `olm.unmapped_references` after the filter dropped a component:** verify-conforma fails for
+a `registry.redhat.io/...@sha256:` CSV reference that 404s, and the filter task's component count is
+higher than the count verify-conforma saw (an unchanged component matched an earlier stage advisory).
+Generated stage Releases set `spec.data.skipFilter: true` (stage only; never on prod) so this does not
+occur. If an older stage YAML lacks it, add the key and apply it as a new `-NN` Release. Same-snapshot
+re-applies then run in full instead of exiting early with `skip_release`. Background:
+konflux-ci/release-service-catalog#2432 was closed as by design; `skipFilter` is the supported override.
+
 ## Retry Failed Release
 
 If determined to be infra failure, agent prepares retry, then user applies.

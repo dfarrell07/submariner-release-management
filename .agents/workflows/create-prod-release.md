@@ -20,6 +20,8 @@ Create prod YAML with QE-verified release notes.
    - Change `spec.releasePlan` (stage-0-X → prod-0-X)
    - Keep `spec.snapshot` the same (tested snapshot from stage)
    - Keep `spec.data.releaseNotes` the same (verified notes from stage)
+   - Delete `spec.data.skipFilter` if the stage YAML has it (stage only; validation rejects it on prod).
+     Prefer `scripts/generate-component-release.sh <version> <snapshot> prod <date>`, which does this.
    - Save to `releases/0.X/prod/submariner-0-X-Y-prod-*.yaml`
 
 3. **Commit prod YAML**
