@@ -1,5 +1,12 @@
 # CLAUDE.md
 
+## Repository Ownership
+
+Daniel Farrell is this repository's sole maintainer. Agents push branches to his fork
+(`dfarrell07/submariner-release-management`), open the PR to `stolostron/submariner-release-management`,
+and merge it once CI is green, without asking first. Anything beyond that (releases, repository
+settings) still needs him.
+
 ## Run Next Release Step
 
 @/autorelease
