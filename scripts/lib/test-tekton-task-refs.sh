@@ -9,6 +9,9 @@
 # checked for real rather than stubbed.
 # shellcheck disable=SC2034  # VERSION/MAJOR_MINOR/PATCHER_SCRIPT are read by sourced funcs
 set -euo pipefail
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+_git_local_vars=$(git rev-parse --local-env-vars)
+for _v in $_git_local_vars; do unset "$_v"; done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _TEST_SCRIPT_DIR="$SCRIPT_DIR"  # save before source overwrites SCRIPT_DIR
