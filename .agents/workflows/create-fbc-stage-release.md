@@ -55,8 +55,8 @@ For an explicitly reviewed manual recovery build, retain actual source/build
 provenance and all checks; do not fabricate PaC labels to satisfy the helper.
 If the helper selects a different snapshot, use independent verification of the
 exact replacement, then `scripts/generate-fbc-release.sh` with that snapshot and
-a distinct stage Release name. Validate the YAML with `make test-remote FILE=...`
-and repository checks before application. Preserve failed-attempt evidence.
+a distinct stage Release name. Validate the YAML with
+`make validate-file-remote FILE=...` before application. Preserve failed-attempt evidence.
 
 Build/test success does not prove installation or operator compatibility. Inspect
 whether installation ran, which bundle/channel it selected and the cluster version;

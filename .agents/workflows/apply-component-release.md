@@ -10,16 +10,15 @@ Apply component YAML to cluster.
 
 ## Apply Release
 
-Agent provides user with commands:
+Agent provides user with commands. `make apply` validates the release file (schema,
+cluster references, bundle images, CVEs) and applies it only if that passes:
 
 ```bash
 # For stage (Step 10):
-make test-remote FILE=releases/0.X/stage/submariner-0-X-Y-stage-YYYYMMDD-01.yaml
 make apply FILE=releases/0.X/stage/submariner-0-X-Y-stage-YYYYMMDD-01.yaml
 make watch NAME=submariner-0-X-Y-stage-YYYYMMDD-01
 
 # For prod (Step 16):
-make test-remote FILE=releases/0.X/prod/submariner-0-X-Y-prod-YYYYMMDD-01.yaml
 make apply FILE=releases/0.X/prod/submariner-0-X-Y-prod-YYYYMMDD-01.yaml
 make watch NAME=submariner-0-X-Y-prod-YYYYMMDD-01
 ```

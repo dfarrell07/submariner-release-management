@@ -9,13 +9,13 @@ assume a fixed catalog count.
 
 ```bash
 FILE=releases/fbc/4-19/stage/submariner-fbc-4-19-0-23-4-stage-YYYYMMDD-02.yaml
-make test-remote FILE="$FILE"
 make apply FILE="$FILE"
 NAME=$(yq -r '.metadata.name' "$FILE")
 make watch NAME="$NAME"
 ```
 
-Replace the example with the exact reviewed file. Confirm its snapshot is the
+`make apply` validates the file first. Replace the example with the exact reviewed
+file. Confirm its snapshot is the
 verified candidate and its ReleasePlan/admission matches the requested environment.
 Apply requires explicit authorization; stage authorization does not authorize
 production. For production, use the exact QE-approved stage snapshot and follow

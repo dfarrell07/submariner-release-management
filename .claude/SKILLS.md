@@ -306,7 +306,7 @@ make create-fbc-releases VERSION=0.22.1 TYPE=prod    # Production
 2. Verifies FBC snapshots (push events, tests passed, bundle SHAs match)
 3. Verifies component SHAs across 10 sources (operator repo → registry → FBC GitHub → 6 snapshots)
 4. Generates Release YAMLs for applicable active OCP versions
-5. Validates YAMLs with `make test-remote`
+5. Validates each YAML with `make validate-file-remote` (prod: `make validate-file`)
 6. Automatically commits with descriptive message
 
 **After running:**
@@ -348,7 +348,7 @@ make create-component-release VERSION=0.22.1 TYPE=prod    # Production
 
 1. Verifies the selected branch-build snapshot (tests passed, 9 components)
 2. Generates Release YAML (stage or prod mode)
-3. Validates with make test-remote
+3. Validates with `make validate-file-remote` (prod: `make validate-file`)
 4. Commits automatically
 
 **After running:**

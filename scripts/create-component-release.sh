@@ -628,30 +628,25 @@ validate_yaml() {
 
   echo "Validating $(basename "$YAML_FILE")..."
 
+  local _target="validate-file-remote" OUTPUT
   if [ "$RELEASE_TYPE" = "prod" ]; then
     # For prod, run local validation only (snapshot not releasable yet)
     echo "Running local validation only (prod uses same snapshot as stage)..."
-    if make -C "$GIT_ROOT" test FILE="$YAML_FILE" >/dev/null 2>&1; then
-      echo "  ✓ Validation passed"
-    else
-      echo "  ✗ Validation failed"
-      echo ""
-      echo "❌ Validation failed"
-      echo "Run 'make -C $GIT_ROOT test FILE=$YAML_FILE' for details"
-      exit 1
-    fi
+    _target="validate-file"
   else
     # For stage with notes placeholder, run full validation
     echo "Running full validation (including cluster checks)..."
-    if make -C "$GIT_ROOT" test-remote FILE="$YAML_FILE" >/dev/null 2>&1; then
-      echo "  ✓ Validation passed"
-    else
-      echo "  ✗ Validation failed"
-      echo ""
-      echo "❌ Validation failed"
-      echo "Run 'make -C $GIT_ROOT test-remote FILE=$YAML_FILE' for details"
-      exit 1
-    fi
+  fi
+
+  if OUTPUT=$(make -C "$GIT_ROOT" "$_target" FILE="$YAML_FILE" 2>&1); then
+    echo "  ✓ Validation passed"
+  else
+    printf '%s\n' "$OUTPUT"
+    echo "  ✗ Validation failed"
+    echo ""
+    echo "❌ Validation failed"
+    echo "Re-run with: make -C $GIT_ROOT $_target FILE=$YAML_FILE"
+    exit 1
   fi
 
   echo ""
@@ -725,7 +720,7 @@ Release notes: Copied from stage (QE-verified)"
   # the full trailer the operator must run after this script.
   if [ -n "${AUTORELEASE_PUSH_LOG:-}" ]; then
     _rel_name=$(basename "$YAML_FILE" .yaml)
-    # make apply already runs make test-remote as a prerequisite, so listing
+    # make apply already runs make validate-file-remote, so listing
     # it separately here would run it twice. Show only apply/watch.
     printf '\n  cd %s\n  git push %s %s\n  make apply FILE=%s\n  make watch NAME=%s\n' \
       "$GIT_ROOT" "$_fork" "$_branch" "$YAML_FILE" "$_rel_name" \
