@@ -204,6 +204,11 @@ verify_release() {
       # multiple releases have accumulated in the same per-OCP directory.
       STAGE_YAML=$(find "$STAGE_DIR" -name "submariner-fbc-${OCP_VERSION}-${VERSION_DASH}-stage-*.yaml" -type f | sort | tail -1)
       [ -z "$STAGE_YAML" ] && continue
+      # A duplicate key would silently change which snapshot is read.
+      if ! (cd "$GIT_ROOT" && yamllint "$STAGE_YAML"); then
+        echo "❌ ERROR: Stage YAML fails yamllint: $STAGE_YAML" >&2
+        exit 1
+      fi
       # Parse the Release object, not a similarly named annotation or comment.
       if ! SNAPSHOT=$(yq -o=json '.' "$STAGE_YAML" | jq -er \
         --arg name "$(basename "$STAGE_YAML" .yaml)" \
@@ -361,6 +366,7 @@ validate_yamls() {
     else
       printf '%s\n' "$OUTPUT"
       echo "  ✗ Validation failed"
+      printf 'Re-run with: make -C %q %s FILE=%q\n' "$GIT_ROOT" "$_target" "$YAML_FILE"
       VALIDATION_FAILED=$((VALIDATION_FAILED + 1))
     fi
   done
@@ -368,7 +374,6 @@ validate_yamls() {
   if [ $VALIDATION_FAILED -gt 0 ]; then
     echo ""
     echo "❌ $VALIDATION_FAILED YAML(s) failed validation"
-    echo "Re-run one with: make -C $GIT_ROOT $_target FILE=<yaml>"
     exit 1
   fi
 

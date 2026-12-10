@@ -241,6 +241,11 @@ verify_release() {
       echo "Run stage creation first: $0 $VERSION stage"
       exit 1
     fi
+    # A duplicate key would silently change what is copied to prod.
+    if ! (cd "$GIT_ROOT" && yamllint "$STAGE_YAML"); then
+      echo "❌ ERROR: Stage YAML fails yamllint: $STAGE_YAML" >&2
+      exit 1
+    fi
     # Prod copies the stage notes and componentProd depends on releaseNotes. Only
     # prod stops: stage is generated with an empty placeholder and may be applied
     # before notes exist so FBC work can proceed. Zero issues is plausible but also
@@ -645,7 +650,7 @@ validate_yaml() {
     echo "  ✗ Validation failed"
     echo ""
     echo "❌ Validation failed"
-    echo "Re-run with: make -C $GIT_ROOT $_target FILE=$YAML_FILE"
+    printf 'Re-run with: make -C %q %s FILE=%q\n' "$GIT_ROOT" "$_target" "$YAML_FILE"
     exit 1
   fi
 
@@ -690,7 +695,7 @@ Release notes: Copied from stage (QE-verified)"
   fi
 
   # Create commit
-  git commit -s -m "$COMMIT_MSG" || {
+  git commit -s -m "$COMMIT_MSG" --only -- "$YAML_FILE" || {
     echo "❌ ERROR: Failed to create commit"
     exit 1
   }

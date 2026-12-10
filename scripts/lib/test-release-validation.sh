@@ -18,6 +18,7 @@ trap 'rm -rf "$TMP"' EXIT
 ROOT="$TMP/repo"
 BIN="$TMP/bin"
 SPY="$TMP/spy"
+ARGS="$TMP/args"
 mkdir -p "$ROOT/releases" "$BIN"
 cp -R "$REPO_ROOT/Makefile" "$REPO_ROOT/scripts" "$ROOT/"
 
@@ -29,8 +30,8 @@ chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"
 
 for check in release-references bundle-images cve-fixes; do
-  printf '#!/bin/sh\necho %s >> "%s"\n[ ! -e "%s" ] || { echo "%s says no"; exit 1; }\n' \
-    "$check" "$SPY" "$TMP/fail-$check" "$check" > "$ROOT/scripts/validate-$check.sh"
+  printf '#!/bin/sh\necho %s >> "%s"\necho "$#:$1" >> "%s"\n[ ! -e "%s" ] || { echo "%s says no"; exit 1; }\n' \
+    "$check" "$SPY" "$ARGS" "$TMP/fail-$check" "$check" > "$ROOT/scripts/validate-$check.sh"
 done
 
 GOOD="$ROOT/releases/good.yaml"
@@ -49,6 +50,19 @@ spec:
   snapshot: submariner-fbc-4-16-20260101-000000-000
 EOF
 grep -v '^  snapshot:' "$GOOD" > "$BAD"
+# A component release whose only fault is one the data validator catches.
+BAD_CVE="$ROOT/releases/bad-cve.yaml"
+{
+  sed 's/fbc-/component-/; s/-fbc//; s/-4-16//' "$GOOD"
+  cat <<'EOF'
+  data:
+    releaseNotes:
+      type: RHSA
+      cves:
+        - key: CVE-nope
+          component: gateway-0-99
+EOF
+} > "$BAD_CVE"
 
 PASS=0 FAIL=0
 assert_eq() {
@@ -95,7 +109,29 @@ for spec in create-fbc-releases.sh:validate_yamls create-component-release.sh:va
   assert_eq "failed cluster check fails" "$RC" 1
   assert_contains "failed cluster check says why" "$OUT" "bundle-images says no"
   rm -f "$TMP/fail-bundle-images"
+
+  validate "$script" "$fn" prod "$BAD_CVE"
+  assert_eq "bad CVE ID fails" "$RC" 1
+  assert_contains "bad CVE ID says why" "$OUT" "Invalid CVE format"
+  assert_contains "failure says how to re-run" "$OUT" \
+    "Re-run with: make -C $(printf %q "$ROOT") validate-file FILE=$(printf %q "$BAD_CVE")"
 done
+
+echo "=== stage YAML read for prod ==="
+for spec in create-fbc-releases.sh:releases/fbc/4-16/stage/submariner-fbc-4-16-0-99-0-stage-20260101-01.yaml \
+  create-component-release.sh:releases/0.99/stage/submariner-0-99-0-stage-20260101-01.yaml; do
+  script=${spec%:*} stage_yaml="$ROOT/${spec#*:}"
+  mkdir -p "${stage_yaml%/*}"
+  { cat "$GOOD"; echo "  snapshot: submariner-fbc-4-16-other"; } > "$stage_yaml"
+  OUT=$(bash -c '
+    source "$1"
+    GIT_ROOT="$2" RELEASE_TYPE=prod VERSION=0.99.0 OCP_FILTER=""
+    verify_release
+  ' _ "$REPO_ROOT/scripts/$script" "$ROOT" 2>&1) && RC=0 || RC=$?
+  assert_eq "$script: duplicate key in stage YAML fails" "$RC" 1
+  assert_contains "$script: says why" "$OUT" "duplication of key"
+done
+rm -r "$ROOT/releases/fbc" "$ROOT/releases/0.99"
 
 echo "=== make apply ==="
 : > "$SPY"
@@ -104,10 +140,14 @@ assert_eq "apply works without npx, shellcheck or gitlint" "$RC" 0
 assert_contains "apply runs the cluster-backed checks first" "$(tr '\n' ' ' < "$SPY")" \
   "${REMOTE}oc apply -n submariner-tenant -f $GOOD"
 
-for case in bad-yaml bundle-images; do
+for case in bad-yaml bad-cve bundle-images; do
   : > "$SPY"
   file=$GOOD
-  if [ "$case" = bad-yaml ]; then file=$BAD; else : > "$TMP/fail-$case"; fi
+  case "$case" in
+    bad-yaml) file=$BAD ;;
+    bad-cve) file=$BAD_CVE ;;
+    *) : > "$TMP/fail-$case" ;;
+  esac
   OUT=$(make -C "$ROOT" apply FILE="$file" 2>&1) && RC=0 || RC=$?
   rm -f "$TMP/fail-$case"
   assert_eq "$case: apply fails" "$([ "$RC" -ne 0 ] && echo failed || echo passed)" failed
@@ -120,6 +160,11 @@ cp "$BAD" "$ROOT/releases/twin.yaml draft.yaml"
 : > "$SPY"
 OUT=$(make -C "$ROOT" apply FILE="$ROOT/releases/twin.yaml draft.yaml" 2>&1) && RC=0 || RC=$?
 assert_eq "name with a space: invalid file is not applied" "$(grep -c '^oc apply' "$SPY" || true)" 0
+cp "$GOOD" "$ROOT/releases/twin.yaml draft.yaml"
+: > "$ARGS"
+OUT=$(make -C "$ROOT" apply FILE="$ROOT/releases/twin.yaml draft.yaml" 2>&1) && RC=0 || RC=$?
+assert_eq "name with a space: valid file passes" "$RC" 0
+assert_eq "each cluster check gets that one file" "$(sort -u "$ARGS")" "1:$ROOT/releases/twin.yaml draft.yaml"
 rm "$ROOT/releases/twin.yaml" "$ROOT/releases/twin.yaml draft.yaml"
 
 echo "=== unrelated files ==="
