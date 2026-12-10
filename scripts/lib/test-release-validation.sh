@@ -10,7 +10,7 @@ set -euo pipefail
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 _git_local_vars=$(git rev-parse --local-env-vars)
 for _v in $_git_local_vars; do unset "$_v"; done
-unset MAKEFLAGS MFLAGS MAKELEVEL FILE
+unset MAKEFLAGS MFLAGS MAKELEVEL FILE AUTORELEASE_PUSH_LOG
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TMP=$(mktemp -d)

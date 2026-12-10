@@ -12,6 +12,8 @@ set -euo pipefail
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 _git_local_vars=$(git rev-parse --local-env-vars)
 for _v in $_git_local_vars; do unset "$_v"; done
+# A pre-commit run inside autorelease must not add the fixtures' pushes to its log.
+unset AUTORELEASE_PUSH_LOG
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../create-component-release.sh"
@@ -415,6 +417,8 @@ for content in 'spec: [' $'spec:\n  snapshot: one\n  snapshot: two' $'spec:\n  d
   assert_eq "committed record '$label' stops before writes" "$MAIN_RC:$MAIN_CALLS" "1:"
   assert_contains "committed record '$label' is named" "$MAIN_OUT" \
     "cannot use the committed releases/0.99/stage/submariner-0-99-0-stage-20260104-01.yaml"
+  [[ "$content" != *'snapshot: two'* ]] ||
+    assert_contains "the lint report says why" "$MAIN_OUT" "duplication of key"
 done
 git -C "$GIT_ROOT" rm -qf "$bad"
 git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm restore
