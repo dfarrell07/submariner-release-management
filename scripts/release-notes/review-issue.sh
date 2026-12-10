@@ -3,6 +3,8 @@
 # Args: ISSUE_KEY VERSION STAGE_YAML OUTPUT_FILE DECISION_FILE
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/platform.sh"
+
 if [[ $# -ne 5 ]]; then
   echo "Usage: $0 ISSUE_KEY VERSION STAGE_YAML OUTPUT_FILE DECISION_FILE" >&2
   exit 1

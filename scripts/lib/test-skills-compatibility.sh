@@ -2,6 +2,8 @@
 # Static compatibility contract for the shared Claude and Codex skills.
 set -u
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 

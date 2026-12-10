@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Pre-commit hook: Run make test before allowing commit
 
+source "$(git rev-parse --show-toplevel)/scripts/lib/platform.sh"
+
 # Tests use disposable repositories and linked worktrees. Do not let Git's
 # hook environment redirect their commands to the caller's repository/index.
 mapfile -t git_local_env < <(git rev-parse --local-env-vars)

@@ -6,6 +6,8 @@
 # Run: ./scripts/lib/test-parallel-jobs.sh
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 PASS=0 FAIL=0

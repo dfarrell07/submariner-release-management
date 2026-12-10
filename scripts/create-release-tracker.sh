@@ -3,6 +3,8 @@
 # Creates a parent Task with 15-19 Sub-task children (one per workflow step)
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/jira-tracker.sh
 source "$SCRIPT_DIR/lib/jira-tracker.sh"

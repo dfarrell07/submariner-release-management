@@ -10,6 +10,8 @@
 # gate, review, hint, or manual steps.
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GIT_ROOT="$(cd "$SCRIPT_DIR" && git rev-parse --show-toplevel 2>/dev/null || echo "")"
 _LIB_DIR="$SCRIPT_DIR/lib"

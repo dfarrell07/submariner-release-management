@@ -3,6 +3,8 @@
 # Run: ./scripts/lib/test-parse-ec-log.sh
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PARSE="$SCRIPT_DIR/parse-ec-log.sh"
 

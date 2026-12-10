@@ -3,6 +3,8 @@
 # Output: ${RELEASE_NOTES_DATA:-/tmp/release-notes-data.json}
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/platform.sh"
+
 # ============================================================================
 # Argument Parsing
 # ============================================================================

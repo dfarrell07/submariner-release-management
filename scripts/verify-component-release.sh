@@ -20,6 +20,8 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/platform.sh"
+
 # ============================================================================
 # Argument Parsing and Version Detection
 # ============================================================================

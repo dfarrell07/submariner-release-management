@@ -13,6 +13,8 @@
 #   1: one or more components failed
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUBMARINER_BASE="$HOME/go/src/submariner-io"
 

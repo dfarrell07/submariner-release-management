@@ -9,6 +9,8 @@
 # shellcheck disable=SC2034  # ground-truth globals are read by the sourced lib
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/tracker-drift.sh"
 

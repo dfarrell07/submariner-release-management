@@ -3,6 +3,8 @@
 # Run: ./scripts/lib/test-linux-vm.sh
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 VM="$SCRIPT_DIR/../linux-vm.sh"

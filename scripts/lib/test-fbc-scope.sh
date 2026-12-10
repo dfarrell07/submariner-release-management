@@ -6,6 +6,8 @@
 # driven here against a throwaway fixture tree of empty dated YAML files.
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/fbc-scope.sh"
 

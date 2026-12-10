@@ -9,6 +9,9 @@
 # is a fixture (DENY_RULES_FILE) and the clock is frozen (DENY_RULES_NOW).
 # shellcheck disable=SC2034,SC1090  # globals read by the sourced script's functions
 set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 _git_local_vars=$(git rev-parse --local-env-vars)
 for _v in $_git_local_vars; do unset "$_v"; done

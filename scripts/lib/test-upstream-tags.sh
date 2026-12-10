@@ -4,6 +4,8 @@
 # shellcheck disable=SC2329  # _git_ls_remote is called by the sourced library
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/upstream-tags.sh"
 

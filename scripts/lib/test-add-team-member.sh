@@ -3,6 +3,8 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 ADD_TEAM_MEMBER="$SCRIPT_ROOT/add-team-member.sh"
 TEST_ROOT=$(mktemp -d)

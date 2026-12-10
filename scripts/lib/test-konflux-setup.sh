@@ -7,6 +7,8 @@
 # headers in scripts/tests/fixtures/operator-tekton. Needs yq, as the scripts do.
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 # A hook can export GIT_DIR and friends. Fixture git commands must not use the
 # caller's repository, index or object database.
 while IFS= read -r git_env; do unset "$git_env"; done < <(git rev-parse --local-env-vars)

@@ -9,6 +9,8 @@
 #                                   # DENY_RULES_FILE is read by the sourced library
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB="$SCRIPT_DIR/deny-rules.sh"
 

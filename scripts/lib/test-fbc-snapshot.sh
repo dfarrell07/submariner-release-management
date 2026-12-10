@@ -5,6 +5,8 @@
 # Stub the external commands on PATH so no network is used.
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/fbc-snapshot.sh"
 

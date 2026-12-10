@@ -5,6 +5,8 @@
 # shellcheck disable=SC2034  # globals set here are read by run_conductor across subshell boundary
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Must be true BEFORE sourcing so the main block in autorelease.sh is skipped.

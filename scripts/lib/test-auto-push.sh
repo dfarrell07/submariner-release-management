@@ -2,6 +2,9 @@
 # Exercise source command producers and the conductor consumer; no network writes.
 # shellcheck disable=SC2034  # Globals are read by sourced functions/subprocess stubs.
 set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 RELEASE_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 while IFS= read -r git_env; do unset "$git_env"; done < <(git rev-parse --local-env-vars)
 _AUTORELEASE_TESTING=true

@@ -3,6 +3,8 @@
 # Usage: ./scripts/release-notes/test-workflow.sh [VERSION]
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/platform.sh"
+
 if [[ ${1:-} == --review-contract ]]; then
   SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   exec "$SCRIPT_DIR/test-review-contract.sh"

@@ -4,6 +4,8 @@
 # Output: Updated stage YAML + git commit
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/platform.sh"
+
 # ============================================================================
 # Initialize
 # ============================================================================

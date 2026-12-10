@@ -17,6 +17,8 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/platform.sh"
+
 # Validate arguments
 if [ $# -ne 5 ]; then
   echo "❌ ERROR: Invalid number of arguments" >&2

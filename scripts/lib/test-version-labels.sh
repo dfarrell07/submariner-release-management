@@ -3,6 +3,8 @@
 # shellcheck disable=SC2034  # Globals are read by the sourced implementation.
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 LABEL_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/update-version-labels.sh"
 TEST_ROOT=$(mktemp -d)
 trap 'rm -rf "$TEST_ROOT"' EXIT

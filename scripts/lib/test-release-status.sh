@@ -2,6 +2,9 @@
 # Exercise the real status decisions and component-readiness CLI with local fixtures.
 # shellcheck disable=SC2034  # Status functions consume these globals.
 set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/integration-tests.sh"
 source "$SCRIPT_DIR/fbc-snapshot.sh"

@@ -9,6 +9,9 @@
 # shellcheck disable=SC2034  # VERSION/RELEASE_TYPE/TRACKER/SNAPSHOT_NAME are read by the sourced gate
 # shellcheck disable=SC2329  # stubs are called by the sourced main
 set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 _git_local_vars=$(git rev-parse --local-env-vars)
 for _v in $_git_local_vars; do unset "$_v"; done

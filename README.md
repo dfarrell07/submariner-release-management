@@ -91,10 +91,20 @@ Release notes, the release tracker and autorelease use `acli`. Log in once:
 
 ## macOS
 
-Scripts need Homebrew bash and GNU tools; `make` puts them on `PATH`.
+Scripts need Homebrew bash and GNU tools. `make` puts them on `PATH`, and so does a script run directly
+([`scripts/lib/platform.sh`](scripts/lib/platform.sh)). This needs macOS 12.3 or newer.
 
 ```bash
-brew install bash coreutils findutils gnu-sed grep gnupg jq yq
+brew install bash coreutils findutils gnu-sed grep gnupg jq yq yamllint
+```
+
+`make test` also needs `shellcheck`, `node` (for `npx`) and `gitlint`. It and `make add-fbc-ocp-version`
+need a `python3` that can import `yaml` (PyYAML). Homebrew's Python refuses `pip install`, so use a
+virtual environment and put it first on `PATH`:
+
+```bash
+python3 -m venv ~/.venvs/srm && ~/.venvs/srm/bin/pip install pyyaml
+export PATH="$HOME/.venvs/srm/bin:$PATH"
 ```
 
 ### RPM lockfiles on macOS

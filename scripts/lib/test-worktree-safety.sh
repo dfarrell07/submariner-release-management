@@ -3,6 +3,8 @@
 # shellcheck disable=SC2034  # Globals are consumed by the sourced scripts.
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 RELEASE_SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_ROOT=$(mktemp -d)
 TEST_OWNER_PID=$BASHPID

@@ -4,6 +4,8 @@
 # Output: ${RELEASE_NOTES_TOPICS:-/tmp/release-notes-topics.json}
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/platform.sh"
+
 # ============================================================================
 # Initialize
 # ============================================================================

@@ -3,6 +3,8 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/platform.sh"
+
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REVIEW_SCRIPT="$SCRIPT_DIR/review.sh"
 TEST_ROOT=$(cd "$(mktemp -d)" && pwd -P) # canonical: macOS /var is a symlink to /private/var

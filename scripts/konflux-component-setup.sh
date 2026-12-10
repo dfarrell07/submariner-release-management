@@ -25,6 +25,8 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/lib/platform.sh"
+
 # Locate this script's directory so shared libs source regardless of CWD (this
 # script cds into component repos during execution). Computed before any cd.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

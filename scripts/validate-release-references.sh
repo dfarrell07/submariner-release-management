@@ -3,6 +3,8 @@
 
 set -euo pipefail
 
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/platform.sh"
+
 # Check cluster auth before attempting any oc commands
 if ! command -v oc &>/dev/null; then
   echo "❌ ERROR: oc not installed — install the OpenShift CLI first" >&2

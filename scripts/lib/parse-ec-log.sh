@@ -38,6 +38,8 @@
 
 set -euo pipefail
 
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/platform.sh"
+
 LOG_FILE="${1:-}"
 
 if [ -z "$LOG_FILE" ]; then

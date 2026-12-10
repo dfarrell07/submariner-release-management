@@ -3,6 +3,8 @@
 # Run: make test-tracker
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Source library (once — readonly arrays crash on re-source)

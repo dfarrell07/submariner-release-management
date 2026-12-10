@@ -3,6 +3,8 @@
 
 set -euo pipefail
 
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/platform.sh"
+
 usage() {
   echo "Usage: $0 <username> [admin|maintainer|contributor]" >&2
 }

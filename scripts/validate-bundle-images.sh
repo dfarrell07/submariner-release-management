@@ -10,6 +10,8 @@
 
 set -euo pipefail
 
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib/platform.sh"
+
 validate_file() {
   local file=$1
   echo "Validating bundle images in $file..."

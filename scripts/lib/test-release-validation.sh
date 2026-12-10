@@ -7,6 +7,7 @@
 # cluster-backed validators and oc are stubbed; npx, shellcheck and gitlint are
 # made to fail, as on a machine that lacks them.
 set -euo pipefail
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/platform.sh"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 _git_local_vars=$(git rev-parse --local-env-vars)
 for _v in $_git_local_vars; do unset "$_v"; done

@@ -12,6 +12,9 @@
 #   1: Failure (prerequisites, validation, or commit failed)
 
 set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/lib/platform.sh"
+
 # shellcheck source=lib/fbc-scope.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/fbc-scope.sh"
 
