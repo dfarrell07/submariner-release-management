@@ -20,8 +20,7 @@ the snapshot's component images.
 
 ```bash
 # One-time setup
-# Create API token at: https://id.atlassian.com/manage-profile/security/api-tokens
-acli jira auth login --token
+# Log in as described under "Jira login" in README.md (API token without scopes)
 acli jira auth status  # Verify authenticated
 ```
 

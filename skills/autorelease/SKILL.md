@@ -42,7 +42,8 @@ Task reuse requires completed snapshot evidence and the actual managed release-p
 a snapshot pass alone is insufficient. Repair actual failures without proactive task churn.
 See `.agents/workflows/skip-completed-steps.md` for verification and stale-tracker handling.
 
-**Requires:** `acli jira auth login --web`, `jq`, `gh`, `oc` (logged in for verifier steps), `skopeo` (for auto-close registry probes)
+**Requires:** `acli` logged in to Jira (see "Jira login" in README.md), `jq`, `gh`, `oc` (logged in for verifier steps),
+`skopeo` (for auto-close registry probes)
 
 **Arguments:** the release version followed by any supported flags supplied by the
 user. Pass them unchanged to `scripts/autorelease.sh`.

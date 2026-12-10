@@ -94,7 +94,7 @@ fi
 # instead of this clear, upfront message.
 if ! acli jira auth status </dev/null 2>/dev/null | grep -qi "authenticated\|Logged in"; then
   echo "❌ Not authenticated to Jira" >&2
-  echo "   Run: acli jira auth login --web" >&2
+  echo "   Log in: see 'Jira login' in README.md" >&2
   exit 1
 fi
 

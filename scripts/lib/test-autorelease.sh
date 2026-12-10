@@ -1894,7 +1894,7 @@ _pf_good_oc
 acli() { return 1; }
 pf=$(run_preflight 2>&1)
 assert_contains "preflight acli-unauthed: ⚠ + login hint" "$pf" \
-  "acli — not authenticated to Jira; run: acli jira auth login --web"
+  "acli — not authenticated to Jira; see 'Jira login' in README.md"
 _pf_good_acli
 
 # Never blocks: every cred failing still returns 0 (purely additive, per plan).

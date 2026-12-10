@@ -1496,7 +1496,7 @@ run_preflight() {
   elif acli jira auth status </dev/null >/dev/null 2>&1; then
     echo "  ✓ acli — Jira authenticated" >&2
   else
-    echo "  ⚠ acli — not authenticated to Jira; run: acli jira auth login --web" >&2
+    echo "  ⚠ acli — not authenticated to Jira; see 'Jira login' in README.md" >&2
   fi
 
   # gh — push/PR steps (bundleShas, retest comments, …) call it. Unauthed today

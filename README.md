@@ -73,12 +73,21 @@ make get-fbc-urls VERSION=0.24.0 PROD_INDEX=true           # Prod operator index
 
 # Verify CVE fixes via Clair reports (requires oc login, auto-runs in add-release-notes)
 make verify-cve-fixes STAGE_YAML=releases/0.22/stage/submariner-0-22-1-stage-20260319-01.yaml
-
-# Setup acli (one-time)
-# Create API token at: https://id.atlassian.com/manage-profile/security/api-tokens
-acli jira auth login --token
-acli jira auth status
 ```
+
+### Jira login
+
+Release notes, the release tracker and autorelease use `acli`. Log in once:
+
+1. Create an API token **without scopes** at <https://id.atlassian.com/manage-profile/security/api-tokens>.
+2. Log in with your email, then paste the token at the prompt and press Enter. `--token` reads standard input,
+   and this keeps the token off the screen, out of shell history and out of files.
+
+   ```bash
+   (set +x; printf 'Jira API token: ' >&2; read -rs t; echo >&2; printf '%s\n' "$t") | acli jira auth login --site redhat.atlassian.net --email you@redhat.com --token
+   ```
+
+3. Check it with `acli jira auth status`.
 
 ## macOS
 

@@ -28,7 +28,7 @@ version; pass `--y-stream` or `--z-stream` only when the user explicitly asks
 to override that inference. The stream flags are mutually exclusive. Use
 `--qe-assignee <email>` to assign the QE subtask.
 
-**Requires:** `acli jira auth login --web` (needed even for `--dry-run`, which
+**Requires:** `acli` logged in to Jira (see "Jira login" in README.md; needed even for `--dry-run`, which
 still does a read-only Jira check for an existing tracker), `jq`
 
 ## Inputs and execution
