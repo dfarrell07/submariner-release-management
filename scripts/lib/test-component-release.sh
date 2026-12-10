@@ -405,8 +405,9 @@ assert_eq "unreadable committed manual stage stops before writes" "$MAIN_RC:$MAI
 
 # The newest committed record decides; one that can't be read must not accept a candidate.
 bad="$stage_dir/submariner-0-99-0-stage-20260104-01.yaml"
-for content in 'spec: [' $'spec:\n  snapshot: one\n  snapshot: two' $'spec:\n  data: {}'; do
-  printf '%s\n' "$content" >"$bad"
+for content in 'spec: [' $'spec:\n  snapshot: one\n  snapshot: two' $'spec:\n  data: {}' \
+  'spec:\n  snapshot: submariner-0-99-manual\0x'; do
+  printf '%b\n' "$content" >"$bad"
   git -C "$GIT_ROOT" add releases
   git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm bad
   run_main stage

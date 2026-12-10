@@ -325,14 +325,14 @@ verify_release() {
 # Given an automatic candidate, show the hint and fail only if it cannot be
 # verified as newer than the committed manual stage.
 _manual_stage_hint() {
-  local candidate="${1:-}" dir="releases/${VERSION%.*}/stage" yaml record snap snap_json
+  local candidate="${1:-}" dir="releases/${VERSION%.*}/stage" yaml blob snap snap_json
   yaml=$(git -C "$GIT_ROOT" ls-tree --name-only "HEAD:$dir" 2>/dev/null |
     awk -v prefix="submariner-${VERSION//./-}-stage-" 'index($0, prefix) == 1 && /\.yaml$/' |
     sort | tail -1) && [ -n "$yaml" ] || return 0
   # Lint first: yq would silently take the last of two snapshot keys.
-  if ! { record=$(git -C "$GIT_ROOT" show "HEAD:$dir/$yaml") &&
-         (cd "$GIT_ROOT" && yamllint - <<< "$record") >&2 &&
-         snap=$(yq -er '.spec.snapshot' - <<< "$record"); }; then
+  blob="HEAD:$dir/$yaml"
+  if ! { git -C "$GIT_ROOT" show "$blob" | (cd "$GIT_ROOT" && yamllint -) >&2 &&
+         snap=$(git -C "$GIT_ROOT" show "$blob" | yq -er '.spec.snapshot' -); }; then
     [ -n "$candidate" ] || return 0
     echo "❌ ERROR: cannot use the committed $dir/$yaml: it must lint and have .spec.snapshot." >&2
     echo "   Fix that file, or choose the snapshot with --snapshot." >&2

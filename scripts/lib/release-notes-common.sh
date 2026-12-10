@@ -501,7 +501,7 @@ commit_release_notes() {
   rm -f "${STAGE_YAML}.bak"
 
   # Check if there are any changes to commit
-  if git diff --cached --quiet; then
+  if git diff --cached --quiet -- "$STAGE_YAML"; then
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     echo "Release notes already up-to-date - no changes needed!"
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
@@ -512,7 +512,8 @@ commit_release_notes() {
   echo "$COMMIT_MSG"
 
   # Commit
-  git commit -s -m "$COMMIT_MSG"
+  # --only: anything else already staged has not been validated.
+  git commit -s -m "$COMMIT_MSG" --only -- "$STAGE_YAML"
 
   echo "✓ Changes committed"
   echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

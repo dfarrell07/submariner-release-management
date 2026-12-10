@@ -182,6 +182,30 @@ OUT=$(make -C "$ROOT" apply 2>&1) && RC=0 || RC=$?
 assert_contains "apply without FILE asks for it" "$OUT" "FILE parameter required"
 assert_eq "apply without FILE applies nothing" "$(grep -c '^oc apply' "$SPY" || true)" 0
 
+echo "=== release notes commit ==="
+NOTES="$TMP/notes"
+git init -q "$NOTES"
+git -C "$NOTES" config user.name Test
+git -C "$NOTES" config user.email test@example.com
+printf 'a: 1\n' > "$NOTES/stage.yaml"
+printf 'a: 1\n' > "$NOTES/other.yaml"
+git -C "$NOTES" add .
+git -C "$NOTES" commit -qm base
+commit_notes() {
+  OUT=$(cd "$NOTES" && bash -c 'source "$1"; commit_release_notes stage.yaml "notes" applied' \
+    _ "$REPO_ROOT/scripts/lib/release-notes-common.sh" 2>&1) && RC=0 || RC=$?
+}
+printf 'a: 2\n' > "$NOTES/other.yaml"
+git -C "$NOTES" add other.yaml
+commit_notes
+assert_eq "nothing to add: no commit despite other staged files" \
+  "$RC:$(git -C "$NOTES" rev-list --count HEAD)" "0:1"
+printf 'a: 2\n' > "$NOTES/stage.yaml"
+commit_notes
+assert_eq "only the validated file is committed" \
+  "$RC:$(git -C "$NOTES" show --name-only --format= HEAD)" "0:stage.yaml"
+assert_eq "another staged file stays staged" "$(git -C "$NOTES" diff --cached --name-only)" "other.yaml"
+
 echo
 echo "Passed: $PASS  Failed: $FAIL"
 [ "$FAIL" -eq 0 ]
