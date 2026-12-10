@@ -325,11 +325,19 @@ verify_release() {
 # Given an automatic candidate, show the hint and fail only if it cannot be
 # verified as newer than the committed manual stage.
 _manual_stage_hint() {
-  local candidate="${1:-}" dir="releases/${VERSION%.*}/stage" yaml snap snap_json
+  local candidate="${1:-}" dir="releases/${VERSION%.*}/stage" yaml record snap snap_json
   yaml=$(git -C "$GIT_ROOT" ls-tree --name-only "HEAD:$dir" 2>/dev/null |
     awk -v prefix="submariner-${VERSION//./-}-stage-" 'index($0, prefix) == 1 && /\.yaml$/' |
     sort | tail -1) && [ -n "$yaml" ] || return 0
-  snap=$(git -C "$GIT_ROOT" show "HEAD:$dir/$yaml" | yq -er '.spec.snapshot' -) || return 0
+  # Lint first: yq would silently take the last of two snapshot keys.
+  if ! { record=$(git -C "$GIT_ROOT" show "HEAD:$dir/$yaml") &&
+         (cd "$GIT_ROOT" && yamllint - <<< "$record") >&2 &&
+         snap=$(yq -er '.spec.snapshot' - <<< "$record"); }; then
+    [ -n "$candidate" ] || return 0
+    echo "❌ ERROR: cannot use the committed $dir/$yaml: it must lint and have .spec.snapshot." >&2
+    echo "   Fix that file, or choose the snapshot with --snapshot." >&2
+    return 1
+  fi
   # A deleted snapshot reads as empty. A failed read must not accept the candidate.
   if ! snap_json=$(oc get snapshot "$snap" -n submariner-tenant --ignore-not-found -o json 2>/dev/null); then
     [ -n "$candidate" ] || return 0

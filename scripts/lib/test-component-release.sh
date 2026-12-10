@@ -403,6 +403,21 @@ assert_contains "automatic build newer than the committed manual stage is select
 FAKE_OC_FAIL_STAGED=submariner-0-99-manual run_main stage
 assert_eq "unreadable committed manual stage stops before writes" "$MAIN_RC:$MAIN_CALLS" "1:"
 
+# The newest committed record decides; one that can't be read must not accept a candidate.
+bad="$stage_dir/submariner-0-99-0-stage-20260104-01.yaml"
+for content in 'spec: [' $'spec:\n  snapshot: one\n  snapshot: two' $'spec:\n  data: {}'; do
+  printf '%s\n' "$content" >"$bad"
+  git -C "$GIT_ROOT" add releases
+  git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm bad
+  run_main stage
+  label=${content//$'\n'/ }
+  assert_eq "committed record '$label' stops before writes" "$MAIN_RC:$MAIN_CALLS" "1:"
+  assert_contains "committed record '$label' is named" "$MAIN_OUT" \
+    "cannot use the committed releases/0.99/stage/submariner-0-99-0-stage-20260104-01.yaml"
+done
+git -C "$GIT_ROOT" rm -qf "$bad"
+git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm restore
+
 snaps new:06:b1:TestPassed mid:a1:b1:TestPassed old:a1:b1:TestPassed
 : >"$OC_LOG"
 run_main stage
