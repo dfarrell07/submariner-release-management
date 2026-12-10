@@ -10,7 +10,12 @@ set -euo pipefail
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 _git_local_vars=$(git rev-parse --local-env-vars)
 for _v in $_git_local_vars; do unset "$_v"; done
-unset MAKEFLAGS MFLAGS MAKELEVEL FILE AUTORELEASE_PUSH_LOG
+unset MAKEFLAGS MFLAGS MAKELEVEL FILE
+# The pre-commit hook runs this inside a real release: take none of that run's
+# settings, or the operator's yamllint and git configuration, and add nothing to its files.
+unset AUTORELEASE_PUSH_LOG BUNDLE_CACHE_DIR ALLOW_EMPTY_RELEASE_NOTES ALLOW_PRE_TAG_CANDIDATE \
+  ALLOW_UNVERIFIED_COMPONENT_VERSIONS ALLOW_UNVERIFIED_BUNDLE_VERSION GIT_TEMPLATE_DIR YAMLLINT_CONFIG_FILE
+export XDG_CONFIG_HOME=/dev/null
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TMP=$(mktemp -d)

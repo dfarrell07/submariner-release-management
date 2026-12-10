@@ -12,8 +12,11 @@ set -euo pipefail
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 _git_local_vars=$(git rev-parse --local-env-vars)
 for _v in $_git_local_vars; do unset "$_v"; done
-# A pre-commit run inside autorelease must not add the fixtures' pushes to its log.
-unset AUTORELEASE_PUSH_LOG
+# The pre-commit hook runs this inside a real release: take none of that run's
+# settings, or the operator's yamllint and git configuration, and add nothing to its files.
+unset AUTORELEASE_PUSH_LOG BUNDLE_CACHE_DIR ALLOW_EMPTY_RELEASE_NOTES ALLOW_PRE_TAG_CANDIDATE \
+  ALLOW_UNVERIFIED_COMPONENT_VERSIONS ALLOW_UNVERIFIED_BUNDLE_VERSION GIT_TEMPLATE_DIR YAMLLINT_CONFIG_FILE
+export XDG_CONFIG_HOME=/dev/null
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../create-component-release.sh"
