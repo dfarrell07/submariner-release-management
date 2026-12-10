@@ -304,6 +304,8 @@ echo "=== create-component-release main Tests ==="
 # The real main and gates, with tag lookups, tracker writes and the YAML steps
 # stubbed. get_step returns the bundleShas snapshot in _BS_SNAP, if any.
 GIT_ROOT="$FIX/root"
+# Else yamllint takes a .yamllint from above the temp directory.
+echo 'extends: default' >"$GIT_ROOT/.yamllint"
 MAIN_SPY="$FIX/main.spy"
 _git_ls_remote() {
   [ "$_LS_MODE" = missing ] && [ "${2##*/}" = shipyard ] || printf 'abc\t%s\n' "$3"
@@ -445,8 +447,11 @@ git -C "$NOTES" commit -qm base --allow-empty
 printf 'a: 1\n' >"$NOTES/other.yaml"
 printf 'a: 1\n' >"$NOTES/release.yaml"
 git -C "$NOTES" add other.yaml
-out=$(cd "$NOTES" && YAML_FILE=release.yaml RELEASE_TYPE=stage VERSION=0.99.0 SNAPSHOT_NAME=snap &&
-  commit_changes 2>&1) && rc=0 || rc=$?
+out=$(
+  get_gh_user() { echo user; }
+  fork_remote() { echo fork; }
+  cd "$NOTES" && YAML_FILE=release.yaml RELEASE_TYPE=stage VERSION=0.99.0 SNAPSHOT_NAME=snap && commit_changes 2>&1
+) && rc=0 || rc=$?
 assert_eq "component commit takes only the generated file" \
   "$rc:$(git -C "$NOTES" show --name-only --format= HEAD)" "0:release.yaml"
 assert_eq "component commit leaves other staged files" "$(git -C "$NOTES" diff --cached --name-only)" "other.yaml"

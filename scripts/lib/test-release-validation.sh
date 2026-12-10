@@ -26,6 +26,8 @@ SPY="$TMP/spy"
 ARGS="$TMP/args"
 mkdir -p "$ROOT/releases" "$BIN"
 cp -R "$REPO_ROOT/Makefile" "$REPO_ROOT/scripts" "$ROOT/"
+# Else yamllint takes a .yamllint from above the temp directory.
+echo 'extends: default' >"$ROOT/.yamllint"
 
 for tool in npx shellcheck gitlint; do
   printf '#!/bin/sh\necho "%s: not installed" >&2\nexit 127\n' "$tool" > "$BIN/$tool"
