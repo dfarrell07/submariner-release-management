@@ -406,7 +406,7 @@ assert_eq "unreadable committed manual stage stops before writes" "$MAIN_RC:$MAI
 # The newest committed record decides; one that can't be read must not accept a candidate.
 bad="$stage_dir/submariner-0-99-0-stage-20260104-01.yaml"
 for content in 'spec: [' $'spec:\n  snapshot: one\n  snapshot: two' $'spec:\n  data: {}' \
-  'spec:\n  snapshot: submariner-0-99-manual\0x'; do
+  $'spec:\n  snapshot: submariner-0-99-manual\\0x'; do
   printf '%b\n' "$content" >"$bad"
   git -C "$GIT_ROOT" add releases
   git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm bad
@@ -418,6 +418,33 @@ for content in 'spec: [' $'spec:\n  snapshot: one\n  snapshot: two' $'spec:\n  d
 done
 git -C "$GIT_ROOT" rm -qf "$bad"
 git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm restore
+
+# With nothing to compare it against, a broken record is not worth a lint report.
+printf 'spec: [\n' >"$bad"
+git -C "$GIT_ROOT" add releases
+git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm bad
+out=$(VERSION=0.99.0; _manual_stage_hint 2>&1) && rc=0 || rc=$?
+assert_eq "broken record with no candidate: quiet success" "$rc:$out" "0:"
+git -C "$GIT_ROOT" rm -qf "$bad"
+git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm restore
+
+# The commit takes only the generated file, whatever else is staged.
+NOTES="$FIX/commit"
+git init -q "$NOTES"
+git -C "$NOTES" config user.name Test
+git -C "$NOTES" config user.email test@example.com
+git -C "$NOTES" config commit.gpgSign false
+git -C "$NOTES" commit -qm base --allow-empty
+printf 'a: 1\n' >"$NOTES/other.yaml"
+printf 'a: 1\n' >"$NOTES/release.yaml"
+git -C "$NOTES" add other.yaml
+out=$(cd "$NOTES" && YAML_FILE=release.yaml RELEASE_TYPE=stage VERSION=0.99.0 SNAPSHOT_NAME=snap &&
+  commit_changes 2>&1) && rc=0 || rc=$?
+assert_eq "component commit takes only the generated file" \
+  "$rc:$(git -C "$NOTES" show --name-only --format= HEAD)" "0:release.yaml"
+assert_eq "component commit leaves other staged files" "$(git -C "$NOTES" diff --cached --name-only)" "other.yaml"
+assert_eq "component commit preview names only that file" \
+  "$(grep -A2 '^File to commit:' <<< "$out")" $'File to commit:\n  release.yaml'
 
 snaps new:06:b1:TestPassed mid:a1:b1:TestPassed old:a1:b1:TestPassed
 : >"$OC_LOG"

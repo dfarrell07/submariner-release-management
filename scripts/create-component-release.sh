@@ -325,15 +325,16 @@ verify_release() {
 # Given an automatic candidate, show the hint and fail only if it cannot be
 # verified as newer than the committed manual stage.
 _manual_stage_hint() {
-  local candidate="${1:-}" dir="releases/${VERSION%.*}/stage" yaml blob snap snap_json
+  local candidate="${1:-}" dir="releases/${VERSION%.*}/stage" yaml blob lint="" snap snap_json
   yaml=$(git -C "$GIT_ROOT" ls-tree --name-only "HEAD:$dir" 2>/dev/null |
     awk -v prefix="submariner-${VERSION//./-}-stage-" 'index($0, prefix) == 1 && /\.yaml$/' |
     sort | tail -1) && [ -n "$yaml" ] || return 0
   # Lint first: yq would silently take the last of two snapshot keys.
   blob="HEAD:$dir/$yaml"
-  if ! { git -C "$GIT_ROOT" show "$blob" | (cd "$GIT_ROOT" && yamllint -) >&2 &&
+  if ! { lint=$(git -C "$GIT_ROOT" show "$blob" | (cd "$GIT_ROOT" && yamllint -)) &&
          snap=$(git -C "$GIT_ROOT" show "$blob" | yq -er '.spec.snapshot' -); }; then
     [ -n "$candidate" ] || return 0
+    [ -z "$lint" ] || printf '%s\n' "$lint" >&2
     echo "❌ ERROR: cannot use the committed $dir/$yaml: it must lint and have .spec.snapshot." >&2
     echo "   Fix that file, or choose the snapshot with --snapshot." >&2
     return 1
@@ -685,7 +686,7 @@ commit_changes() {
 
   # Show what's being committed
   echo "File to commit:"
-  git status --short | grep "^A" | sed 's/^A  /  /'
+  git status --short -- "$YAML_FILE" | sed 's/^A  /  /'
   echo ""
 
   # Create commit message
