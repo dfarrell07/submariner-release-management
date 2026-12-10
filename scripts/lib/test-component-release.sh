@@ -12,6 +12,11 @@ set -euo pipefail
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 _git_local_vars=$(git rev-parse --local-env-vars)
 for _v in $_git_local_vars; do unset "$_v"; done
+# The pre-commit hook runs this inside a real release: take none of that run's
+# settings, or the operator's yamllint and git configuration, and add nothing to its files.
+unset AUTORELEASE_PUSH_LOG BUNDLE_CACHE_DIR ALLOW_EMPTY_RELEASE_NOTES ALLOW_PRE_TAG_CANDIDATE \
+  ALLOW_UNVERIFIED_COMPONENT_VERSIONS ALLOW_UNVERIFIED_BUNDLE_VERSION GIT_TEMPLATE_DIR YAMLLINT_CONFIG_FILE
+export XDG_CONFIG_HOME=/dev/null
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../create-component-release.sh"
@@ -299,6 +304,8 @@ echo "=== create-component-release main Tests ==="
 # The real main and gates, with tag lookups, tracker writes and the YAML steps
 # stubbed. get_step returns the bundleShas snapshot in _BS_SNAP, if any.
 GIT_ROOT="$FIX/root"
+# Else yamllint takes a .yamllint from above the temp directory.
+echo 'extends: default' >"$GIT_ROOT/.yamllint"
 MAIN_SPY="$FIX/main.spy"
 _git_ls_remote() {
   [ "$_LS_MODE" = missing ] && [ "${2##*/}" = shipyard ] || printf 'abc\t%s\n' "$3"
@@ -402,6 +409,54 @@ run_main stage
 assert_contains "automatic build newer than the committed manual stage is selected" "$MAIN_CALLS" "generate_yaml submariner-0-99-built"
 FAKE_OC_FAIL_STAGED=submariner-0-99-manual run_main stage
 assert_eq "unreadable committed manual stage stops before writes" "$MAIN_RC:$MAIN_CALLS" "1:"
+
+# The newest committed record decides; one that can't be read must not accept a candidate.
+bad="$stage_dir/submariner-0-99-0-stage-20260104-01.yaml"
+for content in 'spec: [' $'spec:\n  snapshot: one\n  snapshot: two' $'spec:\n  data: {}' \
+  $'spec:\n  snapshot: submariner-0-99-manual\\0x'; do
+  printf '%b\n' "$content" >"$bad"
+  git -C "$GIT_ROOT" add releases
+  git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm bad
+  run_main stage
+  label=${content//$'\n'/ }
+  assert_eq "committed record '$label' stops before writes" "$MAIN_RC:$MAIN_CALLS" "1:"
+  assert_contains "committed record '$label' is named" "$MAIN_OUT" \
+    "cannot use the committed releases/0.99/stage/submariner-0-99-0-stage-20260104-01.yaml"
+  [[ "$content" != *'snapshot: two'* ]] ||
+    assert_contains "the lint report says why" "$MAIN_OUT" "duplication of key"
+done
+git -C "$GIT_ROOT" rm -qf "$bad"
+git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm restore
+
+# With nothing to compare it against, a broken record is not worth a lint report.
+printf 'spec: [\n' >"$bad"
+git -C "$GIT_ROOT" add releases
+git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm bad
+out=$(VERSION=0.99.0; _manual_stage_hint 2>&1) && rc=0 || rc=$?
+assert_eq "broken record with no candidate: quiet success" "$rc:$out" "0:"
+git -C "$GIT_ROOT" rm -qf "$bad"
+git -C "$GIT_ROOT" -c user.name=Test -c user.email=test@example.com -c commit.gpgSign=false commit -qm restore
+
+# The commit takes only the generated file, whatever else is staged.
+NOTES="$FIX/commit"
+git init -q "$NOTES"
+git -C "$NOTES" config user.name Test
+git -C "$NOTES" config user.email test@example.com
+git -C "$NOTES" config commit.gpgSign false
+git -C "$NOTES" commit -qm base --allow-empty
+printf 'a: 1\n' >"$NOTES/other.yaml"
+printf 'a: 1\n' >"$NOTES/release.yaml"
+git -C "$NOTES" add other.yaml
+out=$(
+  get_gh_user() { echo user; }
+  fork_remote() { echo fork; }
+  cd "$NOTES" && YAML_FILE=release.yaml RELEASE_TYPE=stage VERSION=0.99.0 SNAPSHOT_NAME=snap && commit_changes 2>&1
+) && rc=0 || rc=$?
+assert_eq "component commit takes only the generated file" \
+  "$rc:$(git -C "$NOTES" show --name-only --format= HEAD)" "0:release.yaml"
+assert_eq "component commit leaves other staged files" "$(git -C "$NOTES" diff --cached --name-only)" "other.yaml"
+assert_eq "component commit preview names only that file" \
+  "$(grep -A2 '^File to commit:' <<< "$out")" $'File to commit:\n  release.yaml'
 
 snaps new:06:b1:TestPassed mid:a1:b1:TestPassed old:a1:b1:TestPassed
 : >"$OC_LOG"

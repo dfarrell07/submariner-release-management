@@ -13,7 +13,7 @@ if ! oc whoami &>/dev/null; then
   echo ""
   echo "Run:  oc login --web https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443/"
   echo ""
-  echo "Then retry: make test-remote FILE=<your-release-yaml>"
+  echo "Then retry the command."
   exit 2
 fi
 

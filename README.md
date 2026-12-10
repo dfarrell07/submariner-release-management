@@ -50,10 +50,10 @@ make rpm-lockfile-update COMPONENT=gateway       # Filter by component
 # Validate locally (no cluster access needed)
 make test
 
-# Validate with cluster checks and CVE verification (requires cluster login)
-make test-remote FILE=releases/0.22/stage/submariner-0-22-1-stage-20260319-01.yaml
+# Validate one release YAML, with cluster checks and CVE verification (requires cluster login)
+make validate-file-remote FILE=releases/0.22/stage/submariner-0-22-1-stage-20260319-01.yaml
 
-# Apply release (requires cluster login)
+# Apply release; runs the validation above first (requires cluster login)
 make apply FILE=releases/0.20/stage/submariner-0-20-2-stage-20250930-01.yaml
 
 # Watch release (requires cluster login)

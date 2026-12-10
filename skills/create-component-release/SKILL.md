@@ -25,7 +25,7 @@ Automates Step 8 (stage) and Step 15 (prod) of the Submariner release workflow.
   staging. If image inspection fails, `ALLOW_UNVERIFIED_BUNDLE_VERSION=true` continues with a warning.
 - Prod reuses the stage snapshot and checks its digests again
 - Generates 1 Release YAML (stage or prod)
-- Validates YAML with make test-remote
+- Validates YAML with make validate-file-remote (prod: make validate-file)
 - Automatically commits with descriptive message
 
 **Invocation:**

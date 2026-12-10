@@ -17,7 +17,7 @@ Automates Step 12 (FBC stage releases) and Step 17 (FBC prod releases) of the Su
 - Verifies FBC snapshots (event type, tests, bundle SHAs)
 - Verifies component SHAs across sources (operator repo, registry bundle, FBC GitHub, applicable snapshots)
 - Generates version-matched Release YAMLs for full OCP IDs, including 5-0
-- Validates stage YAMLs with make test-remote; prod reuses exact stage snapshots and runs local checks
+- Validates stage YAMLs with make validate-file-remote; prod reuses exact stage snapshots and runs local checks
 - Automatically commits with descriptive message
 
 **Invocation:**

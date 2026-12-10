@@ -1,4 +1,4 @@
-.PHONY: help test test-scripts linux-vm-setup linux-vm-check test-linux-vm test-remote validate-yaml validate-fields validate-data validate-references validate-bundle-images validate-cve-fixes validate-markdown gitlint shellcheck apply watch configure-downstream add-fbc-ocp-version create-fbc-releases create-component-release update-version-labels rpm-lockfile-update setup-entitlements check-entitlements seal-entitlements test-setup-entitlements tekton-task-refs-update cve-fixes-update add-release-notes review-release-notes verify-cve-fixes konflux-component-setup konflux-bundle-setup bundle-image-update get-fbc-urls create-release-tracker test-tracker test-autorelease test-conductor test-component test-tekton test-cve test-bundle test-drift test-status test-prod-bundle test-fbc-scope test-fbc-snapshot test-parallel test-parse-ec-log test-deny-rules test-version-bump test-skills test-release-root test-add-team-member test-release-note-review test-pinned-base test-konflux-setup
+.PHONY: help test test-scripts linux-vm-setup linux-vm-check test-linux-vm test-remote validate-file validate-file-remote validate-yaml validate-fields validate-data validate-references validate-bundle-images validate-cve-fixes validate-markdown gitlint shellcheck apply watch configure-downstream add-fbc-ocp-version create-fbc-releases create-component-release update-version-labels rpm-lockfile-update setup-entitlements check-entitlements seal-entitlements test-setup-entitlements tekton-task-refs-update cve-fixes-update add-release-notes review-release-notes verify-cve-fixes konflux-component-setup konflux-bundle-setup bundle-image-update get-fbc-urls create-release-tracker test-tracker test-autorelease test-conductor test-component test-tekton test-cve test-bundle test-drift test-status test-prod-bundle test-fbc-scope test-fbc-snapshot test-parallel test-parse-ec-log test-deny-rules test-version-bump test-skills test-release-root test-add-team-member test-release-note-review test-pinned-base test-konflux-setup test-release-validation
 
 # macOS: scripts need bash 4+ and GNU tools (sed -i, grep -P, date -d, find -printf).
 ifeq ($(shell uname -s),Darwin)
@@ -101,6 +101,8 @@ help:
 	@echo "Validation:"
 	@echo "  make test              - Run local validations (no cluster access needed)"
 	@echo "  make test-remote       - Run all validations including cluster checks, bundle images, and CVE verification (requires oc login)"
+	@echo "  make validate-file FILE=...        - Local checks of one release YAML"
+	@echo "  make validate-file-remote FILE=... - Same plus cluster, bundle image and CVE checks (run by 'make apply')"
 	@echo "  make validate-yaml     - YAML syntax only"
 	@echo "  make validate-fields   - Release CRD fields only"
 	@echo "  make validate-data     - Data formats only"
@@ -114,6 +116,7 @@ help:
 	@echo "  make test-pinned-base  - Pinned base image refresh tests"
 	@echo "  make test-skills       - Shared Claude/Codex skill compatibility contract"
 	@echo "  make test-release-root - Delegate working-directory independence"
+	@echo "  make test-release-validation - Release YAML validation before commit and apply"
 	@echo "  make test-add-team-member - Team RBAC update tests"
 	@echo "  make test-release-note-review - Host-neutral issue review tests"
 	@echo ""
@@ -296,10 +299,13 @@ test-release-note-review:
 test-release-root:
 	./scripts/lib/test-release-root.sh
 
+test-release-validation:
+	./scripts/lib/test-release-validation.sh
+
 test: validate-yaml validate-fields validate-data validate-markdown gitlint shellcheck test-scripts
 
 # Script and unit tests only (no linters); also run on macOS in CI
-test-scripts: test-linux-vm test-fbc-onboarding test-skills test-release-root test-add-team-member test-release-note-review test-autorelease test-conductor test-component test-tekton test-cve test-bundle test-version-labels test-worktree-safety test-drift test-status test-prod-bundle test-fbc-scope test-fbc-snapshot test-tracker test-parallel test-parse-ec-log test-deny-rules test-version-bump test-setup-entitlements test-pinned-base test-konflux-setup
+test-scripts: test-linux-vm test-fbc-onboarding test-skills test-release-root test-release-validation test-add-team-member test-release-note-review test-autorelease test-conductor test-component test-tekton test-cve test-bundle test-version-labels test-worktree-safety test-drift test-status test-prod-bundle test-fbc-scope test-fbc-snapshot test-tracker test-parallel test-parse-ec-log test-deny-rules test-version-bump test-setup-entitlements test-pinned-base test-konflux-setup
 
 test-remote:
 	@test -n "$(FILE)" || (echo "ERROR: FILE parameter required. Usage: make test-remote FILE=releases/..." && exit 1)
@@ -307,25 +313,34 @@ test-remote:
 	@$(MAKE) validate-references validate-bundle-images validate-cve-fixes
 
 validate-references:
-	./scripts/validate-release-references.sh $(FILE)
+	./scripts/validate-release-references.sh $(if $(FILE),"$(FILE)")
 
 validate-bundle-images:
-	./scripts/validate-bundle-images.sh $(FILE)
+	./scripts/validate-bundle-images.sh $(if $(FILE),"$(FILE)")
 
 validate-cve-fixes:
-	./scripts/validate-cve-fixes.sh $(FILE)
+	./scripts/validate-cve-fixes.sh $(if $(FILE),"$(FILE)")
 
 validate-yaml:
 	yamllint .
 
 validate-fields:
-	./scripts/validate-release-fields.sh $(FILE)
+	./scripts/validate-release-fields.sh $(if $(FILE),"$(FILE)")
 
 validate-data:
-	./scripts/validate-release-data.sh $(FILE)
+	./scripts/validate-release-data.sh $(if $(FILE),"$(FILE)")
 
-validate-file: validate-yaml validate-fields validate-data
+validate-file:
+	yamllint $(if $(FILE),"$(FILE)",.)
+	@$(MAKE) validate-fields validate-data
 	@echo "File validation passed"
+
+# What a release needs before it is committed or applied: release data checks only, so a
+# missing developer tool or a failing script test cannot block it. CI runs `make test`.
+validate-file-remote:
+	@test -n "$(FILE)" || (echo "ERROR: FILE parameter required. Usage: make validate-file-remote FILE=releases/..." && exit 1)
+	@$(MAKE) validate-file
+	@$(MAKE) validate-references validate-bundle-images validate-cve-fixes
 
 validate-markdown:
 	npx markdownlint-cli2 "**/*.md"
@@ -340,9 +355,10 @@ else
 	@echo 'No shell scripts found to check.'
 endif
 
-apply: test-remote
+apply:
 	@test -n "$(FILE)" || (echo "ERROR: FILE parameter required. Usage: make apply FILE=releases/0.20/stage/..." && exit 1)
 	@test -f "$(FILE)" || (echo "ERROR: File '$(FILE)' not found" && exit 1)
+	@$(MAKE) validate-file-remote
 	oc apply -n submariner-tenant -f "$(FILE)"
 
 watch:

@@ -40,7 +40,7 @@ Look for snapshots where all tests show `"status": "TestPassed"`.
 
 ### Validation
 
-Releases: `make test` (local validation only)
+Releases: `make validate-file FILE=<release-yaml>` (local validation only)
 
 Markdown: `npx markdownlint-cli2 "**/*.md"`
 

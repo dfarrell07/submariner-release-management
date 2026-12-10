@@ -241,6 +241,11 @@ verify_release() {
       echo "Run stage creation first: $0 $VERSION stage"
       exit 1
     fi
+    # A duplicate key would silently change what is copied to prod.
+    if ! (cd "$GIT_ROOT" && yamllint "$STAGE_YAML"); then
+      echo "❌ ERROR: Stage YAML fails yamllint: $STAGE_YAML" >&2
+      exit 1
+    fi
     # Prod copies the stage notes and componentProd depends on releaseNotes. Only
     # prod stops: stage is generated with an empty placeholder and may be applied
     # before notes exist so FBC work can proceed. Zero issues is plausible but also
@@ -320,11 +325,20 @@ verify_release() {
 # Given an automatic candidate, show the hint and fail only if it cannot be
 # verified as newer than the committed manual stage.
 _manual_stage_hint() {
-  local candidate="${1:-}" dir="releases/${VERSION%.*}/stage" yaml snap snap_json
+  local candidate="${1:-}" dir="releases/${VERSION%.*}/stage" yaml blob lint="" snap snap_json
   yaml=$(git -C "$GIT_ROOT" ls-tree --name-only "HEAD:$dir" 2>/dev/null |
     awk -v prefix="submariner-${VERSION//./-}-stage-" 'index($0, prefix) == 1 && /\.yaml$/' |
     sort | tail -1) && [ -n "$yaml" ] || return 0
-  snap=$(git -C "$GIT_ROOT" show "HEAD:$dir/$yaml" | yq -er '.spec.snapshot' -) || return 0
+  # Lint first: yq would silently take the last of two snapshot keys.
+  blob="HEAD:$dir/$yaml"
+  if ! { lint=$(git -C "$GIT_ROOT" show "$blob" | (cd "$GIT_ROOT" && yamllint -)) &&
+         snap=$(git -C "$GIT_ROOT" show "$blob" | yq -er '.spec.snapshot' -); }; then
+    [ -n "$candidate" ] || return 0
+    [ -z "$lint" ] || printf '%s\n' "$lint" >&2
+    echo "❌ ERROR: cannot use the committed $dir/$yaml: it must lint and have .spec.snapshot." >&2
+    echo "   Fix that file, or choose the snapshot with --snapshot." >&2
+    return 1
+  fi
   # A deleted snapshot reads as empty. A failed read must not accept the candidate.
   if ! snap_json=$(oc get snapshot "$snap" -n submariner-tenant --ignore-not-found -o json 2>/dev/null); then
     [ -n "$candidate" ] || return 0
@@ -628,30 +642,25 @@ validate_yaml() {
 
   echo "Validating $(basename "$YAML_FILE")..."
 
+  local _target="validate-file-remote" OUTPUT
   if [ "$RELEASE_TYPE" = "prod" ]; then
     # For prod, run local validation only (snapshot not releasable yet)
     echo "Running local validation only (prod uses same snapshot as stage)..."
-    if make -C "$GIT_ROOT" test FILE="$YAML_FILE" >/dev/null 2>&1; then
-      echo "  ✓ Validation passed"
-    else
-      echo "  ✗ Validation failed"
-      echo ""
-      echo "❌ Validation failed"
-      echo "Run 'make -C $GIT_ROOT test FILE=$YAML_FILE' for details"
-      exit 1
-    fi
+    _target="validate-file"
   else
     # For stage with notes placeholder, run full validation
     echo "Running full validation (including cluster checks)..."
-    if make -C "$GIT_ROOT" test-remote FILE="$YAML_FILE" >/dev/null 2>&1; then
-      echo "  ✓ Validation passed"
-    else
-      echo "  ✗ Validation failed"
-      echo ""
-      echo "❌ Validation failed"
-      echo "Run 'make -C $GIT_ROOT test-remote FILE=$YAML_FILE' for details"
-      exit 1
-    fi
+  fi
+
+  if OUTPUT=$(make -C "$GIT_ROOT" "$_target" FILE="$YAML_FILE" 2>&1); then
+    echo "  ✓ Validation passed"
+  else
+    printf '%s\n' "$OUTPUT"
+    echo "  ✗ Validation failed"
+    echo ""
+    echo "❌ Validation failed"
+    printf 'Re-run with: make -C %q %s FILE=%q\n' "$GIT_ROOT" "$_target" "$YAML_FILE"
+    exit 1
   fi
 
   echo ""
@@ -677,7 +686,7 @@ commit_changes() {
 
   # Show what's being committed
   echo "File to commit:"
-  git status --short | grep "^A" | sed 's/^A  /  /'
+  git status --short -- "$YAML_FILE" | sed 's/^A  /  /'
   echo ""
 
   # Create commit message
@@ -695,7 +704,7 @@ Release notes: Copied from stage (QE-verified)"
   fi
 
   # Create commit
-  git commit -s -m "$COMMIT_MSG" || {
+  git commit -s -m "$COMMIT_MSG" --only -- "$YAML_FILE" || {
     echo "❌ ERROR: Failed to create commit"
     exit 1
   }
@@ -725,7 +734,7 @@ Release notes: Copied from stage (QE-verified)"
   # the full trailer the operator must run after this script.
   if [ -n "${AUTORELEASE_PUSH_LOG:-}" ]; then
     _rel_name=$(basename "$YAML_FILE" .yaml)
-    # make apply already runs make test-remote as a prerequisite, so listing
+    # make apply already runs make validate-file-remote, so listing
     # it separately here would run it twice. Show only apply/watch.
     printf '\n  cd %s\n  git push %s %s\n  make apply FILE=%s\n  make watch NAME=%s\n' \
       "$GIT_ROOT" "$_fork" "$_branch" "$YAML_FILE" "$_rel_name" \

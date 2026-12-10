@@ -204,6 +204,11 @@ verify_release() {
       # multiple releases have accumulated in the same per-OCP directory.
       STAGE_YAML=$(find "$STAGE_DIR" -name "submariner-fbc-${OCP_VERSION}-${VERSION_DASH}-stage-*.yaml" -type f | sort | tail -1)
       [ -z "$STAGE_YAML" ] && continue
+      # A duplicate key would silently change which snapshot is read.
+      if ! (cd "$GIT_ROOT" && yamllint "$STAGE_YAML"); then
+        echo "❌ ERROR: Stage YAML fails yamllint: $STAGE_YAML" >&2
+        exit 1
+      fi
       # Parse the Release object, not a similarly named annotation or comment.
       if ! SNAPSHOT=$(yq -o=json '.' "$STAGE_YAML" | jq -er \
         --arg name "$(basename "$STAGE_YAML" .yaml)" \
@@ -347,18 +352,21 @@ validate_yamls() {
   echo ""
 
   local VALIDATION_FAILED=0
-  # Prod reuses stage-verified snapshots (no cluster call needed); local-only
-  # make test is sufficient and avoids requiring oc login for prod.
-  local _test_target="test-remote"
-  [ "$RELEASE_TYPE" = "prod" ] && _test_target="test"
+  # Prod reuses stage-verified snapshots, so the local checks are enough and
+  # prod needs no oc login.
+  local _target="validate-file-remote"
+  [ "$RELEASE_TYPE" = "prod" ] && _target="validate-file"
 
+  local YAML_FILE OUTPUT
   for YAML_FILE in "${CREATED_FILES[@]}"; do
     echo "Validating $(basename "$YAML_FILE")..."
 
-    if make -C "$GIT_ROOT" "$_test_target" FILE="$YAML_FILE" >/dev/null 2>&1; then
+    if OUTPUT=$(make -C "$GIT_ROOT" "$_target" FILE="$YAML_FILE" 2>&1); then
       echo "  ✓ Validation passed"
     else
+      printf '%s\n' "$OUTPUT"
       echo "  ✗ Validation failed"
+      printf 'Re-run with: make -C %q %s FILE=%q\n' "$GIT_ROOT" "$_target" "$YAML_FILE"
       VALIDATION_FAILED=$((VALIDATION_FAILED + 1))
     fi
   done
@@ -366,7 +374,6 @@ validate_yamls() {
   if [ $VALIDATION_FAILED -gt 0 ]; then
     echo ""
     echo "❌ $VALIDATION_FAILED YAML(s) failed validation"
-    echo "Run 'make -C $GIT_ROOT $_test_target FILE=<yaml>' for details"
     exit 1
   fi
 
@@ -407,7 +414,7 @@ commit_changes() {
 
 Generated ${#CREATED_FILES[@]} Release CRs (${OCP_LIST}) with:
 - Reused QE-verified stage snapshots (identical to stage releases)
-- Validated with make test (local-only)"
+- Validated with make validate-file (local only)"
   else
     COMMIT_MSG="Add FBC ${RELEASE_TYPE} releases for $VERSION
 
@@ -415,7 +422,7 @@ Generated ${#CREATED_FILES[@]} Release CRs (${OCP_LIST}) with:
 - Verified GitHub catalog consistency
 - Verified FBC snapshots (push events, tests passed)
 - Verified component SHAs across all sources
-- Validated with make test-remote"
+- Validated with make validate-file-remote"
   fi
 
   # Create commit
@@ -450,7 +457,7 @@ Generated ${#CREATED_FILES[@]} Release CRs (${OCP_LIST}) with:
   if [ -n "${AUTORELEASE_PUSH_LOG:-}" ]; then
     {
       printf '\n  cd %s\n  git push %s %s\n' "$GIT_ROOT" "$_fork" "$_branch"
-      # make apply already runs make test-remote as a prerequisite — omit it here.
+      # make apply already runs make validate-file-remote — omit it here.
       for YAML_FILE in "${CREATED_FILES[@]}"; do
         printf '  make apply FILE=%s\n  make watch NAME=%s\n' \
           "$YAML_FILE" "$(basename "$YAML_FILE" .yaml)"

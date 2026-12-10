@@ -107,7 +107,6 @@ Previous -01 failed due to infra issue (not released)"
 ### User Applies Retry
 
 ```bash
-make test-remote FILE=releases/0.X/stage/submariner-0-X-Y-stage-YYYYMMDD-02.yaml
 make apply FILE=releases/0.X/stage/submariner-0-X-Y-stage-YYYYMMDD-02.yaml
 ```
 
