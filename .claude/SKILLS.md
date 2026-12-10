@@ -183,7 +183,7 @@ deterministic add and CVE-verification phases, and
 
 **Requirements:**
 
-- acli authenticated: `acli jira auth login --token` (create token at <https://id.atlassian.com/manage-profile/security/api-tokens>)
+- acli logged in to Jira with an API token without scopes (see "Jira login" in README.md)
 - Step 8 complete (stage YAML exists)
 
 **What it does:**
