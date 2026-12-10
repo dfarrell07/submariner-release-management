@@ -313,24 +313,26 @@ test-remote:
 	@$(MAKE) validate-references validate-bundle-images validate-cve-fixes
 
 validate-references:
-	./scripts/validate-release-references.sh $(FILE)
+	./scripts/validate-release-references.sh $(if $(FILE),"$(FILE)")
 
 validate-bundle-images:
-	./scripts/validate-bundle-images.sh $(FILE)
+	./scripts/validate-bundle-images.sh $(if $(FILE),"$(FILE)")
 
 validate-cve-fixes:
-	./scripts/validate-cve-fixes.sh $(FILE)
+	./scripts/validate-cve-fixes.sh $(if $(FILE),"$(FILE)")
 
 validate-yaml:
 	yamllint .
 
 validate-fields:
-	./scripts/validate-release-fields.sh $(FILE)
+	./scripts/validate-release-fields.sh $(if $(FILE),"$(FILE)")
 
 validate-data:
-	./scripts/validate-release-data.sh $(FILE)
+	./scripts/validate-release-data.sh $(if $(FILE),"$(FILE)")
 
-validate-file: validate-yaml validate-fields validate-data
+validate-file:
+	yamllint $(if $(FILE),"$(FILE)",.)
+	@$(MAKE) validate-fields validate-data
 	@echo "File validation passed"
 
 # What a release needs before it is committed or applied: release data checks only, so a

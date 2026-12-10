@@ -114,6 +114,24 @@ for case in bad-yaml bundle-images; do
   assert_eq "$case: nothing applied" "$(grep -c '^oc apply' "$SPY" || true)" 0
 done
 
+# The checks must read the very file that is applied, not a prefix of its name.
+cp "$GOOD" "$ROOT/releases/twin.yaml"
+cp "$BAD" "$ROOT/releases/twin.yaml draft.yaml"
+: > "$SPY"
+OUT=$(make -C "$ROOT" apply FILE="$ROOT/releases/twin.yaml draft.yaml" 2>&1) && RC=0 || RC=$?
+assert_eq "name with a space: invalid file is not applied" "$(grep -c '^oc apply' "$SPY" || true)" 0
+rm "$ROOT/releases/twin.yaml" "$ROOT/releases/twin.yaml draft.yaml"
+
+echo "=== unrelated files ==="
+printf 'broken: [\n' > "$ROOT/releases/unrelated.yaml"
+: > "$SPY"
+OUT=$(make -C "$ROOT" apply FILE="$GOOD" 2>&1) && RC=0 || RC=$?
+assert_eq "unrelated broken YAML does not block a release" "$RC" 0
+printf 'broken: [\n' > "$TMP/syntax.yaml"
+OUT=$(make -C "$ROOT" validate-file FILE="$TMP/syntax.yaml" 2>&1) && RC=0 || RC=$?
+assert_contains "the release file itself is linted" "$OUT" "syntax error"
+rm "$ROOT/releases/unrelated.yaml"
+
 : > "$SPY"
 OUT=$(make -C "$ROOT" apply 2>&1) && RC=0 || RC=$?
 assert_contains "apply without FILE asks for it" "$OUT" "FILE parameter required"

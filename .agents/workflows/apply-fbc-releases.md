@@ -15,8 +15,8 @@ make watch NAME="$NAME"
 ```
 
 `make apply` validates the file first. Replace the example with the exact reviewed
-file. Confirm its snapshot is the
-verified candidate and its ReleasePlan/admission matches the requested environment.
+file. Confirm its snapshot is the verified candidate and its
+ReleasePlan/admission matches the requested environment.
 Apply requires explicit authorization; stage authorization does not authorize
 production. For production, use the exact QE-approved stage snapshot and follow
 [production preparation](create-fbc-prod-release.md).
