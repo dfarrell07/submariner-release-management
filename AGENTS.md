@@ -9,8 +9,11 @@ This repository orchestrates Submariner releases through Konflux.
 - Treat `scripts/` as the deterministic implementation of release operations.
 - Inspect release state and prerequisites before making changes.
 - Stop at review, gate, or manual steps and report the exact next action.
-- Do not apply Release resources, push branches, or publish external messages unless
-  the user explicitly requests that action.
+- Do not apply Release resources, push branches for release operations, or publish
+  external messages unless the user explicitly requests that action.
+- Repository changes (not releases): push a branch to the maintainer's fork
+  (`dfarrell07/submariner-release-management`), open the PR here, and merge it once CI
+  is green.
 
 ## Common invocations
 
