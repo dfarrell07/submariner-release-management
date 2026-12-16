@@ -285,13 +285,13 @@ assert_not_contains "no install nag" "$OUT" "subscription-manager not found"
 if command -v gpg >/dev/null 2>&1; then
 echo "21: seal creates an encrypted bundle, prints a strong password once, saves it"
 new_sandbox
-export RH_ORG=777 RH_ACTIVATION_KEY="shared key" RH_REGISTRY_USER=svc RH_REGISTRY_PASSWORD=svcpw
+export RH_ORG=org-marker-0777 RH_ACTIVATION_KEY="shared key" RH_REGISTRY_USER=svc RH_REGISTRY_PASSWORD=svcpw
 run_seal
 assert_eq "exit 0" "$RC" "0"
 PW1=$(printed_password)
 assert_eq "64-char password shown" "${#PW1}" "64"
 assert_contains "armored PGP message" "$(cat "$ENTITLEMENT_BUNDLE")" "BEGIN PGP MESSAGE"
-assert_not_contains "org not in the file" "$(cat "$ENTITLEMENT_BUNDLE")" "777"
+assert_not_contains "org not in the file" "$(cat "$ENTITLEMENT_BUNDLE")" "org-marker-0777"
 assert_not_contains "key not in the file" "$(cat "$ENTITLEMENT_BUNDLE")" "shared key"
 assert_eq "password saved 0600" "$(stat -c %a "$HOME/.config/submariner-release-management/entitlement-password" 2>/dev/null || stat -f %Lp "$HOME/.config/submariner-release-management/entitlement-password")" "600"
 assert_not_contains "registry password not in output" "$OUT" "svcpw"
@@ -300,7 +300,7 @@ echo "22: setup opens the bundle with ENTITLEMENT_PASSWORD and uses the shared v
 unset RH_ORG RH_ACTIVATION_KEY RH_REGISTRY_USER RH_REGISTRY_PASSWORD
 ENTITLEMENT_PASSWORD="$PW1" run
 assert_eq "exit 0" "$RC" "0"
-assert_contains "shared org" "$(cat "$SM_LOG")" "--org=777"
+assert_contains "shared org" "$(cat "$SM_LOG")" "--org=org-marker-0777"
 assert_contains "shared key with a space" "$(cat "$SM_LOG")" "--activationkey=shared key"
 assert_contains "shared registry user" "$(cat "$PODMAN_LOG")" "svc"
 assert_not_contains "password not echoed" "$OUT" "$PW1"
@@ -309,7 +309,7 @@ echo "23: the remembered password is used with no prompt"
 rm -f "$ENTITLEMENT_DIR"/*.pem "$HOME/.docker/config.json"; : > "$SM_LOG"
 run
 assert_eq "exit 0" "$RC" "0"
-assert_contains "registered from the bundle" "$(cat "$SM_LOG")" "--org=777"
+assert_contains "registered from the bundle" "$(cat "$SM_LOG")" "--org=org-marker-0777"
 
 echo "24: wrong ENTITLEMENT_PASSWORD fails clearly and registers nothing"
 rm -f "$ENTITLEMENT_DIR"/*.pem; : > "$SM_LOG"
