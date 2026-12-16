@@ -285,6 +285,17 @@ Ensure Step 2 (configure-downstream) is complete."
   echo "✓ Branch verified with .tekton/ directory"
 }
 
+# The previous release branch as a ref: the local branch if there is one, else
+# origin's (a clone usually has only origin/release-X.Y), as Step 11 does.
+prev_release_ref() {
+  # Full ref names, so a tag with the same name cannot be picked instead.
+  if git rev-parse -q --verify "refs/heads/${PREV_RELEASE_BRANCH}" >/dev/null; then
+    echo "refs/heads/${PREV_RELEASE_BRANCH}"
+  else
+    echo "refs/remotes/origin/${PREV_RELEASE_BRANCH}"
+  fi
+}
+
 # ━━━ STEP 3: ADD YAMLLINT IGNORE ━━━
 
 add_yamllint_ignore() {
@@ -295,7 +306,7 @@ add_yamllint_ignore() {
     echo "Adding .tekton to YAMLlint ignore..."
 
     # Copy .yamllint.yml from previous release
-    git checkout "${PREV_RELEASE_BRANCH}" -- .yamllint.yml || \
+    git checkout "$(prev_release_ref)" -- .yamllint.yml || \
       die "Failed to copy .yamllint.yml from ${PREV_RELEASE_BRANCH}"
 
     git add .yamllint.yml
@@ -309,7 +320,7 @@ add_bundle_infrastructure() {
   echo "Copying bundle infrastructure from ${PREV_RELEASE_BRANCH}..."
 
   # Copy bundle files from existing branch
-  git checkout "${PREV_RELEASE_BRANCH}" -- bundle.Dockerfile.konflux config/bundle/ config/manager/patches/ || \
+  git checkout "$(prev_release_ref)" -- bundle.Dockerfile.konflux config/bundle/ config/manager/patches/ || \
     die "Failed to copy bundle files from ${PREV_RELEASE_BRANCH}" \
       "   Ensure ${PREV_RELEASE_BRANCH} branch exists with bundle infrastructure"
 

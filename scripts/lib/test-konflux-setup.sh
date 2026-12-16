@@ -386,6 +386,27 @@ assert_contains "bundle CPE moves from 5.0 to 5.1" "$dockerfile" 'cpe:/a:redhat:
 assert_contains "OCP v5.0 text is left alone" "$dockerfile" 'v4.19-v5.0'
 assert_contains "Submariner version still updated" "$dockerfile" 'csv-version="0.26.0"'
 
+# A clone usually has only origin/release-0.25, not a local branch of that name.
+repo2="$TMP/bundle-infra-origin-only"
+mkdir -p "$repo2"
+git -C "$repo2" init -q -b konflux-submariner-bundle-0-26
+# The bot's branch has its own .tekton files, which the step edits in place.
+mkdir -p "$repo2/.tekton"
+cp "$repo"/.tekton/* "$repo2/.tekton/"
+git -C "$repo2" add -A
+git -C "$repo2" commit -qm base
+# The source files exist only on the origin ref, never on the checked-out branch.
+git -C "$repo2" checkout -q -b origin-source
+git -C "$repo" archive release-0.25 | tar -x -C "$repo2"
+git -C "$repo2" add -A
+git -C "$repo2" commit -qm previous
+git -C "$repo2" update-ref refs/remotes/origin/release-0.25 HEAD
+git -C "$repo2" checkout -q konflux-submariner-bundle-0-26
+git -C "$repo2" branch -q -D origin-source
+TEST_ACM=5.1 run_bundle_step "$repo2" 26 add_bundle_infrastructure
+assert_eq "bundle infrastructure copied from origin only" "$RC" 0
+assert_contains "origin-only copy has the 0.26 CPE" "$(cat "$repo2/bundle.Dockerfile.konflux")" 'cpe:/a:redhat:acm:5.1::el9'
+
 echo "=== Release notes and tracker use the mapping ==="
 calc() {
   bash -c 'source "$1"; VERSION=$2; calculate_acm_version; echo "$ACM_VERSION"' \
