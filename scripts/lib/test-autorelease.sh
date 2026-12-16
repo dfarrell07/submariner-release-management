@@ -2242,7 +2242,7 @@ echo ""
 echo "=== auto_close_verdict Tests (item 9) ==="
 
 # Provably shipped: bundle live AND every in-scope index lists the bundle.
-assert_eq "shipped + all 7 indexes present -> close" \
+assert_eq "shipped + all in-scope indexes present -> close" \
   "$(auto_close_verdict shipped 7 7)" "close"
 
 # Bundle live but an index still missing the bundle -> hold off.

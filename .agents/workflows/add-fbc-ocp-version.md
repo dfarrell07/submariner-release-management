@@ -340,8 +340,13 @@ existing explicit-bundle QE installation procedure on an observed 5.0.x cluster.
 Neither an aggregate ITS pass nor the requested provisioning version replaces
 that evidence. See the upstream [0.3 migration](https://github.com/konflux-ci/tekton-integration-catalog/blob/1251d2990cee3f562325b48fe3404bce4f8c857f/pipelines/deploy-fbc-operator/0.3/MIGRATION.md).
 
-Only after readiness is established, add `5-0` to the active list in
-`scripts/lib/fbc-scope.sh`. Syntax support alone must not activate release scope.
+Syntax support alone must not activate release scope. Establish readiness before
+committing the catalog's first production Release YAML (the production helper commits
+it before it is applied), and add the OCP ID to the active list in
+`scripts/lib/fbc-scope.sh` in that same commit: `make test-fbc-scope` fails while a
+catalog with a committed production Release is in neither `FBC_OCP_VERSIONS` nor
+`FBC_RETIRED_OCP_VERSIONS`. If that production Release fails, fix forward; retire the
+catalog only if it is truly no longer a release target.
 Use `get-fbc-urls.sh --prod-index` to verify bundle membership before advertising
 public index URLs. Registry reachability and bundle-tag existence alone are
 insufficient.

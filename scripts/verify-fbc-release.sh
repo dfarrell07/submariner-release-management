@@ -15,7 +15,7 @@
 # Optimizations:
 #   - Batched OC queries: 1 API call instead of 30
 #   - Single-pass extraction: Extract each snapshot once (not twice)
-#   - Parallel extraction: 7 simultaneous extracts (added in Phase 2)
+#   - Parallel extraction: one simultaneous extract per applicable OCP version (added in Phase 2)
 
 set -euo pipefail
 
@@ -345,7 +345,7 @@ echo "" >&2
 echo "Step 3: Extracting bundles from snapshots (parallel, single-pass)..." >&2
 
 # Extract each snapshot's bundle ONCE (not twice like old scripts)
-# Use parallel execution for 7 simultaneous extractions
+# Use parallel execution for simultaneous extractions (one per applicable OCP version)
 # Bundle YAMLs stay in tmpdir for both bundle SHA AND component SHA verification
 
 # Define extraction function for parallel execution
@@ -579,7 +579,7 @@ for COMP in submariner-operator submariner-gateway submariner-globalnet submarin
     continue
   fi
 
-  # Verify all 7 FBC snapshots have same SHA as operator repo (using extracted bundles)
+  # Verify every applicable FBC snapshot has the same SHA as operator repo (using extracted bundles)
   SNAP_MISMATCH=0
   for VERSION in "${APPLICABLE_VERSIONS[@]}"; do
     SNAPSHOT="${SNAPSHOTS[${VERSION}]}"

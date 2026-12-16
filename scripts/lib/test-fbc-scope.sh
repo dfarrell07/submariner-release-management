@@ -80,6 +80,50 @@ assert_eq "modern wrong version never matches by date" \
 assert_eq "mixed major versions sort numerically" "$(ocp_list_normalize '5.0 4.22 22 4-9')" "4-9 4-22 5-0"
 if ocp_normalize '5-00' >/dev/null 2>&1; then FAIL=$((FAIL + 1)); fi
 
+echo "=== Active scope drift Tests ==="
+# A committed FBC production Release activates its catalog. Every tool that runs
+# without an explicit OCP list takes its scope from FBC_OCP_VERSIONS, so a catalog
+# with production releases but missing from that list is skipped silently.
+DRIFT="$(mktemp -d)"
+mkd() { mkdir -p "$(dirname "$DRIFT/$1")"; : > "$DRIFT/$1"; }
+mkd releases/fbc/4-21/prod/submariner-fbc-4-21-0-25-0-prod-20261104-01.yaml
+mkd releases/fbc/4-22/prod/submariner-fbc-4-22-0-25-0-prod-20261104-01.yaml
+# Stage-only onboarding does not activate a catalog yet.
+mkd releases/fbc/6-0/stage/submariner-fbc-6-0-0-26-0-stage-20270101-01.yaml
+assert_eq "drift: covered prod catalogs and stage-only onboarding pass" \
+  "$(fbc_unscoped_prod_ocp_versions "$DRIFT" "4-21 4-22" "")" ""
+mkd releases/fbc/5-0/prod/submariner-fbc-5-0-0-25-0-prod-20261104-01.yaml
+assert_eq "drift: prod catalog missing from active list is reported" \
+  "$(fbc_unscoped_prod_ocp_versions "$DRIFT" "4-21 4-22" "")" "5-0"
+assert_eq "drift: active list may use dotted IDs" \
+  "$(fbc_unscoped_prod_ocp_versions "$DRIFT" "4.21 4.22 5.0" "")" ""
+assert_eq "drift: retired catalog is accounted for" \
+  "$(fbc_unscoped_prod_ocp_versions "$DRIFT" "4-22 5-0" "4-21")" ""
+assert_eq "drift: several unscoped catalogs sort numerically" \
+  "$(fbc_unscoped_prod_ocp_versions "$DRIFT" "" "")" "4-21 4-22 5-0"
+# A dotted directory name is compared by its normalized ID.
+mkd releases/fbc/4.23/prod/submariner-fbc-4-23-0-25-0-prod-20261104-01.yaml
+assert_eq "drift: dotted directory matches its listed ID" \
+  "$(fbc_unscoped_prod_ocp_versions "$DRIFT" "4-21 4-22 4-23 5-0" "")" ""
+assert_eq "drift: dotted directory is reported by its normalized ID" \
+  "$(fbc_unscoped_prod_ocp_versions "$DRIFT" "4-21 4-22 5-0" "")" "4-23"
+rm -rf "$DRIFT"
+
+# The guard itself: the committed releases tree against the default active list.
+# Fails (in CI on every PR and push to main) as soon as a catalog's first production
+# Release is committed without activating it here or retiring it.
+_repo_root="$(cd "$SCRIPT_DIR/../.." && pwd)"
+_default_scope=$(env -u FBC_OCP_VERSIONS bash -c \
+  'source "$1/fbc-scope.sh" && echo "$FBC_OCP_VERSIONS"' _ "$SCRIPT_DIR")
+# Not vacuous: the root resolves to a tree that has production FBC releases.
+_seen=$(fbc_unscoped_prod_ocp_versions "$_repo_root" "" "")
+assert_eq "repo: production FBC catalogs found (seen: ${_seen:-none})" \
+  "$([[ " $_seen " == *" 4-22 "* ]] && echo found)" "found"
+assert_eq "repo: every catalog with a prod release is active or retired" \
+  "$(fbc_unscoped_prod_ocp_versions "$_repo_root" "$_default_scope" "$FBC_RETIRED_OCP_VERSIONS")" ""
+unset _repo_root _default_scope _seen
+
+echo ""
 echo "=== get_release_ocp_scope Wrapper Argument-Mapping Tests ==="
 # get_release_ocp_scope in release-status.sh is a thin wrapper that delegates to
 # get_fbc_ocp_scope with positional arguments derived from globals.  An accidental

@@ -1,5 +1,8 @@
 # Submariner FBC rollout to OCP 5.0
 
+**Status, December 16, 2026:** `5-0` is active in `scripts/lib/fbc-scope.sh`. Its
+first production release was Submariner 0.25.0 on November 4, 2026.
+
 Execution observations below are dated October 26, 2026. Tracking: [ACM-48200][delivery]. Release management
 owns the automated installation test; QE follows the normal stage handoff.
 Use the [onboarding workflow][onboarding] for mechanics. Keep one candidate
@@ -247,13 +250,15 @@ selects the latest version-matched stage YAML; it does not establish QE approval
 Check that its selected stage record and the generated production Release's
 snapshot are exactly the recorded QE-approved candidate before application.
 If they differ, stop and reconcile rather than releasing the newer candidate.
+Complete these checks before committing the first production Release YAML, and
+add `5-0` to `scripts/lib/fbc-scope.sh` in that same commit (`make test-fbc-scope`
+fails on a catalog with production Releases that is not listed).
 
 Verify the exact production Release succeeds, then inspect the actual v5.0
 index for the approved bundle digest and intended channel. A printed URL or
 version-named catalog file alone is insufficient. Confirm production bundle
-and operand pulls resolve without stage mirrors. Only then add `5-0` to
-`scripts/lib/fbc-scope.sh` through review and complete the normal QE/tracker
-closeout. Retain release, snapshot, IIB (index image build) and lifecycle evidence for
+and operand pulls resolve without stage mirrors, then complete the normal
+QE/tracker closeout. Retain release, snapshot, IIB (index image build) and lifecycle evidence for
 [OPGM-364][lifecycle]; check its criteria before closure. Compatibility changes
 under [OPGM-261][compatibility] remain separate work.
 
@@ -261,10 +266,10 @@ under [OPGM-261][compatibility] remain separate work.
 
 If a stage Release fails policy or QE rejects the artifacts, do not edit the
 candidate record in place: fix the cause, build again, and restart sections 2 to 4
-with a new record. A failed or mistaken production Release does not by itself
-change `scripts/lib/fbc-scope.sh`; leave `5-0` out of it until the v5.0 index is
-verified, and treat a published bad bundle as a new release problem (a new bundle
-version) rather than something this plan reverses. If OCP 5.0 GA slips, nothing here
+with a new record. A failed or mistaken production Release is fixed forward:
+keep `5-0` active, and move it to `FBC_RETIRED_OCP_VERSIONS` only if the catalog is
+truly no longer a release target. Treat a published bad bundle as a new release
+problem (a new bundle version) rather than something this plan reverses. If OCP 5.0 GA slips, nothing here
 expires: hold at the last completed gate and rerun the checks in the order above
 when the install path becomes usable.
 

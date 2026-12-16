@@ -76,7 +76,7 @@ See `.agents/workflows/skip-completed-steps.md`.
 
 **Konflux resources (K8s CRDs):**
 
-- **Application**: Groups components. `submariner-0-Y` has 9 components; 7 `submariner-fbc-4-XX` apps each have 1 catalog.
+- **Application**: Groups components. `submariner-0-Y` has 9 components; one `submariner-fbc-<ocp>` app per active OCP catalog.
 - **Snapshot**: Immutable component references (image SHAs). Created after builds complete. Query with `oc get snapshots`.
 - **ReleasePlan**: Links application to RPA. Lives in tenant namespace (submariner-tenant). Referenced by Release CRs.
 - **RPA**: ReleasePlanAdmission. Defines release pipeline, EC policy, registry config. Lives in managed namespace (rhtap-releng-tenant).
@@ -110,15 +110,15 @@ See `.agents/workflows/skip-completed-steps.md`.
 | 10b | Check Released=True, debug failures, retry if infra issue | Y/Z |
 | 11 | Update FBC catalogs with bundle SHA from stage registry | Y/Z |
 | 12 | Create FBC stage release YAMLs for applicable active OCP versions | Y/Z |
-| 13 | Apply all 7 FBC stage releases to cluster | Y/Z |
-| 13b | Verify all 7 FBC pipelines succeeded | Y/Z |
+| 13 | Apply the FBC stage releases to cluster | Y/Z |
+| 13b | Verify every FBC pipeline succeeded | Y/Z |
 | 14 | Create Jira ticket with stage catalog URLs for QE | Y/Z |
 | 15 | Copy stage YAML to prod, change releasePlan to prod | Y/Z |
 | 16 | Apply prod release to cluster | Y/Z |
 | 16b | Verify prod pipeline succeeded | Y/Z |
-| 17 | Copy 7 FBC stage YAMLs to prod, change releasePlans | Y/Z |
-| 18 | Apply all 7 FBC prod releases to cluster | Y/Z |
-| 18b | Verify all 7 FBC prod pipelines succeeded | Y/Z |
+| 17 | Copy the FBC stage YAMLs to prod, change releasePlans | Y/Z |
+| 18 | Apply the FBC prod releases to cluster | Y/Z |
+| 18b | Verify every FBC prod pipeline succeeded | Y/Z |
 | 19 | Share prod index URLs with QE - release complete | Y/Z |
 | 20 | Update FBC templates to use registry.redhat.io URLs | Y/Z |
 
@@ -140,16 +140,16 @@ See `.agents/workflows/skip-completed-steps.md`.
 | 10 | Run `make apply` to create Release CR on cluster. Pipeline publishes 9 images to registry.stage.redhat.io. |
 | 10b | Check `Released` condition. If failed: check ManagedPipelineProcessed, get log URL, determine retry vs fix. Increment suffix. |
 | 11 | Update FBC catalogs in submariner-operator-fbc repo with bundle SHA from stage registry. Wait ~15-30 min for rebuilds. |
-| 12 | Find passing FBC snapshots (push events only). Verify bundle SHA matches across all 7 catalogs. Create 7 Release YAMLs. |
-| 13 | Apply 7 FBC releases with `make apply`. Each publishes catalog to stage index for its OCP version. |
-| 13b | Check all 7 Released conditions. Same debug process as 10b. All must succeed before QE handoff. |
-| 14 | Extract catalog URLs from snapshots. Create Jira ticket for QE with 7 URLs. **Wait for QE approval before prod.** |
+| 12 | Find passing FBC snapshots (push events only). Verify bundle SHA matches across applicable catalogs. One Release YAML each. |
+| 13 | Apply the FBC releases with `make apply`. Each publishes catalog to stage index for its OCP version. |
+| 13b | Check every Released condition. Same debug process as 10b. All must succeed before QE handoff. |
+| 14 | Extract catalog URLs from snapshots. Create Jira ticket for QE with the catalog URLs. **Wait for QE approval before prod.** |
 | 15 | Copy stage YAML to prod. Change name (stage→prod), releasePlan (stage-0-Y→prod-0-Y); drop `skipFilter`. Same snapshot/notes. |
 | 16 | Apply prod release. Pipeline publishes to registry.redhat.io (production). Same 9 images as stage. |
 | 16b | Verify prod pipeline succeeded. Same debug process as 10b. |
-| 17 | Copy 7 FBC stage YAMLs to prod directories. Change names and releasePlans. Same snapshots - catalog URLs work for both. |
-| 18 | Apply 7 FBC prod releases. Publishes catalogs to production indices (registry.redhat.io/redhat/redhat-operator-index). |
-| 18b | Verify all 7 succeeded. Release is now live in production OperatorHub. |
+| 17 | Copy the FBC stage YAMLs to prod directories. Change names and releasePlans. Same snapshots - catalog URLs work for both. |
+| 18 | Apply the FBC prod releases. Publishes catalogs to production indices (registry.redhat.io/redhat/redhat-operator-index). |
+| 18b | Verify all succeeded. Release is now live in production OperatorHub. |
 | 19 | Extract index URLs from release status. Notify QE. **Submariner 0.Y.Z production release complete.** |
 | 20 | Optional cleanup: update FBC templates to use registry.redhat.io URLs. Prevents breakage when quay.io images expire. |
 
