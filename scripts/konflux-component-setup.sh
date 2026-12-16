@@ -10,6 +10,11 @@
 #              Auto-detected for single-component repos when version provided.
 #   version:   Release version (e.g., 0.23). Auto-detected from branch if not provided.
 #
+# Environment:
+#   VERSION_ARG=true  Convert a Dockerfile copied with literal versions to one global
+#                     ARG SUBMARINER_VERSION feeding the label and every compiled
+#                     version (#134). A copied Dockerfile that already has it keeps it.
+#
 # Handles 8 components across 5 repositories:
 #   submariner-operator (operator repo)
 #   submariner-gateway, submariner-globalnet, submariner-route-agent (submariner repo)
@@ -595,9 +600,17 @@ add_konflux_dockerfile() {
   fi
 
   # Set the image label and compiled versions for the Y-stream's initial version
-  set_component_version "$DOCKERFILE" "${VERSION_MAJOR}.${VERSION_MINOR}.0" || \
+  local version_form=""
+  [ "${VERSION_ARG:-false}" != true ] || version_form=arg
+  set_component_version "$DOCKERFILE" "${VERSION_MAJOR}.${VERSION_MINOR}.0" ${version_form:+"$version_form"} || \
     die "Failed to align Dockerfile image and compiled versions"
-  echo "✓ Updated component version: v${VERSION_MAJOR}.${VERSION_MINOR}.0"
+  if component_version_uses_arg "$(cat "$DOCKERFILE")"; then
+    ! component_version_arg_overridden . || \
+      die "Remove ${COMPONENT_VERSION_ARG} from the Tekton build arguments"
+    echo "✓ Updated component version: ARG ${COMPONENT_VERSION_ARG}=v${VERSION_MAJOR}.${VERSION_MINOR}.0"
+  else
+    echo "✓ Updated component version: v${VERSION_MAJOR}.${VERSION_MINOR}.0"
+  fi
 
   # Remove obsolete go generate line if present (operator only)
   if [ "$COMPONENT" = "submariner-operator" ]; then
@@ -764,6 +777,11 @@ add_build_args() {
     die "Failed to update version references in konflux.args"
   grep -q "${TARGET_BRANCH}" .tekton/konflux.args || \
     die "Version update verification failed in konflux.args"
+  if [ -f "package/Dockerfile.${COMPONENT}.konflux" ] &&
+     component_version_uses_arg "$(cat "package/Dockerfile.${COMPONENT}.konflux")" &&
+     component_version_arg_overridden .; then
+    die "Remove ${COMPONENT_VERSION_ARG} from the Tekton build arguments"
+  fi
   echo "✓ Updated branch references in konflux.args"
 
   # Add build-args-file parameter to Tekton config

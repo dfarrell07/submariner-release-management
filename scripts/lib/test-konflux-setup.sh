@@ -336,6 +336,52 @@ TEST_ACM=$(acm_version_for 0.25) run_component_step "$repo" 25 add_konflux_docke
 assert_contains "operator Dockerfile copied from 0.24 gets ACM 5.0" \
   "$(cat "$repo/package/Dockerfile.submariner-operator.konflux")" 'cpe="cpe:/a:redhat:acm:5.0::el9"'
 
+echo "=== Component version form ==="
+# Args: minor-of-previous-release VERSION_ARG value. Sets repo, OUT and RC.
+version_form_step() {
+  repo=$(new_repo submariner-operator "$1" bot $(($1 + 1)) bot)
+  mkdir -p "$repo/package"
+  cat > "$repo/package/Dockerfile.submariner-operator.konflux" <<EOF
+ARG BASE_BRANCH=release-0.$1
+FROM go-toolset AS builder
+RUN go build -ldflags "-X main.version=v0.$1.3 \\
+    -X github.com/submariner-io/submariner-operator/api/v1alpha1.DefaultSubmarinerVersion=v0.$1.3"
+FROM ubi-minimal
+LABEL version="v0.$1.3"
+EOF
+  git -C "$repo" add -A
+  git -C "$repo" commit -qm dockerfile
+  git -C "$repo" update-ref "refs/remotes/origin/release-0.$1" HEAD
+  VERSION_ARG=$2 TEST_ACM=5.0 run_component_step "$repo" $(($1 + 1)) add_konflux_dockerfile
+}
+version_form_step 24 false
+assert_eq "literal step succeeds" "$RC" 0
+dockerfile=$(cat "$repo/package/Dockerfile.submariner-operator.konflux")
+assert_contains "literal versions stay literal by default" "$dockerfile" 'LABEL version="v0.25.0"'
+assert_contains "literal compiled version set" "$dockerfile" 'DefaultSubmarinerVersion=v0.25.0"'
+assert_not_contains "no build argument by default" "$dockerfile" SUBMARINER_VERSION
+version_form_step 25 true
+dockerfile=$(cat "$repo/package/Dockerfile.submariner-operator.konflux")
+assert_contains "VERSION_ARG=true declares one version" "$dockerfile" $'ARG BASE_BRANCH=release-0.26\nARG SUBMARINER_VERSION=v0.26.0\nFROM'
+assert_contains "builder declares the argument" "$dockerfile" $'AS builder\nARG SUBMARINER_VERSION\nRUN'
+assert_contains "compiled versions use the argument" "$dockerfile" 'DefaultSubmarinerVersion=${SUBMARINER_VERSION}"'
+assert_contains "label uses the argument" "$dockerfile" $'ARG SUBMARINER_VERSION\nLABEL version="${SUBMARINER_VERSION}"'
+assert_contains "setup reports the build argument" "$OUT" 'ARG SUBMARINER_VERSION=v0.26.0'
+assert_eq "VERSION_ARG=true step succeeds" "$RC" 0
+assert_eq "step commits the converted Dockerfile" "$(git -C "$repo" status --porcelain)" ""
+# The next setup copies the build-argument form forward without VERSION_ARG.
+git -C "$repo" update-ref refs/remotes/origin/release-0.26 HEAD
+before=$(sed 's/0\.26/0.27/g' "$repo/package/Dockerfile.submariner-operator.konflux")
+TEST_ACM=5.0 run_component_step "$repo" 27 add_konflux_dockerfile
+assert_eq "next release step succeeds" "$RC" 0
+assert_eq "build-argument form carried to the next release" \
+  "$(cat "$repo/package/Dockerfile.submariner-operator.konflux")" "$before"
+# A Tekton build argument of the same name would silently replace the version.
+printf 'SUBMARINER_VERSION=v0.0.0\n' > "$repo/.tekton/konflux.args"
+TEST_ACM=5.0 run_component_step "$repo" 27 add_konflux_dockerfile
+assert_eq "Tekton version override stops setup" "$RC" 1
+assert_contains "override is named" "$OUT" ".tekton/konflux.args"
+
 echo "=== Scripts use the mapping ==="
 # Args: minor
 detect() {

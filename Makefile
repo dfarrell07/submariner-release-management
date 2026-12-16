@@ -85,6 +85,7 @@ help:
 	@echo "                         - Setup Konflux CI/CD for component on new release branch"
 	@echo "                           Configures Tekton pipelines, Dockerfiles, hermetic builds, multi-platform"
 	@echo "                           All parameters optional (auto-detected from current branch)"
+	@echo "                           VERSION_ARG=true: one ARG SUBMARINER_VERSION feeds label and compiled versions"
 	@echo "                           Example: make konflux-component-setup REPO=operator VERSION=0.23"
 	@echo "                           Example: make konflux-component-setup REPO=submariner COMPONENT=submariner-gateway VERSION=0.23"
 	@echo "  make konflux-bundle-setup VERSION=..."

@@ -8,6 +8,8 @@
 #   repo:    Optional repo filter (submariner-operator, submariner, lighthouse, shipyard, subctl)
 #
 # Updates labels and compiled versions in 8 component Dockerfiles across 5 repos.
+# A Dockerfile with a global ARG SUBMARINER_VERSION gets that one line changed;
+# older Dockerfiles keep their literal versions.
 # Bundle labels are updated with the CSV by bundle-image-update.sh.
 #
 # Exit codes:
@@ -194,6 +196,19 @@ update_repo() {
     restore_stashed_worktree "$PWD" "$ORIGINAL_REF" "$FIX_BRANCH" "" safe || true
     return
   fi
+
+  # A Tekton build argument would silently replace the Dockerfile's version.
+  for FILE in "${DOCKERFILES[@]}"; do
+    [ -f "$FILE" ] && component_version_uses_arg "$(cat "$FILE")" || continue
+    if component_version_arg_overridden .; then
+      REPOS_FAILED+=("$REPO:version-arg-overridden")
+      # Nothing was edited, so the empty fix branch must not block a rerun.
+      if restore_original_ref "$ORIGINAL_REF"; then git branch -D "$FIX_BRANCH" >/dev/null 2>&1 || true; fi
+      echo ""
+      return
+    fi
+    break
+  done
 
   # Update standard Dockerfiles
   local FILES_UPDATED=0

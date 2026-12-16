@@ -72,6 +72,12 @@ run_case() (
     missing-flags-first) sed -i 's/main.version=/main.buildTag=/' "$first" ;;
     missing-flags-later) sed -i 's/main.version=/main.buildTag=/' "$second" ;;
     bundle-malformed) printf 'LABEL csv-version="invalid"\n' > bundle.Dockerfile.konflux ;;
+    arg-*)
+      for file in "${files[@]}"; do set_component_version "$file" 0.25.0 arg; done
+      if [ "$scenario" = arg-overridden ]; then
+        mkdir -p .tekton
+        printf 'SUBMARINER_VERSION=v0.0.0\n' > .tekton/konflux.args
+      fi ;;
   esac
   git add -A
   if ! git diff --cached --quiet; then git commit -qm 'Failure fixture'; fi
@@ -213,6 +219,23 @@ run_case() (
           "$(command git merge-base "$upstream_sha" fix-version-labels-0.25.1)" "$upstream_sha"
       fi
       ;;
+    arg-form)
+      assert_eq 'build-argument update restored branch' "$branch" original
+      assert_eq 'build-argument update clean' "$dirty" ''
+      assert_eq 'build-argument update recorded' "${#REPOS_UPDATED[@]}:${#REPOS_FAILED[@]}" 1:0
+      assert_eq 'build-argument update changes only the default' \
+        "$(command git diff release-0.25 fix-version-labels-0.25.1 -- "$first" | grep '^[-+][^-+]')" \
+        $'-ARG SUBMARINER_VERSION=v0.25.0\n+ARG SUBMARINER_VERSION=v0.25.1'
+      command git show "fix-version-labels-0.25.1:$first" > "$SUBMARINER_BASE/updated.Dockerfile"
+      component_version_matches "$SUBMARINER_BASE/updated.Dockerfile" 0.25.1
+      ;;
+    arg-overridden)
+      assert_eq 'overridden version leaves original branch' "$branch" original
+      assert_eq 'overridden version clean' "$dirty" ''
+      assert_eq 'overridden version recorded' "${REPOS_FAILED[0]:-}" "$repo:version-arg-overridden"
+      assert_eq 'overridden version makes no fix branch' "$(command git branch --list fix-version-labels-0.25.1)" ''
+      grep -qF '.tekton/konflux.args' "$log"
+      ;;
     pending-fix)
       assert_eq 'pending repair leaves original checkout' "$branch" original
       assert_eq 'pending repair branch commit preserved' "$(command git rev-parse fix-version-labels-0.25.1)" "$pending_sha"
@@ -288,7 +311,7 @@ cases=(pending-fix dirty stale-origin local-base fetch-failure initial-status-fa
        success detached no-op missing-first missing-later missing-later-same
        malformed-first malformed-later sed-first sed-later missing-flags-first missing-flags-later
        bundle-malformed bundle-preserved literal-version binary-only commit-failure stage-failure checkout-failure no-op-checkout-failure status-failure
-       untracked-after-commit ignored-artifact ignored-tracked)
+       untracked-after-commit ignored-artifact ignored-tracked arg-form arg-overridden)
 for scenario in "${cases[@]}"; do run_case "$scenario"; done
 
 # Exercise main against the complete repo set; only Jira is replaced by a log.
@@ -436,11 +459,18 @@ completion_case() (
     [ "$mode" != unreadable ] || return 1
     content=$'LABEL version="v0.25.1"\nRUN go build -ldflags "-X main.version=v0.25.1"'
     [ "$mode" != stale ] || content=$'LABEL version="v0.25.1"\nRUN go build -ldflags "-X main.version=v0.24.2"'
+    # shellcheck disable=SC2016  # the literal Dockerfile variable reference
+    case "$mode" in arg*)
+      content=$'ARG SUBMARINER_VERSION=v0.25.1\nFROM builder\nARG SUBMARINER_VERSION\nRUN go build -ldflags "-X main.version=${SUBMARINER_VERSION}"\nFROM final\nARG SUBMARINER_VERSION\nLABEL version="${SUBMARINER_VERSION}"'
+      [ "$mode" != arg-stale ] || content="${content/=v0.25.1/=v0.24.2}" ;;
+    esac
     printf '%s' "$content" | base64
   }
-  for mode in correct stale unreadable; do
+  for mode in correct stale unreadable arg arg-stale; do
     check_step_5b > "$TEST_ROOT/status-$mode" 2>/dev/null
     case "$mode" in
+      arg) assert_eq 'status accepts a build-argument version' "$WRONG_COUNT:$FETCH_FAILED" 0:0 ;;
+      arg-stale) assert_eq 'status rejects a stale build-argument version' "$WRONG_COUNT:$FETCH_FAILED" 8:0 ;;
       correct) assert_eq 'status accepts matching component versions' "$WRONG_COUNT:$FETCH_FAILED" 0:0 ;;
       stale) assert_eq 'status rejects all seven stale Go binaries' "$WRONG_COUNT:$FETCH_FAILED" 7:0 ;;
       unreadable) assert_eq 'status reports unavailable source without a false pass' "$WRONG_COUNT:$FETCH_FAILED" 0:8 ;;
@@ -482,6 +512,150 @@ DOCKERFILE
   echo "  ✓ real ldflags"
 )
 real_flags_case
+
+# One global build argument feeding the label and every compiled version (#134),
+# in the shape of the real release-0.25 gateway and operator Dockerfiles.
+arg_form_case() (
+  # shellcheck source=dockerfile-version.sh
+  source "$(dirname "$LABEL_SCRIPT")/lib/dockerfile-version.sh"
+  local file="$TEST_ROOT/Dockerfile.submariner-gateway.konflux" before after rc
+  cat > "$file" <<'DOCKERFILE'
+ARG BASE_BRANCH=release-0.25
+ARG SOURCE=/go/src/github.com/submariner-io/submariner
+
+FROM --platform=${BUILDPLATFORM} registry.redhat.io/ubi9/go-toolset:latest AS builder
+ARG SOURCE
+ARG TARGETPLATFORM
+RUN GOARCH=${TARGETPLATFORM##*/} go build -trimpath -ldflags "-s -w \
+    -X main.version=v0.25.0 \
+    -X github.com/submariner-io/submariner-operator/api/v1alpha1.DefaultSubmarinerVersion=v0.25.0 \
+    -X main.gitCommitHash=preserved" -o /gateway
+
+FROM --platform=${TARGETPLATFORM} registry.redhat.io/ubi9/ubi-minimal:latest
+COPY --from=builder /gateway /usr/local/bin/
+LABEL com.github.url="https://github.com/submariner-io/submariner" \
+      version="v0.25.0"
+DOCKERFILE
+  set_component_version "$file" 0.26.0 arg
+  component_version_uses_arg "$(cat "$file")"
+  assert_eq 'one global version line' "$(grep -c '^ARG SUBMARINER_VERSION=v0.26.0$' "$file")" 1
+  assert_eq 'global version follows the global ARGs' "$(sed -n 3p "$file")" 'ARG SUBMARINER_VERSION=v0.26.0'
+  assert_eq 'each using stage declares the argument' "$(grep -cx 'ARG SUBMARINER_VERSION' "$file")" 2
+  assert_eq 'no literal version remains' "$(grep -cE 'v0\.2[56]\.0' "$file")" 1
+  grep -qF 'version="${SUBMARINER_VERSION}"' "$file"
+  grep -qF 'main.gitCommitHash=preserved' "$file"
+  component_version_matches "$file" 0.26.0
+  rc=0; component_version_matches "$file" 0.26.1 || rc=$?
+  assert_eq 'argument default is the checked version' "$rc" 1
+
+  # The builder's go-toolset base sets ENV VERSION to its Go version, which would
+  # beat an ARG VERSION in RUN; this argument's name is free in the builder.
+  export VERSION_FLAGS_LOG="$TEST_ROOT/arg-flags"
+  go() { printf '%s\n' "$@" > "$VERSION_FLAGS_LOG"; }
+  export -f go
+  VERSION=1.27.5 SUBMARINER_VERSION=v0.26.0 TARGETPLATFORM=linux/amd64 \
+    bash -c "$(sed -n '/^RUN /,/-o \/gateway$/p' "$file" | sed 's/^RUN //')"
+  assert_eq 'build argument reaches every compiled version' \
+    "$(grep -oE '[vV]ersion=[^ ]*' "$VERSION_FLAGS_LOG" | sed 's/^.//' | sort | uniq -c | tr -s ' ')" ' 2 ersion=v0.26.0'
+
+  # A later bump changes only the default, and repeating it changes nothing.
+  before=$(cat "$file")
+  set_component_version "$file" 0.26.1
+  after=$(cat "$file")
+  assert_eq 'bump changes one line' "$(diff <(echo "$before") <(echo "$after") | grep -c '^[<>]')" 2
+  set_component_version "$file" 0.26.1
+  assert_eq 'bump is idempotent' "$(cat "$file")" "$after"
+  set_component_version "$file" 0.26.1 arg
+  assert_eq 'converting again changes nothing' "$(cat "$file")" "$after"
+  rc=0; component_compiled_version_stale "$after" 0.26.1 || rc=$?
+  assert_eq 'current argument is not stale' "$rc" 1
+  component_compiled_version_stale "$after" 0.26.2
+  component_label_matches "$after" 0.26.1
+
+  # Forms that would build with an empty or different version must not pass.
+  broken() {
+    local name="$1" content="$2" update_rc="$3" rc
+    printf '%s\n' "$content" > "$file"
+    rc=0; component_version_matches "$file" 0.26.1 2>/dev/null || rc=$?
+    assert_eq "$name is a mismatch" "$rc" 1
+    component_compiled_version_stale "$content" 0.26.1 2>/dev/null
+    rc=0; component_label_matches "$content" 0.26.1 2>/dev/null || rc=$?
+    assert_eq "$name label is a mismatch" "$rc" 1
+    rc=0; set_component_version "$file" 0.26.1 2>/dev/null || rc=$?
+    assert_eq "$name update result" "$rc" "$update_rc"
+  }
+  broken 'stage without ARG' "$(grep -vx 'ARG SUBMARINER_VERSION' <<< "$after")" 1
+  broken 'stage default' "$(sed 's/^ARG SUBMARINER_VERSION$/ARG SUBMARINER_VERSION=v0.26.1/' <<< "$after")" 1
+  broken 'two globals' "$(sed '1i ARG SUBMARINER_VERSION=v0.26.1' <<< "$after")" 1
+  # An update repairs a default that is not a version.
+  # shellcheck disable=SC2016  # the literal Dockerfile variable reference
+  broken 'branch default' "$(sed 's/^ARG SUBMARINER_VERSION=v0.26.1$/ARG SUBMARINER_VERSION=${BASE_BRANCH}/' <<< "$after")" 0
+  # Docker reads instructions, not lines: keywords are case-insensitive, a heredoc
+  # body is not an instruction, and backslash continues an instruction.
+  broken 'lowercase stage without ARG' \
+    "$(sed '/^FROM --platform=${TARGETPLATFORM}/,$ { /^ARG SUBMARINER_VERSION$/d; s/^FROM /from / }' <<< "$after")" 1
+  broken 'declaration in a heredoc body' \
+    "$(sed '0,/^ARG SUBMARINER_VERSION$/ { /^ARG SUBMARINER_VERSION$/ { s/^/RUN <<EOF\n/; s/$/\nEOF/ } }' <<< "$after")" 1
+  broken 'global continued from another ARG' \
+    "$(sed -e '/^ARG SUBMARINER_VERSION=v0.26.1$/d' \
+           -e 's|^ARG SOURCE=/go/src/github.com/submariner-io/submariner$|& \\\n    SUBMARINER_VERSION=v0.26.1|' <<< "$after")" 1
+  component_version_uses_arg "$(cat "$file")"
+  # The shell, not Docker, expands RUN: single quotes or a backslash keep the reference literal.
+  # shellcheck disable=SC2016  # the literal Dockerfile variable reference
+  broken 'single-quoted reference' "$(sed 's/-ldflags "\(.*\)$/-ldflags '\''\1/; s/=preserved" -o/=preserved'\'' -o/' <<< "$after")" 1
+  # shellcheck disable=SC2016  # the literal Dockerfile variable reference
+  broken 'escaped reference' "$(sed 's/main.version=\${SUBMARINER_VERSION}/main.version=\\${SUBMARINER_VERSION}/' <<< "$after")" 1
+  # Only the literal form keeps the older branches' ${BASE_BRANCH} exception.
+  # shellcheck disable=SC2016  # the literal Dockerfile variable reference
+  component_compiled_version_stale "$(sed 's/main.version=\${SUBMARINER_VERSION}/main.version=${BASE_BRANCH}/' <<< "$after")" 0.26.1
+  # Forms Docker accepts pass: a continued stage declaration with a comment line
+  # inside, a heredoc whose body starts with FROM, and a quote inside double quotes.
+  cat > "$file" <<'DOCKERFILE'
+ARG SUBMARINER_VERSION=v0.26.1
+from go-toolset AS builder
+arg SOURCE \
+    # declared with SOURCE
+    SUBMARINER_VERSION
+RUN cat > /notes <<-EOF
+	FROM here on, the build is hermetic
+	EOF
+RUN go build -ldflags "-s -w -X main.version=${SUBMARINER_VERSION} \
+    -X 'main.gitCommitHash=it'\''s preserved'"
+FROM ubi-minimal
+ARG SUBMARINER_VERSION
+LABEL version="${SUBMARINER_VERSION}"
+DOCKERFILE
+  component_version_matches "$file" 0.26.1
+  before=$(cat "$file")
+  set_component_version "$file" 0.26.2
+  assert_eq 'accepted form bump changes one line' "$(diff <(echo "$before") "$file" | grep -c '^[<>]')" 2
+  printf '%s\n' "$after" > "$file"
+
+  # nettest: only its label takes the argument.
+  file="$TEST_ROOT/Dockerfile.nettest.konflux"
+  printf 'FROM ubi-minimal\nLABEL version="v0.25.0"\n' > "$file"
+  set_component_version "$file" 0.26.0 arg
+  assert_eq 'nettest label form' "$(cat "$file")" \
+    $'ARG SUBMARINER_VERSION=v0.26.0\nFROM ubi-minimal\nARG SUBMARINER_VERSION\nLABEL version="${SUBMARINER_VERSION}"'
+
+  # A Tekton build argument of the same name would replace the default.
+  mkdir -p "$TEST_ROOT/arg-repo/.tekton"
+  printf 'BASE_BRANCH=release-0.26\n' > "$TEST_ROOT/arg-repo/.tekton/konflux.args"
+  rc=0; component_version_arg_overridden "$TEST_ROOT/arg-repo" 2>/dev/null || rc=$?
+  assert_eq 'branch argument alone is no override' "$rc" 1
+  printf 'SUBMARINER_VERSION=v0.0.0\n' >> "$TEST_ROOT/arg-repo/.tekton/konflux.args"
+  component_version_arg_overridden "$TEST_ROOT/arg-repo" 2>/dev/null
+  # A pipeline's build-args-file can live outside .tekton.
+  printf 'BASE_BRANCH=release-0.26\n' > "$TEST_ROOT/arg-repo/.tekton/konflux.args"
+  mkdir -p "$TEST_ROOT/arg-repo/build"
+  printf 'SUBMARINER_VERSION=v0.0.0\n' > "$TEST_ROOT/arg-repo/build/version.args"
+  printf 'spec:\n  params:\n  - name: dockerfile\n    value: package/Dockerfile.subctl.konflux\n  - name: build-args-file\n    value: build/version.args\n' \
+    > "$TEST_ROOT/arg-repo/.tekton/subctl-0-26-push.yaml"
+  component_version_arg_overridden "$TEST_ROOT/arg-repo" 2> "$TEST_ROOT/arg-override"
+  grep -qF 'build/version.args' "$TEST_ROOT/arg-override"
+  echo "  ✓ build-argument version"
+)
+arg_form_case
 
 # Status must flag a stale literal without crying wolf on branches that haven't
 # moved to literal versions yet, including ones that already shipped.
@@ -540,6 +714,15 @@ YAML
       *ref=stale-*) printf 'RUN go build -ldflags "-X main.version=v0.24.2"\nLABEL version="v0.25.0"\n' ;;
       *contents/package/Dockerfile.*) if [ "$flags" = LABEL-ONLY ]; then
            printf 'RUN go build -ldflags "-X main.version=v0.25.0"\nLABEL version="v0.24.2"\n'
+         elif [[ "$flags" == ARG=* ]]; then
+           # ARG=<default>[,undeclared]: the build-argument form, optionally with
+           # the builder stage missing its declaration.
+           local default="${flags#ARG=}" builder_arg='ARG SUBMARINER_VERSION'
+           [[ "$default" != *,undeclared ]] || builder_arg='# none'
+           default="${default%,undeclared}"
+           # shellcheck disable=SC2016  # the literal Dockerfile variable reference
+           printf 'ARG SUBMARINER_VERSION=%s\nFROM builder\n%s\nRUN go build -ldflags "-X main.version=${SUBMARINER_VERSION}"\nFROM final\nARG SUBMARINER_VERSION\nLABEL version="${SUBMARINER_VERSION}"\n' \
+             "$default" "$builder_arg"
          else
            printf 'RUN go build -ldflags "%s"\nLABEL version="v0.25.0"\n' "$flags"
          fi ;;
@@ -591,6 +774,11 @@ version_check_case 'wrong label fails' 1 'LABEL-ONLY' release
 version_check_case 'snapshot revisions at the tag pass' 0 '-X main.version=v0.25.0' snapshot
 version_check_case 'image built before the fix fails' 1 '-X main.version=v0.25.0' prefix-build
 version_check_case 'snapshot without revisions cannot pass' 2 '-X main.version=v0.25.0' missing
+version_check_case 'build-argument default at the release passes' 0 'ARG=v0.25.0' release
+version_check_case 'stale build-argument default fails' 1 'ARG=v0.24.2' release
+version_check_case 'build argument missing from a stage fails' 1 'ARG=v0.25.0,undeclared' release
+version_check_case 'build-argument snapshot passes' 0 'ARG=v0.25.0' snapshot
+version_check_case 'stale build-argument snapshot fails' 1 'ARG=v0.24.2' snapshot
 
 flags='-X main.version=v0.25.0'
 gateway=submariner-gateway-0-25 operator=submariner-operator-0-25

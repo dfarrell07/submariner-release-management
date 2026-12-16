@@ -20,6 +20,11 @@ sets Go version linker assignments, including the operator's default component i
 release. It preserves source-branch arguments and commit identifiers. This avoids a pipeline's `BASE_BRANCH` override
 silently compiling branch-named binaries into release-labeled images.
 
+A Dockerfile with a global `ARG SUBMARINER_VERSION=vX.Y.Z` before its first `FROM` keeps that form: the helper changes
+only that line, and the label and linker assignments refer to `${SUBMARINER_VERSION}`. Each stage using it must declare
+`ARG SUBMARINER_VERSION`, and no Tekton build argument may set it; the checks fail otherwise. The name is not `VERSION`
+because the go-toolset builder image sets `ENV VERSION` to its Go version, which would win over the argument.
+
 Bundle metadata belongs to Step 7: `bundle-image-update.sh` regenerates the CSV and updates its Dockerfile labels
 in the same operation. Changing bundle labels alone creates an image whose declared version disagrees with its CSV.
 
