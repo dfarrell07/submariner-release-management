@@ -3,9 +3,9 @@
 # Run: ./scripts/lib/test-prod-bundle.sh
 #
 # bundle_shipped_verdict and index_lists_bundle are pure, so no registry/network
-# is needed. The I/O wrappers (prod_bundle_shipped, prod_index_has_bundle) are
-# thin skopeo/oc glue and are left to integration use, matching the repo
-# convention of testing the pure decision, not the network probe.
+# is needed. prod_bundle_shipped is thin skopeo glue left to integration use;
+# prod_index_has_bundle's probe budget and failure reporting are checked with a
+# stubbed oc and timeout, never the real registry.
 set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/platform.sh"
@@ -84,6 +84,59 @@ assert_eq "no substring false-positive -> no" \
 # Empty/never-extracted dir -> no (never a false shipped claim).
 assert_eq "empty dir -> no" \
   "$(index_lists_bundle "$(mktemp -d)" 0.24.1)" "no"
+
+echo ""
+echo "=== prod_index_has_bundle probe budget Tests (stubbed oc/timeout) ==="
+
+# Stub `oc` on PATH and `timeout` as a function (inherited by the $(...)
+# subshell) so the probe's budget and failure reporting are checked offline.
+STUB_DIR="$(mktemp -d)"
+trap 'rm -rf "$IDX_DIR" "$STUB_DIR"' EXIT
+printf '%s\n' '#!/bin/bash' \
+  'echo "error: unable to read image: unauthorized: authentication required" >&2' \
+  'exit 1' > "$STUB_DIR/oc"
+chmod +x "$STUB_DIR/oc"
+BUDGET_LOG="$STUB_DIR/budget"
+timeout() {
+  [ "$1" = -k ] && shift 2
+  echo "$1" > "$BUDGET_LOG"
+  [ "${STUB_TIMEOUT_EXPIRES:-}" = yes ] && return 124
+  shift
+  "$@"
+}
+probe() { PATH="$STUB_DIR:$PATH" prod_index_has_bundle 4.16 0.24.3 2>"$STUB_DIR/err"; }
+
+# Default budget sits well clear of the ~2 min a cold multi-arch index pull takes.
+unset PROD_INDEX_EXTRACT_TIMEOUT
+probe >/dev/null
+assert_eq "default probe budget -> 600s" "$(cat "$BUDGET_LOG")" "600"
+
+# The budget is overridable for slow links.
+assert_eq "override budget -> unreachable verdict unchanged" \
+  "$(PROD_INDEX_EXTRACT_TIMEOUT=900 probe)" "unreachable"
+assert_eq "override budget -> passed to timeout" "$(cat "$BUDGET_LOG")" "900"
+
+# A malformed override must not silently become an "unreachable" registry.
+rm -f "$BUDGET_LOG"
+assert_eq "bad budget -> unreachable" \
+  "$(PROD_INDEX_EXTRACT_TIMEOUT=10m probe)" "unreachable"
+assert_eq "bad budget -> probe not run" "$([ -e "$BUDGET_LOG" ] && echo ran || echo skipped)" "skipped"
+assert_eq "bad budget -> names the variable" \
+  "$(grep -c 'PROD_INDEX_EXTRACT_TIMEOUT' "$STUB_DIR/err")" "1"
+
+# Expired budget: say it timed out (and how to raise it), not auth/network.
+assert_eq "timeout -> unreachable" \
+  "$(STUB_TIMEOUT_EXPIRES=yes probe)" "unreachable"
+assert_eq "timeout -> reported as a timeout" \
+  "$(grep -c 'OCP 4.16 .*timed out after 600s.*PROD_INDEX_EXTRACT_TIMEOUT' "$STUB_DIR/err")" "1"
+
+# oc failure: surface oc's own error instead of guessing a cause.
+probe >/dev/null
+assert_eq "oc failure -> oc's error surfaced" \
+  "$(grep -c 'OCP 4.16 .*exit 1.*unauthorized: authentication required' "$STUB_DIR/err")" "1"
+assert_eq "oc failure -> not called a timeout" \
+  "$(grep -c 'timed out' "$STUB_DIR/err" || true)" "0"
+unset -f timeout
 
 echo ""
 if [ "$FAIL" -eq 0 ]; then

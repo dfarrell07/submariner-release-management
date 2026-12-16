@@ -36,7 +36,8 @@ make get-fbc-urls VERSION=0.24.0        # Via make target
 make get-fbc-urls VERSION=0.24.0 PROD_INDEX=true
 ```
 
-**Requirements:** `oc login`, `jq` and `yq` (stage mode); `skopeo` (prod-index mode)
+**Requirements:** `oc login`, `jq` and `yq` (stage mode); `oc`, `jq` and
+registry.redhat.io credentials in `~/.docker/config.json` (prod-index mode, no cluster login)
 
 ## Inputs and execution
 

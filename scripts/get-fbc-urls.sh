@@ -9,17 +9,24 @@
 # Options:
 #   --ocp 4.XX:    Single OCP version (default: all supported, see FBC_OCP_VERSIONS in lib/fbc-scope.sh)
 #   --raw-url:     Print only URLs (one per line, for automation)
-#   --prod-index:  Check prod operator index at registry.redhat.io (requires skopeo)
+#   --prod-index:  Check prod operator index at registry.redhat.io (requires oc and
+#                  registry.redhat.io credentials in ~/.docker/config.json; no cluster login)
 #
 # Default mode: verifies exact successful stage Releases and their snapshot images.
 # Missing live completion evidence fails; a snapshot is not publication proof.
 #
-# Prod-index mode: confirms bundle exists in prod registry via skopeo inspect,
-# then outputs per-OCP operator index URLs.
+# Prod-index mode: confirms each per-OCP operator index lists the bundle (oc image
+# extract of its bundle entries), then outputs those operator index URLs. It
+# probes every OCP target, then fails listing any it could not verify. Verified
+# URLs are still printed in that case (also with --raw-url), so callers must
+# check the exit code.
+#
+# Environment:
+#   PROD_INDEX_EXTRACT_TIMEOUT: seconds per prod operator-index probe (default 600).
 #
 # Exit codes:
 #   0: Success (all requested applicable stage targets verified)
-#   1: Failure (bad arguments, no releases found)
+#   1: Failure (bad arguments, no releases found, or some prod index could not be verified)
 #   2: Not authenticated to OpenShift cluster
 
 set -euo pipefail
@@ -171,13 +178,16 @@ get_urls_from_prod_index() {
     echo "Checking prod registry for Submariner $VERSION..."
   fi
 
-  local count=0 verdict
+  # Probe every target before failing: one unreachable index must not hide the
+  # verdicts for the rest.
+  local count=0 verdict unreachable=()
   for V in "${VERSIONS[@]}"; do
+    echo "Probing prod index for OCP ${V//-/.} (up to ${PROD_INDEX_EXTRACT_TIMEOUT:-$PROD_INDEX_EXTRACT_TIMEOUT_DEFAULT}s)..." >&2
     verdict=$(prod_index_has_bundle "$V" "$VERSION")
     case "$verdict" in
       present) count=$((count + 1)) ;;
       absent) echo "OCP ${V//-/.}: bundle $VERSION absent from index" >&2; continue ;;
-      *) die "Cannot verify OCP ${V//-/.} index membership (auth/network failure)" ;;
+      *) unreachable+=("${V//-/.}"); continue ;;
     esac
     local INDEX_URL="${INDEX_REGISTRY}:v${V//-/.}"
     if $RAW_URL; then
@@ -190,6 +200,10 @@ get_urls_from_prod_index() {
   if ! $RAW_URL; then
     echo ""
     echo "Found $count OCP versions"
+  fi
+  if [ "${#unreachable[@]}" -gt 0 ]; then
+    die "Cannot verify index membership for OCP ${unreachable[*]}: probe failed (timeout, network or registry auth; cause above)" \
+      "Re-run, or raise PROD_INDEX_EXTRACT_TIMEOUT (seconds, default $PROD_INDEX_EXTRACT_TIMEOUT_DEFAULT) on a slow link."
   fi
   [ "$count" -gt 0 ]
 }

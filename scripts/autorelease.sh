@@ -546,12 +546,13 @@ try_auto_close() {
 
   if [ "$(auto_close_verdict "$PROD_BUNDLE_VERDICT" "$scope_count" "$present_count")" != close ]; then
     echo "" >&2
-    echo "ℹ️  Auto-close skipped: bundle-v$version is not yet in every in-scope prod index." >&2
+    echo "ℹ️  Auto-close skipped: could not confirm bundle-v$version in every in-scope prod index." >&2
     echo "    Present: ${present[*]:-none}" >&2
     echo "    Pending: ${pending[*]:-none}" >&2
     if printf '%s' "${pending[*]:-}" | grep -q '(unreachable)'; then
-      echo "    ⚠ Some indexes were unreachable (network/auth) — check oc login and" >&2
-      echo "      pull-secret before re-running." >&2
+      echo "    ⚠ Some index probes failed (timeout, network or registry auth; cause above)." >&2
+      echo "      On a timeout, raise PROD_INDEX_EXTRACT_TIMEOUT (seconds, default $PROD_INDEX_EXTRACT_TIMEOUT_DEFAULT);" >&2
+      echo "      on auth errors: docker login registry.redhat.io" >&2
     fi
     echo "    Re-run later, or close manually once shipped: /autorelease $version --close" >&2
     return 1

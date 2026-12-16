@@ -504,6 +504,45 @@ done
             self.assertEqual(result.stdout.strip(), expected)
             self.assertTrue((self.root / "image").read_text().strip().endswith(":v5.0"))
 
+    def test_prod_index_probes_every_target_before_failing(self):
+        log = self.root / "probed"
+        command = f'''source "{ROOT}/scripts/get-fbc-urls.sh"
+VERSION=0.24.3; RAW_URL=$RAW; ALL_OCP_VERSIONS=(4-16 4-17 4-18 4-19)
+prod_index_has_bundle() {{
+  echo "$1" >> "$PROBE_LOG"
+  case "$1" in 4-16|4-18) echo unreachable ;; 4-19) echo absent ;; *) echo present ;; esac
+}}
+get_urls_from_prod_index
+'''
+        environment = {k: v for k, v in os.environ.items() if k != "PROD_INDEX_EXTRACT_TIMEOUT"}
+        for raw in ("false", "true"):
+            log.write_text("")
+            result = subprocess.run(
+                ["bash", "-c", command],
+                env=dict(environment, PROBE_LOG=str(log), RAW=raw),
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            # One unreachable index must not hide the verdicts for the rest.
+            self.assertEqual(log.read_text().split(), ["4-16", "4-17", "4-18", "4-19"])
+            self.assertIn("redhat-operator-index:v4.17", result.stdout)
+            self.assertNotIn("v4.16", result.stdout)
+            if raw == "true":
+                # Automation reads stdout: verified URLs only, no progress noise.
+                self.assertEqual(
+                    result.stdout,
+                    "registry.redhat.io/redhat/redhat-operator-index:v4.17\n",
+                )
+            # Each (possibly minutes-long) probe announces itself on stderr.
+            for ocp in ("4.16", "4.17", "4.18", "4.19"):
+                self.assertIn(f"Probing prod index for OCP {ocp} (up to 600s)", result.stderr)
+            self.assertIn("OCP 4.19: bundle 0.24.3 absent", result.stderr)
+            self.assertIn("OCP 4.16 4.18", result.stderr)
+            # The probe cannot tell timeout from network or auth: do not assert one.
+            self.assertNotIn("auth/network failure", result.stderr)
+            self.assertIn("PROD_INDEX_EXTRACT_TIMEOUT", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

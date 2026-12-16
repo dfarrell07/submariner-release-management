@@ -129,23 +129,45 @@ index_lists_bundle() {
   fi
 }
 
+# Seconds one prod operator-index probe may take; override with
+# PROD_INDEX_EXTRACT_TIMEOUT. oc image extract pulls the large multi-arch index
+# layers before it filters on --path, so one probe takes about 1-2 minutes and
+# varies roughly 2.5x between runs (a cold v4.16 pull measured 118s in 2026-12).
+readonly PROD_INDEX_EXTRACT_TIMEOUT_DEFAULT=600
+
 # I/O wrapper: does the prod operator index for ONE OCP version list the bundle?
 # Registry-only (oc image extract; auth from ~/.docker/config.json, no cluster
 # login). Echoes: present | absent | unreachable. Probe-failure != absence: an
-# extract failure (network/auth/missing tag) yields "unreachable" so callers
-# suppress rather than fabricate a shipped claim. Requires: oc.
+# extract failure (timeout/network/auth/missing tag) yields "unreachable" so
+# callers suppress rather than fabricate a shipped claim; the failure's actual
+# cause (timeout, or oc's last error line) goes to stderr. Requires: oc, timeout.
 # Args: $1 full OCP identity (5.0 or 5-0; historical minors accepted), $2 X.Y.Z.
 prod_index_has_bundle() {
   local ocp="$1" version="$2"
   local dotted
   dotted=$(ocp_dot "$ocp") || { echo unreachable; return 0; }
+  local budget="${PROD_INDEX_EXTRACT_TIMEOUT:-$PROD_INDEX_EXTRACT_TIMEOUT_DEFAULT}"
+  if ! [[ "$budget" =~ ^[1-9][0-9]*$ ]]; then
+    echo "OCP $dotted index probe not run: PROD_INDEX_EXTRACT_TIMEOUT must be whole seconds (got '$budget')" >&2
+    echo unreachable
+    return 0
+  fi
   local image="${PROD_INDEX_REGISTRY}:v${dotted}"
-  local dir verdict
+  local dir verdict err rc
   dir=$(mktemp -d) || { echo unreachable; return 0; }
-  if timeout 120 oc image extract "$image" --path "/configs/submariner/bundles/:$dir/" --confirm >/dev/null 2>&1; then
+  # -k: SIGKILL an oc that ignores SIGTERM, so the budget is a hard bound.
+  if err=$(timeout -k 10 "$budget" oc image extract "$image" --path "/configs/submariner/bundles/:$dir/" --confirm 2>&1 >/dev/null); then
     [ "$(index_lists_bundle "$dir" "$version")" = yes ] && verdict=present || verdict=absent
   else
+    rc=$?
     verdict=unreachable
+    # 124: budget expired; 137: -k had to SIGKILL it after the budget.
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+      echo "OCP $dotted index probe timed out after ${budget}s (raise PROD_INDEX_EXTRACT_TIMEOUT)" >&2
+    else
+      err=$(printf '%s\n' "$err" | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-300) || true
+      echo "OCP $dotted index probe failed (exit $rc): ${err:-no error output}" >&2
+    fi
   fi
   rm -rf "$dir"
   echo "$verdict"

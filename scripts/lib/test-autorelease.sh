@@ -2259,6 +2259,25 @@ assert_eq "unreachable bundle -> skip" \
 assert_eq "shipped + empty scope -> skip" \
   "$(auto_close_verdict shipped 0 0)" "skip"
 
+# try_auto_close with an index probe that failed: the hint must not blame
+# `oc login` (the probe reads registry credentials, not the cluster login) and
+# must name the probe budget, since a timeout is the common cause.
+ac_out=$( (
+  skopeo() { :; }; oc() { :; }
+  prod_bundle_shipped() { PROD_BUNDLE_VERDICT=shipped; }
+  get_fbc_ocp_scope() { echo "4-16 4-17"; }
+  prod_index_has_bundle() { [ "$1" = 4-16 ] && echo unreachable || echo present; }
+  close_release_tracker() { echo "CLOSED"; }
+  try_auto_close 0.24.3
+) 2>&1 || true)
+assert_contains "auto-close unreachable: skipped" "$ac_out" "Auto-close skipped"
+assert_contains "auto-close unreachable: pending lists probe failure" "$ac_out" "4.16(unreachable)"
+assert_not_contains "auto-close unreachable: not closed" "$ac_out" "CLOSED"
+assert_not_contains "auto-close unreachable: no oc login hint" "$ac_out" "oc login"
+assert_not_contains "auto-close unreachable: no claim the bundle is missing" "$ac_out" "is not yet in"
+assert_contains "auto-close unreachable: names registry login" "$ac_out" "docker login registry.redhat.io"
+assert_contains "auto-close unreachable: names probe budget" "$ac_out" "PROD_INDEX_EXTRACT_TIMEOUT"
+
 echo ""
 echo "=== STEP_SKILL_HINT Consistency Tests (jira-tracker.sh Fix 2) ==="
 
