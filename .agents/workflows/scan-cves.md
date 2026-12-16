@@ -19,7 +19,7 @@ Libraries only: admiral, cloud-prepare
 
 ### Go Dependencies
 
-Run CVE workflow (from each repo's CLAUDE.md on devel) on release-0.X branch for all 7 repos (including libraries) to
+Run CVE workflow (from each repo's CLAUDE.md on devel) on release-0.Y branch for all 7 repos (including libraries) to
 fix Go dependency CVEs.
 
 ### RPM Dependencies
@@ -65,21 +65,21 @@ All components/repos scanned. CVE report presented (sorted by severity). User tr
 
 ### Upstream Source (grype)
 
-Grype scans show no CVEs for all 7 repos (including libraries) on release-0.X branch.
+Grype scans show no CVEs for all 7 repos (including libraries) on release-0.Y branch.
 
 ### Downstream Images (clair)
 
-Scan all 9 components (replace 0-X with version, e.g., 0-21):
+Scan all 9 components (replace `0-Y` with the Y-stream with dashes, e.g., `0-21`):
 
-- submariner-operator-0-X
-- submariner-gateway-0-X
-- submariner-globalnet-0-X
-- submariner-route-agent-0-X
-- lighthouse-agent-0-X
-- lighthouse-coredns-0-X
-- nettest-0-X
-- subctl-0-X
-- submariner-bundle-0-X (no Clair results expected)
+- submariner-operator-0-Y
+- submariner-gateway-0-Y
+- submariner-globalnet-0-Y
+- submariner-route-agent-0-Y
+- lighthouse-agent-0-Y
+- lighthouse-coredns-0-Y
+- nettest-0-Y
+- subctl-0-Y
+- submariner-bundle-0-Y (no Clair results expected)
 
 **Note:** submariner-addon is in a separate snapshot - scan separately if needed.
 
@@ -87,9 +87,9 @@ Requires: `oc login --web https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6
 
 ```bash
 # Get recent snapshot and pick a component to check
-# Replace 0-X with actual version (e.g., 0-21 for 0.21.x releases)
-SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-0-X" | tail -1 | awk '{print $1}')
-IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[?(@.name=="lighthouse-agent-0-X")].containerImage}')
+# Replace 0-Y with the Y-stream with dashes (e.g., 0-21 for 0.21.x releases)
+SNAPSHOT=$(oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "^submariner-0-Y" | tail -1 | awk '{print $1}')
+IMAGE=$(oc get snapshot $SNAPSHOT -n submariner-tenant -o jsonpath='{.spec.components[?(@.name=="lighthouse-agent-0-Y")].containerImage}')
 
 # Get architecture-specific digest (Clair reports attach to arch digests, not multi-arch manifest)
 ARCH_DIGEST=$(skopeo inspect --raw docker://$IMAGE | jq -r '.manifests[] | select(.platform.architecture=="amd64") | .digest')

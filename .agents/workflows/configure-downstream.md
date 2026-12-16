@@ -28,14 +28,14 @@ Y-stream, confirm the ACM version with the release owner (don't guess it) and ad
 
   ```bash
   cd ~/konflux/konflux-release-data
-  git ls-tree -r --name-only origin/main tenants-config/cluster/kflux-prd-rh02/tenants/submariner-tenant/overlay/application-submariner/ | grep "0-X-overlay"
-  # Should show multiple files in 0-X-overlay directory including release-plan patches
+  git ls-tree -r --name-only origin/main tenants-config/cluster/kflux-prd-rh02/tenants/submariner-tenant/overlay/application-submariner/ | grep "0-Y-overlay"
+  # Should show multiple files in 0-Y-overlay directory including release-plan patches
   # If empty or stale, fetch first (requires VPN): git fetch origin
   ```
 
 - ArgoCD has deployed ReleasePlans to cluster (requires `oc login --web https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443/`):
 
   ```bash
-  oc get releaseplans -n submariner-tenant | grep -E "stage-0-X|prod-0-X"
-  # Should show: submariner-release-plan-stage-0-X and submariner-release-plan-prod-0-X
+  oc get releaseplans -n submariner-tenant | grep -E "stage-0-Y|prod-0-Y"
+  # Should show: submariner-release-plan-stage-0-Y and submariner-release-plan-prod-0-Y
   ```

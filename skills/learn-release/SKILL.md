@@ -76,7 +76,7 @@ See `.agents/workflows/skip-completed-steps.md`.
 
 **Konflux resources (K8s CRDs):**
 
-- **Application**: Groups components. `submariner-0-X` has 9 components; 7 `submariner-fbc-4-XX` apps each have 1 catalog.
+- **Application**: Groups components. `submariner-0-Y` has 9 components; 7 `submariner-fbc-4-XX` apps each have 1 catalog.
 - **Snapshot**: Immutable component references (image SHAs). Created after builds complete. Query with `oc get snapshots`.
 - **ReleasePlan**: Links application to RPA. Lives in tenant namespace (submariner-tenant). Referenced by Release CRs.
 - **RPA**: ReleasePlanAdmission. Defines release pipeline, EC policy, registry config. Lives in managed namespace (rhtap-releng-tenant).
@@ -135,7 +135,7 @@ See `.agents/workflows/skip-completed-steps.md`.
 | 5b | Align image and Go versions in 8 component Dockerfiles across 5 repos. Bundle labels follow CSV generation (Step 7). |
 | 6 | Run releases repo tooling to create git tags and publish images to quay.io/submariner. Never re-cut an existing tag. |
 | 7 | Update bundle CSV `relatedImages` with SHAs from latest passing Konflux snapshot. Must use registry.redhat.io URLs for EC. |
-| 8 | Create Release CR YAML: copy previous, update name/snapshot. Save to `releases/0.X/stage/`. Don't add notes yet. |
+| 8 | Create Release CR YAML: copy previous, update name/snapshot. Save to `releases/0.Y/stage/`. Don't add notes yet. |
 | 9 | Query Jira: CVEs automatic, user selects other issues. RHSA/RHBA/RHEA based on content. Exclude submariner-addon. |
 | 10 | Run `make apply` to create Release CR on cluster. Pipeline publishes 9 images to registry.stage.redhat.io. |
 | 10b | Check `Released` condition. If failed: check ManagedPipelineProcessed, get log URL, determine retry vs fix. Increment suffix. |
@@ -144,13 +144,13 @@ See `.agents/workflows/skip-completed-steps.md`.
 | 13 | Apply 7 FBC releases with `make apply`. Each publishes catalog to stage index for its OCP version. |
 | 13b | Check all 7 Released conditions. Same debug process as 10b. All must succeed before QE handoff. |
 | 14 | Extract catalog URLs from snapshots. Create Jira ticket for QE with 7 URLs. **Wait for QE approval before prod.** |
-| 15 | Copy stage YAML to prod. Change name (stage→prod), releasePlan (stage-0-X→prod-0-X); drop `skipFilter`. Same snapshot/notes. |
+| 15 | Copy stage YAML to prod. Change name (stage→prod), releasePlan (stage-0-Y→prod-0-Y); drop `skipFilter`. Same snapshot/notes. |
 | 16 | Apply prod release. Pipeline publishes to registry.redhat.io (production). Same 9 images as stage. |
 | 16b | Verify prod pipeline succeeded. Same debug process as 10b. |
 | 17 | Copy 7 FBC stage YAMLs to prod directories. Change names and releasePlans. Same snapshots - catalog URLs work for both. |
 | 18 | Apply 7 FBC prod releases. Publishes catalogs to production indices (registry.redhat.io/redhat/redhat-operator-index). |
 | 18b | Verify all 7 succeeded. Release is now live in production OperatorHub. |
-| 19 | Extract index URLs from release status. Notify QE. **Submariner 0.X.Y production release complete.** |
+| 19 | Extract index URLs from release status. Notify QE. **Submariner 0.Y.Z production release complete.** |
 | 20 | Optional cleanup: update FBC templates to use registry.redhat.io URLs. Prevents breakage when quay.io images expire. |
 
 ## Repos

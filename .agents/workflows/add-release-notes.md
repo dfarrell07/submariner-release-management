@@ -40,7 +40,7 @@ make review-release-notes VERSION=0.22.1      # Phase 5
 **Phase 1 - Collect** (`scripts/release-notes/collect.sh`):
 
 - Queries Jira with both ACM and Submariner version formats
-- Scans `releases/0.X/prod/*.yaml` for existing issues
+- Scans `releases/0.Y/prod/*.yaml` for existing issues
 - Z-stream: gets last publish date from registry.redhat.io
 - Filters deterministically: component (Multicluster Networking/Documentation only),
   addon labels, process tasks (Branch Cut, Support Matrices, Doc audit),
@@ -86,8 +86,8 @@ git push
 
 CVE `pscomponent:` labels → Konflux component names:
 
-- `rhacm2/lighthouse-coredns-rhel9` → `lighthouse-coredns-0-X`
-- `rhacm2/submariner-gateway-rhel9` → `submariner-gateway-0-X`
+- `rhacm2/lighthouse-coredns-rhel9` → `lighthouse-coredns-0-Y`
+- `rhacm2/submariner-gateway-rhel9` → `submariner-gateway-0-Y`
 - `rhacm2/submariner-addon-rhel9` → **EXCLUDED** (built separately in ACM/MCE)
 
 See `map_component_name()` in `scripts/lib/release-notes-common.sh` for full mapping.

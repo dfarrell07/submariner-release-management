@@ -104,7 +104,7 @@ Check every applicable target's exact production Release using
 and the QE-approved stage snapshot; a count of matching rows is insufficient.
 
 ```bash
-./scripts/get-fbc-urls.sh 0.X.Y --prod-index --raw-url
+./scripts/get-fbc-urls.sh 0.Y.Z --prod-index --raw-url
 ```
 
 This helper checks production bundle availability and prints public operator

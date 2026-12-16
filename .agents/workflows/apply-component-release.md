@@ -15,15 +15,16 @@ cluster references, bundle images, CVEs) and applies it only if that passes:
 
 ```bash
 # For stage (Step 10):
-make apply FILE=releases/0.X/stage/submariner-0-X-Y-stage-YYYYMMDD-01.yaml
-make watch NAME=submariner-0-X-Y-stage-YYYYMMDD-01
+make apply FILE=releases/0.Y/stage/submariner-0-Y-Z-stage-YYYYMMDD-01.yaml
+make watch NAME=submariner-0-Y-Z-stage-YYYYMMDD-01
 
 # For prod (Step 16):
-make apply FILE=releases/0.X/prod/submariner-0-X-Y-prod-YYYYMMDD-01.yaml
-make watch NAME=submariner-0-X-Y-prod-YYYYMMDD-01
+make apply FILE=releases/0.Y/prod/submariner-0-Y-Z-prod-YYYYMMDD-01.yaml
+make watch NAME=submariner-0-Y-Z-prod-YYYYMMDD-01
 ```
 
-Replace `0.X.Y` with version and `YYYYMMDD` with date from create step.
+Placeholders to replace: `0.Y` = Y-stream (e.g., `0.21`), `0.Y.Z` = full version (e.g., `0.21.2`),
+`0-Y-Z` = full version with dashes (e.g., `0-21-2`), `YYYYMMDD` = date from create step.
 
 ## Done When
 
@@ -31,7 +32,7 @@ Release running on cluster and completes successfully.
 
 ```bash
 # Verify release exists and completed
-oc get release submariner-0-X-Y-{stage,prod}-YYYYMMDD-01 -n submariner-tenant
+oc get release submariner-0-Y-Z-{stage,prod}-YYYYMMDD-01 -n submariner-tenant
 ```
 
 **Stage:** Bundle now available in stage registry for Step 11 (catalog update).

@@ -1135,7 +1135,7 @@ gh pr create \
 | Violations persist after fix | Check EC report for other error types (not just outdated tasks); may need manual fixes |
 | `trusted_task.trusted` + "denial reason ... deny_rule" | Deny rule, not a stale SHA. See "EC deny rules" below |
 | Patcher: "Can't find ... in the trusted task list" | Denied or moved catalog. See "EC deny rules" below |
-| Build doesn't start | Comment `/retest branch:release-0.X` on merge commit in PR |
+| Build doesn't start | Comment `/retest branch:release-0.Y` on merge commit in PR |
 | No changes to commit | Task versions already up to date; check if violations are from other issues |
 
 ### EC deny rules

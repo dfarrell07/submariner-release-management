@@ -21,14 +21,14 @@ Create upstream release tags across all Submariner repos using the releases tool
    trigger the build pipelines. From `~/go/src/submariner-io/releases`:
 
    ```bash
-   # Replace 0.X.Y with the actual version (e.g. 0.24.1)
-   make release VERSION=0.X.Y
+   # Replace 0.Y.Z with the full version (e.g. 0.24.1)
+   make release VERSION=0.Y.Z
    ```
 
 3. Verify the tag exists on the primary repo before declaring done:
 
    ```bash
-   gh release view v0.X.Y --repo submariner-io/submariner-operator
+   gh release view v0.Y.Z --repo submariner-io/submariner-operator
    # Should show the release with the correct tag
    ```
 
@@ -37,7 +37,7 @@ Create upstream release tags across all Submariner repos using the releases tool
    ```bash
    for repo in submariner lighthouse shipyard subctl; do
      echo -n "$repo: "
-     git ls-remote --tags https://github.com/submariner-io/$repo refs/tags/v0.X.Y \
+     git ls-remote --tags https://github.com/submariner-io/$repo refs/tags/v0.Y.Z \
        | grep -q refs/tags && echo "tag exists" || echo "MISSING"
    done
    ```
@@ -50,9 +50,9 @@ Create upstream release tags across all Submariner repos using the releases tool
 `v$VERSION` tag exists on `submariner-operator` and all other upstream repos:
 
 ```bash
-gh release view v0.X.Y --repo submariner-io/submariner-operator
-# Should show: tag: v0.X.Y  (not 404)
+gh release view v0.Y.Z --repo submariner-io/submariner-operator
+# Should show: tag: v0.Y.Z  (not 404)
 
-git ls-remote --tags https://github.com/submariner-io/submariner-operator refs/tags/v0.X.Y
-# Should show: <sha>  refs/tags/v0.X.Y
+git ls-remote --tags https://github.com/submariner-io/submariner-operator refs/tags/v0.Y.Z
+# Should show: <sha>  refs/tags/v0.Y.Z
 ```

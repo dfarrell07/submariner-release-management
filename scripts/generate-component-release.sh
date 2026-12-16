@@ -129,7 +129,7 @@ if [ "$RELEASE_TYPE" = "prod" ]; then
 
   # Copy stage YAML and modify
   # Change metadata.name: stage → prod, update date
-  # Change spec.releasePlan: stage-0-X → prod-0-X
+  # Change spec.releasePlan: stage-0-Y → prod-0-Y
   # Keep spec.snapshot and spec.data.releaseNotes identical
   # Drop spec.data.skipFilter: it is stage-only (see the stage heredoc below)
 

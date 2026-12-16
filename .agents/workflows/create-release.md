@@ -12,7 +12,7 @@ Create basic Release CR YAML for stage release (without release notes).
 **Repo:** <https://github.com/stolostron/submariner-release-management> (this repo)
 **Local:** `~/konflux/submariner-release-management`
 
-**Output:** `releases/0.X/stage/`
+**Output:** `releases/0.Y/stage/`
 
 **Note:** Release notes added in Step 9, applied in Step 10, then prod (Step 15) copies complete stage YAML
 
@@ -50,5 +50,5 @@ Base stage YAML created, committed, and pushed. Step 9 will add notes and commit
 
 ```bash
 # Verify file pushed to remote (origin/main advances only on an actual push)
-git ls-tree -r --name-only origin/main releases/0.X/stage/submariner-0-X-Y-stage-*.yaml
+git ls-tree -r --name-only origin/main releases/0.Y/stage/submariner-0-Y-Z-stage-*.yaml
 ```

@@ -55,7 +55,7 @@ If a push build fails due to an infra flake, retrigger with a `/retest` comment 
 
 ```bash
 # Component repos
-gh api repos/submariner-io/<repo>/commits/release-0.X --jq '.sha' | \
+gh api repos/submariner-io/<repo>/commits/release-0.Y --jq '.sha' | \
   xargs -I{} gh api repos/submariner-io/<repo>/commits/{}/comments -f body="/retest"
 
 # FBC repo

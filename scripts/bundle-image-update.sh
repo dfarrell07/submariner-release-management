@@ -251,7 +251,7 @@ parse_arguments() {
 
   # Named PR branch — unique per version so concurrent or retry runs don't collide
   # and reviewers can identify the branch purpose at a glance (vs committing
-  # directly to release-0.X which is the prior-step cross-contamination hazard).
+  # directly to release-0.Y which is the prior-step cross-contamination hazard).
   local DATE_SUFFIX
   DATE_SUFFIX=$(date +%Y%m%d)
   PR_BRANCH="update-bundle-shas-${TARGET_VERSION}-${DATE_SUFFIX}"
@@ -765,7 +765,7 @@ commit_changes() {
   echo "Creating commit on PR branch: $PR_BRANCH..."
 
   # Create the PR branch from the current release branch HEAD. Using a named
-  # branch (not committing directly to release-0.X) makes the SHA-bump
+  # branch (not committing directly to release-0.Y) makes the SHA-bump
   # identifiable, allows a proper PR review, and avoids the cross-step
   # contamination risk of landing changes directly on the shared release branch.
   if git rev-parse --verify "$PR_BRANCH" >/dev/null 2>&1; then

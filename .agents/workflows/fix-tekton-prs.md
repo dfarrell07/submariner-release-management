@@ -28,12 +28,12 @@ CSV generation in Step 3b/Step 7. Step 5b checks them on every release.
 
 ## Done When
 
-- All repos have `.tekton/` directory with config files on `release-0.X` branch:
+- All repos have `.tekton/` directory with config files on `release-0.Y` branch:
 
   ```bash
   for repo in submariner-operator submariner lighthouse shipyard subctl; do
     echo -n "$repo: "
-    gh api "repos/submariner-io/$repo/contents/.tekton?ref=release-0.X" --jq 'length' 2>&1 | grep -E '^[0-9]+$' || echo "missing"
+    gh api "repos/submariner-io/$repo/contents/.tekton?ref=release-0.Y" --jq 'length' 2>&1 | grep -E '^[0-9]+$' || echo "missing"
   done
   # Should show file count for each repo (not "missing")
   ```
@@ -41,7 +41,7 @@ CSV generation in Step 3b/Step 7. Step 5b checks them on every release.
 - All component builds passing (wait ~15-30 min after PRs merge):
 
   ```bash
-  oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "submariner-0-X" | tail -5
+  oc get snapshots -n submariner-tenant --sort-by=.metadata.creationTimestamp | grep "submariner-0-Y" | tail -5
   # Pick latest snapshot, verify all components have passing tests
   oc get snapshot <snapshot-name> -n submariner-tenant -o jsonpath='{.metadata.annotations.test\.appstudio\.openshift\.io/status}' | jq -r '.[] | "\(.scenario): \(.status)"'
   # All should show: TestPassed

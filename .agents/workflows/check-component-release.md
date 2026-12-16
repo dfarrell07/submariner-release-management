@@ -10,7 +10,7 @@ Monitor component release pipeline execution and verify successful completion.
 
 ```bash
 # Check component release (replace with actual release name)
-RELEASE="submariner-0-X-Y-{stage,prod}-YYYYMMDD-01"
+RELEASE="submariner-0-Y-Z-{stage,prod}-YYYYMMDD-01"
 
 STATUS=$(oc get release "$RELEASE" -n submariner-tenant -o jsonpath='{.status.conditions[?(@.type=="Released")].status}')
 REASON=$(oc get release "$RELEASE" -n submariner-tenant -o jsonpath='{.status.conditions[?(@.type=="Released")].reason}')
@@ -28,7 +28,7 @@ When a release shows `False (Failed)`, investigate to determine if it's an infra
 
 ```bash
 # Replace with actual failed release name
-RELEASE="submariner-0-X-Y-{stage,prod}-YYYYMMDD-01"
+RELEASE="submariner-0-Y-Z-{stage,prod}-YYYYMMDD-01"
 
 # View all conditions
 oc get release "$RELEASE" -n submariner-tenant -o jsonpath='{.status.conditions}' | jq '.[] | {type: .type, status: .status, reason: .reason, message: .message}'
@@ -87,19 +87,19 @@ If determined to be infra failure, agent prepares retry, then user applies.
 
 ```bash
 # Example: Retry stage release (increment -01 to -02)
-cd releases/0.X/stage
+cd releases/0.Y/stage
 
 # Rename file
-mv submariner-0-X-Y-stage-YYYYMMDD-01.yaml \
-   submariner-0-X-Y-stage-YYYYMMDD-02.yaml
+mv submariner-0-Y-Z-stage-YYYYMMDD-01.yaml \
+   submariner-0-Y-Z-stage-YYYYMMDD-02.yaml
 
 # Update metadata.name inside YAML
-sed -i 's/name: submariner-0-X-Y-stage-YYYYMMDD-01/name: submariner-0-X-Y-stage-YYYYMMDD-02/' \
-   submariner-0-X-Y-stage-YYYYMMDD-02.yaml
+sed -i 's/name: submariner-0-Y-Z-stage-YYYYMMDD-01/name: submariner-0-Y-Z-stage-YYYYMMDD-02/' \
+   submariner-0-Y-Z-stage-YYYYMMDD-02.yaml
 
 # Commit retry YAML
-git add submariner-0-X-Y-stage-YYYYMMDD-02.yaml
-git commit -s -m "Retry 0.X.Y stage release (-02)
+git add submariner-0-Y-Z-stage-YYYYMMDD-02.yaml
+git commit -s -m "Retry 0.Y.Z stage release (-02)
 
 Previous -01 failed due to infra issue (not released)"
 ```
@@ -107,7 +107,7 @@ Previous -01 failed due to infra issue (not released)"
 ### User Applies Retry
 
 ```bash
-make apply FILE=releases/0.X/stage/submariner-0-X-Y-stage-YYYYMMDD-02.yaml
+make apply FILE=releases/0.Y/stage/submariner-0-Y-Z-stage-YYYYMMDD-02.yaml
 ```
 
 After apply, agent returns to **Check Release Status** section to verify retry succeeded.

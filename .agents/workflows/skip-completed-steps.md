@@ -29,9 +29,9 @@ Consequences:
 The conductor still walks every step. Mark the ones you are skipping so it advances:
 
 ```bash
-/autorelease 0.X.Y --dry-run                    # see what it thinks is next
-/autorelease 0.X.Y --complete cveFixes          # CVE fixes were done before the tag
-/autorelease 0.X.Y --complete tektonTasks       # Exact candidate meets snapshot/release task requirements
+/autorelease 0.Y.Z --dry-run                    # see what it thinks is next
+/autorelease 0.Y.Z --complete cveFixes          # CVE fixes were done before the tag
+/autorelease 0.Y.Z --complete tektonTasks       # Exact candidate meets snapshot/release task requirements
 ```
 
 How the conductor decides each step is done:
@@ -66,11 +66,11 @@ Verify, do not assume:
 ```bash
 # Upstream tag exists on all 5 component repos
 for repo in submariner-operator submariner lighthouse shipyard subctl; do
-  git ls-remote --tags https://github.com/submariner-io/$repo refs/tags/v0.X.Y | grep -q refs/tags && echo "$repo ok" || echo "$repo MISSING"
+  git ls-remote --tags https://github.com/submariner-io/$repo refs/tags/v0.Y.Z | grep -q refs/tags && echo "$repo ok" || echo "$repo MISSING"
 done
 
 # Inspect completed policy evidence for the exact intended snapshot; verify identity independently
-scripts/release-status.sh 0.X.Y | sed -n '/Step 4/,/Step 5\]/p'
+scripts/release-status.sh 0.Y.Z | sed -n '/Step 4/,/Step 5\]/p'
 ```
 
 If a tag is missing on any repo, this page does not apply: finish the upstream release first (`cut-upstream-release.md`).
