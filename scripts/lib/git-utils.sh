@@ -17,6 +17,70 @@ fork_remote() {
   echo "origin"
 }
 
+# Remote for canonical stolostron/submariner-release-management, else "origin".
+# Args: $1=repo_path
+release_upstream_remote() {
+  local remote
+  remote=$(git -C "$1" remote -v 2>/dev/null | \
+    grep -iE 'github\.com[/:]stolostron/submariner-release-management(\.git)?/?[[:space:]]+\(fetch\)$' | \
+    head -1 | awk '{print $1}') || remote=""
+  echo "${remote:-origin}"
+}
+
+# Release YAMLs and release notes reach upstream main through a PR. Commit them
+# on main, or on a working branch cut from up-to-date upstream main that holds
+# only release data (releases/); refuse stale, detached or tooling branches so
+# release commits never ride on unrelated or outdated work.
+# Args: $1=repo_path. Fetches upstream main; uses the cached ref when offline.
+require_release_branch() {
+  local root="$1" branch remote base changed rc
+  branch=$(git -C "$root" branch --show-current 2>/dev/null) || branch=""
+  if [ -z "$branch" ]; then
+    echo "❌ This repo has no branch checked out (detached HEAD)" >&2
+    echo "   Fix: git checkout main && git pull, or cut a working branch from up-to-date main" >&2
+    return 1
+  fi
+  [ "$branch" = main ] && return 0
+
+  remote=$(release_upstream_remote "$root")
+  base="$remote/main"
+  # Fetch into the tracking ref explicitly (a narrowed fetch refspec would leave it stale) and
+  # never prompt, so an unattended run falls back to the cached ref instead of hanging.
+  if ! GIT_TERMINAL_PROMPT=0 git -C "$root" fetch --quiet "$remote" \
+    "+refs/heads/main:refs/remotes/$remote/main" 2>/dev/null; then
+    echo "⚠️  Could not fetch $base; checking against the cached ref" >&2
+  fi
+  if ! git -C "$root" rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+    echo "❌ Cannot find $base to check branch '$branch' against" >&2
+    echo "   Fix: git fetch $remote main, or run on main" >&2
+    return 1
+  fi
+  # Exit 1 means "not an ancestor"; any other status is an error (missing or shallow
+  # history), which must fail closed with its own message instead of calling the branch stale.
+  git -C "$root" merge-base --is-ancestor "$base" HEAD 2>/dev/null
+  rc=$?
+  if [ "$rc" -eq 1 ]; then
+    echo "❌ Branch '$branch' does not contain the latest $base" >&2
+    echo "   Fix: git rebase $base, or cut a new working branch from it" >&2
+    return 1
+  elif [ "$rc" -ne 0 ]; then
+    echo "❌ Cannot verify that branch '$branch' contains $base (git exit $rc; shallow or incomplete history?)" >&2
+    echo "   Fix: git fetch --unshallow $remote, or run on main" >&2
+    return 1
+  fi
+  if ! changed=$(git -C "$root" diff --name-only "$base" HEAD -- . ':(exclude)releases/'); then
+    echo "❌ Cannot compare branch '$branch' with $base" >&2
+    return 1
+  fi
+  if [ -n "$changed" ]; then
+    echo "❌ Branch '$branch' changes files outside releases/; keep release commits off tooling branches:" >&2
+    sed 's/^/     /' <<< "$changed" >&2
+    echo "   Fix: git switch -c <release-branch> $base" >&2
+    echo "   (compared against $base; if '$remote' is not stolostron's repo, add a remote for it)" >&2
+    return 1
+  fi
+}
+
 # Get the authenticated GitHub username via gh CLI.
 # Returns empty string if gh is unavailable or not authenticated.
 # Callers should capture once: gh_user=$(get_gh_user)

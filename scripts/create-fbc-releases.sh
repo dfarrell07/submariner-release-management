@@ -17,6 +17,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/platform.sh"
 
 # shellcheck source=lib/fbc-scope.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/fbc-scope.sh"
+# shellcheck source=lib/git-utils.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/git-utils.sh"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -162,13 +164,8 @@ parse_arguments() {
   echo "Repository root: $GIT_ROOT"
   echo ""
 
-  # Check we are on the main branch (FBC release YAMLs must land on main)
-  _current_branch=$(git -C "$GIT_ROOT" rev-parse --abbrev-ref HEAD)
-  if [ "$_current_branch" != "main" ]; then
-    echo "❌ This repo is on branch '$_current_branch', not 'main'" >&2
-    echo "   Fix: git checkout main && git pull" >&2
-    exit 1
-  fi
+  # FBC release YAMLs land on main: commit on main or a release working branch
+  require_release_branch "$GIT_ROOT" || exit 1
 
   # Check git status (working tree should be clean)
   if git -C "$GIT_ROOT" diff-index --quiet HEAD -- 2>/dev/null; then
@@ -493,8 +490,6 @@ main() {
   TRACKER_LIB="${TRACKER_LIB:-$SCRIPTS_DIR/lib/jira-tracker.sh}"
   # shellcheck source=lib/jira-tracker.sh
   [ -f "$TRACKER_LIB" ] && source "$TRACKER_LIB" 2>/dev/null || true
-  # shellcheck source=lib/git-utils.sh
-  [ -f "$SCRIPTS_DIR/lib/git-utils.sh" ] && source "$SCRIPTS_DIR/lib/git-utils.sh" 2>/dev/null || true
   TRACKER=$(find_release_tracker "$VERSION" 2>/dev/null || true)
   STEP_KEY=$( [ "$RELEASE_TYPE" = "prod" ] && echo "fbcProdReleases" || echo "fbcStageReleases" )
   [ -n "${TRACKER:-}" ] && update_step "$VERSION" "$STEP_KEY" "in_progress" '{}' "$TRACKER"

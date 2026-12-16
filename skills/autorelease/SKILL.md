@@ -72,9 +72,12 @@ unless the user has selected another provider. The delegated Shipyard CVE helper
 supports both hosts but defaults to Claude for its optional reviews.
 
 Source updates can be tested from a tooling feature branch. Release YAML and
-release-note helpers require `main`: stop before those steps, land the tooling
-fixes through normal review, then resume from an updated `main` checkout. Keep
-release commits out of the tooling branch; do not bypass the helpers' branch guards.
+release-note helpers commit on `main` or on a working branch cut from current
+upstream `main` that changes only `releases/` (for example
+`create-prod-release-0.24.3`); push that branch to a fork and open a PR against
+`main`. Stop before those steps on a tooling branch, land the tooling fixes
+through normal review, then resume from such a branch. Keep release commits out
+of the tooling branch; do not bypass the helpers' branch guards.
 
 At the version-label review stop, use `skills/update-version-labels/SKILL.md` to
 verify the rebuilt image labels and compiled versions before resuming.

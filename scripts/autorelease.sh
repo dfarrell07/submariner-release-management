@@ -1953,13 +1953,15 @@ if [ "${_AUTORELEASE_TESTING:-}" != "true" ]; then
   run_preflight
 
   # Source updates can run from a feature checkout. Later release YAML and
-  # release-note helpers require main; do not switch away from tooling fixes
-  # before the source steps have exercised them.
+  # release-note helpers require main or a release working branch cut from
+  # current main (require_release_branch); do not switch away from tooling
+  # fixes before the source steps have exercised them.
   _cur_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
   if [ -n "$_cur_branch" ] && [ "$_cur_branch" != "main" ] && [ -z "${DRY_RUN:-}" ]; then
     echo "  ⚠ You are on branch '$_cur_branch', not 'main'." >&2
-    echo "    Source updates can run here; release YAMLs and release notes require main." >&2
-    echo "    Before those steps, finish review and resume from an updated main checkout." >&2
+    echo "    Source updates can run here; release YAMLs and release notes need main or a" >&2
+    echo "    working branch cut from current main that changes only releases/." >&2
+    echo "    Land tooling changes first, then resume from such a branch." >&2
     echo "" >&2
   fi
 
